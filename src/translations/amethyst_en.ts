@@ -18477,6 +18477,10 @@ Drag a plugin from the left pane to add a rule.</translation>
         <translation>Version unknown</translation>
     </message>
     <message>
+        <source>Update available</source>
+        <translation>Update available</translation>
+    </message>
+    <message>
         <source>Not installed</source>
         <translation>Not installed</translation>
     </message>

@@ -24,12 +24,12 @@ class _PluginCardDelegate(QStyledItemDelegate):
     def paint(self, painter, option, index):
         card = index.data(Qt.UserRole + 1)
         palette = active_palette()
-        background, foreground = {
-            "installed": ("BG_GREEN_DEEP", "TEXT_OK_BRIGHT"),
-            "pending": ("BG_ORANGE_DEEP", "STATUS_QUEUED"),
-            "disabled": ("BG_PANEL", "TEXT_DIM"),
-        }.get(card["state"], ("BG_PANEL", "TEXT_MAIN"))
-        border = foreground if card["state"] in ("installed", "pending") else "BORDER"
+        background, foreground, border = {
+            "installed": ("BG_GREEN_DEEP", "TEXT_OK_BRIGHT", "TEXT_OK_BRIGHT"),
+            "pending": ("BG_ORANGE_DEEP", "STATUS_QUEUED", "STATUS_QUEUED"),
+            "update": ("BG_ORANGE_DEEP", "TEXT_MAIN", "STATUS_QUEUED"),
+            "disabled": ("BG_PANEL", "TEXT_DIM", "BORDER"),
+        }.get(card["state"], ("BG_PANEL", "TEXT_MAIN", "BORDER"))
         selected = bool(option.state & QStyle.State_Selected)
         if selected or option.state & QStyle.State_MouseOver:
             border = "ACCENT"
@@ -180,6 +180,29 @@ class PluginStoreView(QWidget):
         row = self.rows.get(self._selected_key())
         return row["id"] if row else None
 
+    def _install_option(self, entry, local):
+        action = "download"
+        if local:
+            version = local[0]["manifest"].get("version")
+            origin = local[0].get("origin")
+            if entry and (not origin or origin["source"]["id"] != entry["source"]["id"]):
+                action = "replace_source"
+            elif not version:
+                action = "replace_version"
+            else:
+                action = "update"
+        if len(local) > 1:
+            return action, False, self.tr("Duplicate installed plugin id. Resolve the duplicate folders first.")
+        if not entry or entry.get("error"):
+            return action, False, entry.get("error", "") if entry else ""
+        if action == "update":
+            try:
+                if version_key(version) >= version_key(entry["manifest"]["version"]):
+                    return action, False, self.tr("The installed plugin is up to date or newer.")
+            except ValueError as exc:
+                return action, False, str(exc)
+        return action, True, ""
+
     def _populate(self):
         selected = self._selected_key()
         self.list.blockSignals(True)
@@ -207,9 +230,12 @@ class PluginStoreView(QWidget):
             if pending:
                 suffix += (" · " if suffix else "") + self.tr("Pending change")
             source = entry["source"] if entry else None
+            install_option = self._install_option(entry, local)
+            action, can_install, _ = install_option
+            update_available = action == "update" and can_install and not pending
             self.rows[key] = {"id": pid, "entry": entry, "local": local, "pending": pending,
-                              "manifest": manifest, "name": name, "description": description}
-            text = name + (f" · {suffix}" if suffix else "")
+                              "manifest": manifest, "name": name, "description": description,
+                              "install_option": install_option}
             if source is None and local and local[0].get("origin"):
                 source = local[0]["origin"]["source"]
             if source is None and pending and pending.get("origin"):
@@ -222,13 +248,18 @@ class PluginStoreView(QWidget):
             details = " · ".join(filter(None, (
                 self.tr("Version {0}").format(version) if version else self.tr("Version unknown"),
                 manifest.get("author", ""))))
+            if update_available:
+                details = f"{suffix} · {details}"
+                suffix = self.tr("Update available")
+            text = name + (f" · {suffix}" if suffix else "")
             text += f"\n{details}\n{source_label}"
             item = QListWidgetItem(text)
             item.setData(Qt.UserRole, key)
             item.setData(Qt.UserRole + 1, {
                 "name": name, "status": suffix or self.tr("Not installed"),
                 "details": details, "source": source_label,
-                "state": "pending" if pending else "disabled" if local and not local[0]["enabled"]
+                "state": "pending" if pending else "update" if update_available
+                else "disabled" if local and not local[0]["enabled"]
                 else "installed" if local else "available",
             })
             item.setToolTip(item.text())
@@ -305,29 +336,13 @@ class PluginStoreView(QWidget):
                     installed_source["folder"] or "/"))
             else:
                 lines.append(self.tr("Installed source: Unknown"))
-        reason = entry.get("error", "") if entry else ""
-        label = self.tr("Download")
-        can_install = bool(entry) and not reason
-        if local:
-            label = self.tr("Update")
-            version = local[0]["manifest"].get("version")
-            origin = local[0].get("origin")
-            same_source = bool(source and origin and origin["source"]["id"] == source["id"])
-            if entry and not same_source:
-                label = self.tr("Replace from this repository…")
-            elif not version:
-                label = self.tr("Replace with store version")
-            elif can_install:
-                try:
-                    if version_key(version) >= version_key(entry["manifest"]["version"]):
-                        can_install = False
-                        lines.extend(("", self.tr("The installed plugin is up to date or newer.")))
-                except ValueError as exc:
-                    reason = str(exc)
-                    can_install = False
-        if len(local) > 1:
-            reason = self.tr("Duplicate installed plugin id. Resolve the duplicate folders first.")
-            can_install = False
+        install_action, can_install, reason = row["install_option"]
+        label = {
+            "download": self.tr("Download"),
+            "update": self.tr("Update"),
+            "replace_source": self.tr("Replace from this repository…"),
+            "replace_version": self.tr("Replace with store version"),
+        }[install_action]
         if reason:
             lines.extend(("", reason))
         if pending:
@@ -456,10 +471,7 @@ class PluginStoreView(QWidget):
         row = self.rows.get(self._selected_key())
         if not row or not self.install_button.isEnabled():
             return
-        local = row["local"]
-        origin = local[0].get("origin") if local else None
-        replace = bool(local and (not local[0]["manifest"].get("version") or not origin
-                                  or origin["source"]["id"] != row["entry"]["source"]["id"]))
+        replace = row["install_option"][0] in ("replace_source", "replace_version")
 
         def queue(_=False):
             self._run(lambda: self.store.queue_install(row["entry"], replace_local=replace),
