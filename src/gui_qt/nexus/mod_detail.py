@@ -446,6 +446,14 @@ class NexusModDetailView(QWidget):
             fh.setSectionResizeMode(column, QHeaderView.ResizeToContents)
         fv.addWidget(self._files, 1)
         tabs.addTab(files_page, self.tr("Files"))
+
+        comments = QToolButton()
+        comments.setText(self.tr("Comments ↗"))
+        comments.setToolTip(self.tr("Open this mod's Posts tab in your web browser"))
+        comments.setObjectName("ActionButton")
+        comments.setCursor(Qt.PointingHandCursor)
+        comments.clicked.connect(self._open_comments_on_nexus)
+        tabs.setCornerWidget(comments, Qt.TopRightCorner)
         bv.addWidget(tabs, 1)
 
         root.addWidget(body, 1)
@@ -620,6 +628,10 @@ class NexusModDetailView(QWidget):
     def _open_on_nexus(self) -> None:
         from Utils.environment.xdg import open_url
         open_url(self._mod_url(), log_fn=self._log)
+
+    def _open_comments_on_nexus(self) -> None:
+        from Utils.environment.xdg import open_url
+        open_url(f"{self._mod_url()}?tab=posts", log_fn=self._log)
 
     def _open_link(self, url: QUrl) -> None:
         target = url.toString()
