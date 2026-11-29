@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 import io
+import json
 import os
 import re as _re
 import subprocess
@@ -430,29 +431,48 @@ def _get_xft_dpi_scale() -> float:
     return 1.0
 
 
-def _parse_xrandr(stdout: str) -> tuple[int, int]:
+def _parse_xrandr(stdout: str, screen_name: str | None = None) -> tuple[int, int]:
     """Pick (w, h) of the 'primary' monitor from xrandr output, else first connected."""
-    lines = stdout.splitlines()
-    for line in lines:
-        if " connected " in line and "primary" in line:
-            m = _re.search(r"(\d+)x(\d+)\+\d+\+\d+", line)
-            if m:
-                return int(m.group(1)), int(m.group(2))
-    for line in lines:
-        if " connected " in line:
-            m = _re.search(r"(\d+)x(\d+)\+\d+\+\d+", line)
-            if m:
-                return int(m.group(1)), int(m.group(2))
-    return 0, 0
-
-
-def _parse_wlr_randr(stdout: str) -> tuple[int, int]:
-    """Pick (w, h) of the first 'current' mode line from wlr-randr output."""
+    first = (0, 0)
     for line in stdout.splitlines():
-        m = _re.search(r"(\d+)x(\d+) px.*\bcurrent\b", line)
-        if m:
-            return int(m.group(1)), int(m.group(2))
-    return 0, 0
+        match = _re.match(r"(\S+) connected (primary )?(\d+)x(\d+)[+-]\d+[+-]\d+", line)
+        if match is None:
+            continue
+        name, primary, width, height = match.groups()
+        size = int(width), int(height)
+        if screen_name and name != screen_name:
+            continue
+        if screen_name or primary:
+            return size
+        if first == (0, 0):
+            first = size
+    return first
+
+
+def _parse_wlr_randr(stdout: str, screen_name: str | None = None) -> tuple[int, int]:
+    if screen_name:
+        stdout = next((block for block in _re.split(r"(?m)(?=^\S)", stdout)
+                       if block.split(maxsplit=1)[:1] == [screen_name]), "")
+    match = _re.search(r"(\d+)x(\d+) px.*\bcurrent\b", stdout)
+    if match is None:
+        return 0, 0
+    width, height = map(int, match.groups())
+    if screen_name and _re.search(r"(?m)^\s*Transform: (?:flipped-)?(?:90|270)\s*$", stdout):
+        return height, width
+    return width, height
+
+
+def _parse_kscreen_mode(stdout: str, screen_name: str) -> tuple[int, int]:
+    try:
+        outputs = json.loads(stdout)["outputs"]
+        output = next(o for o in outputs if o["name"] == screen_name and o["enabled"])
+        mode = next(m for m in output["modes"] if m["id"] == output["currentModeId"])
+        width, height = mode["size"]["width"], mode["size"]["height"]
+        if type(width) is not int or type(height) is not int:
+            return 0, 0
+        return (height, width) if output["rotation"] in (2, 8) else (width, height)
+    except (KeyError, TypeError, ValueError, StopIteration):
+        return 0, 0
 
 
 def _run_capture(argv: list[str], timeout: int = 3) -> str:
@@ -466,34 +486,19 @@ def _run_capture(argv: list[str], timeout: int = 3) -> str:
     return ""
 
 
-def _get_primary_monitor_size() -> tuple[int, int]:
-    """Return (width, height) of the primary monitor.
-
-    On multi-monitor setups winfo_screenwidth/height returns the combined
-    virtual desktop size, which inflates the auto-detected UI scale.  Tries
-    xrandr (X11), then wlr-randr (wlroots Wayland).  Inside a Flatpak sandbox
-    neither binary is in the runtime, so each call is also retried via
-    ``flatpak-spawn --host`` so the host's binaries can answer instead.
-    """
-    # xrandr - sandbox first, then host (--directory=/ because the sandbox
-    # cwd /app/... doesn't exist on the host, and the portal Spawn inherits cwd).
-    out = _run_capture(["xrandr", "--current"])
-    if not out:
-        out = _run_capture(["flatpak-spawn", "--host", "--directory=/", "xrandr", "--current"])
-    if out:
-        wh = _parse_xrandr(out)
-        if wh != (0, 0):
-            return wh
-
-    # wlr-randr - sandbox first, then host
-    out = _run_capture(["wlr-randr"])
-    if not out:
-        out = _run_capture(["flatpak-spawn", "--host", "--directory=/", "wlr-randr"])
-    if out:
-        wh = _parse_wlr_randr(out)
-        if wh != (0, 0):
-            return wh
-
+def get_monitor_pixel_size(screen_name: str | None = None) -> tuple[int, int]:
+    """Return the named or primary output's size in pixels, or (0, 0)."""
+    probes = [(["xrandr", "--current"], _parse_xrandr), (["wlr-randr"], _parse_wlr_randr)]
+    if screen_name and os.environ.get("WAYLAND_DISPLAY"):
+        probes.reverse()
+        if "KDE" in os.environ.get("XDG_CURRENT_DESKTOP", "").split(":"):
+            probes.insert(0, (["kscreen-doctor", "-j"], _parse_kscreen_mode))
+    for command, parse in probes:
+        out = _run_capture(command) or _run_capture(["flatpak-spawn", "--host", "--directory=/", *command])
+        if out:
+            size = parse(out, screen_name)
+            if size != (0, 0):
+                return size
     return 0, 0
 
 
@@ -530,7 +535,7 @@ def get_screen_info(timing=None) -> tuple[int, int, float]:
     else:
         # No GUI toolkit attached: derive size from xrandr/wlr-randr and let the
         # portal/compositor path below supply the scale.
-        w, h = _get_primary_monitor_size()
+        w, h = get_monitor_pixel_size()
         de_scale = 1.0
         _record_display_probe(
             timing, "Probe primary display geometry", probe_started)
@@ -598,7 +603,7 @@ def get_screen_info(timing=None) -> tuple[int, int, float]:
     # Tk's winfo_screenheight on Wayland/XWayland typically reports the
     # logical (already-scaled) size, so dividing again would halve the scale.
     probe_started = time.perf_counter()
-    pm_w, pm_h = _get_primary_monitor_size()
+    pm_w, pm_h = get_monitor_pixel_size()
     _record_display_probe(
         timing, "Confirm primary display geometry", probe_started)
     if pm_h > 0:

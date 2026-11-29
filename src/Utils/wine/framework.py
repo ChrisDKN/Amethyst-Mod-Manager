@@ -12,7 +12,7 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from Utils.atomic_write import write_atomic_text
+from Utils.atomic_write import atomic_writer, write_atomic_text
 from Utils.wine import registry
 
 
@@ -54,7 +54,6 @@ def _exchange(left, right):
 
 
 def _packed_guid(guid):
-    """Windows Installer's packed form of a product code, as used in Installer\\Products."""
     parts = guid.strip("{}").split("-")
     tail = "".join(parts[3:])
     return (parts[0][::-1] + parts[1][::-1] + parts[2][::-1]
@@ -62,7 +61,15 @@ def _packed_guid(guid):
 
 
 def _msi_product_registered(prefix, guid):
-    return registry.key_exists(prefix, "Software\\Classes\\Installer\\Products\\" + _packed_guid(guid))
+    product = _packed_guid(guid)
+    install_properties = (
+        r"Software\Microsoft\Windows\CurrentVersion\Installer\UserData\S-1-5-18\Products"
+        rf"\{product}\InstallProperties"
+    )
+    return (
+        registry.key_exists(prefix, rf"Software\Classes\Installer\Products\{product}")
+        and registry.key_exists(prefix, install_properties)
+    )
 
 
 def _download(version, log):
@@ -213,24 +220,27 @@ class _Installer:
             self.run("reg", "add", key, "/v", "OnlyUseLatestCLR", "/t", "REG_DWORD", "/d", "1", "/f")
 
     def detach_links(self):
-        """Replace Proton's builtin-DLL symlinks that the installers overwrite with writable copies.
+        from Utils.wine.health import DllOrigin, dll_origin
 
-        Proton links builtin DLLs to read-only files in its own install. Windows
-        Installer cannot overwrite them (error 5), so InstallFiles fails with 1603.
-        Proton replaces any copy that is still a Wine builtin on its next prefix update.
-        """
         windows = self.prefix / "drive_c/windows"
-        links = [path for path in (windows / "Microsoft.NET").rglob("*") if path.is_symlink()]
-        for folder in ("system32", "syswow64"):
-            links += [windows / folder / name for name in _SYSTEM_FILES if (windows / folder / name).is_symlink()]
-        for link in links:
-            target = link.resolve()
-            if target.is_relative_to(self.prefix) or not target.is_file():
+        for folder in ("Microsoft.NET", "system32", "syswow64"):
+            directory = windows / folder
+            if not directory.is_dir() or not directory.resolve().is_relative_to(self.prefix):
                 continue
-            pending = link.with_name(link.name + ".amethyst-copy")
-            shutil.copyfile(target, pending)
-            pending.chmod(0o644)
-            pending.replace(link)
+            candidates = (directory.rglob("*") if folder == "Microsoft.NET"
+                          else (directory / name for name in _SYSTEM_FILES))
+            for link in candidates:
+                if not link.is_symlink() or not link.is_file():
+                    continue
+                target = link.resolve()
+                if target.is_relative_to(self.prefix):
+                    continue
+                subdir = str(link.parent.relative_to(windows))
+                if dll_origin(self.prefix, link.name, subdir=subdir) is not DllOrigin.BUILTIN:
+                    continue
+                with target.open("rb") as source, atomic_writer(link, mode="xb") as pending:
+                    shutil.copyfileobj(source, pending)
+                    os.fchmod(pending.fileno(), 0o644)
 
     def remove_mono(self):
         self.log("Removing Wine Mono from this prefix and clearing its .NET setup entries…")
@@ -238,7 +248,8 @@ class _Installer:
         orphans = set()
         for root in (r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
                      r"Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Uninstall"):
-            pattern = re.escape(registry.escape_key(root)) + r"\\\\\{[0-9A-Fa-f-]{36}\}"
+            pattern = (re.escape(registry.escape_key(root))
+                       + r"\\\\\{[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}")
             for key, values in registry.find_sections(self.prefix, pattern):
                 if values.get("displayname", "").startswith("Wine Mono"):
                     guid = key.rsplit("\\", 1)[-1]
@@ -246,9 +257,6 @@ class _Installer:
                         products.add(guid)
                     else:
                         orphans.add(key.replace("\\\\", "\\"))
-        # Wine Mono upgrades can leave the old version's Uninstall entry behind
-        # without its Windows Installer registration; msiexec /x then fails
-        # with ERROR_UNKNOWN_PRODUCT (1605, exit status 69).
         for key in sorted(orphans):
             self.run("reg", "delete", "HKLM\\" + key, "/f", allow_failure=True)
         for guid in sorted(products):

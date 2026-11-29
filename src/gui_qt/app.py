@@ -23863,22 +23863,17 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
     @staticmethod
     def _classify_log_line(line: str) -> str:
-        """Return the severity of a log line: 'error', 'warning' or ''.
-
-        Free-form backend messages are classified by keyword so error lines can
-        render red and warnings yellow. Output of the Steam runtime tools
-        carries a one-letter level tag instead ("E:" or "W:"), which counts
-        the same as a keyword on their lines."""
-        low = line.lower()
+        """Use Steam Runtime severity tags before checking free-form messages."""
         tag = _LOG_STEAM_RUNTIME_LEVEL_RE.search(line)
-        level = tag.group(1) if tag else ""
-        if level == "E" or any(
+        if tag:
+            return "error" if tag.group(1) == "E" else "warning"
+        low = line.lower()
+        if any(
                 k in low for k in
                 ("error", "failed", "failure", "fatal", "exception",
                  "traceback", "[err]", "could not", "cannot ", "can't")):
             return "error"
-        if level == "W" or any(
-                k in low for k in ("warn", "[warning]", "deprecat")):
+        if any(k in low for k in ("warn", "[warning]", "deprecat")):
             return "warning"
         return ""
 

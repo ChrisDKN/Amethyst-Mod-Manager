@@ -18,14 +18,15 @@ from gui_qt.wabbajack.setup import CappedComboBox
 
 
 def _screen_resolution():
-    """Return [width, height] of the primary screen in physical pixels, or None.
-
-    Qt reports geometry in device-independent pixels, which the UI scale and
-    desktop scaling shrink; the device pixel ratio converts back.
-    """
     screen = QGuiApplication.primaryScreen()
     if screen is None:
         return None
+    if screen.name() and QGuiApplication.platformName().startswith(("xcb", "wayland")):
+        from Utils.ui.config import get_monitor_pixel_size
+
+        width, height = get_monitor_pixel_size(screen.name())
+        if 320 <= width <= 16384 and 320 <= height <= 16384:
+            return [width, height]
     size, ratio = screen.size(), screen.devicePixelRatio()
     resolution = [round(size.width() * ratio), round(size.height() * ratio)]
     return resolution if all(320 <= n <= 16384 for n in resolution) else None
