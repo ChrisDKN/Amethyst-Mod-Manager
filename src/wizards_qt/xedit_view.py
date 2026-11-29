@@ -15,8 +15,8 @@ extracted under Profiles/<game>/Applications/<app_dir>/):
   4. Deploy the modlist (auto-starts through QtWizardContext.run_deploy).
   5. Choose Proton version + prefix placement (shared ProtonStepWidget).
   6. Run <xEdit>.exe via Proton with -d:<game>/Data after prefix prep
-     (registry seed, plugins.txt + My Games links, viewsettings seed, WinXP
-     compat flag).  When the tool exits: wineserver shutdown → finalize
+     (registry seed, plugins.txt + My Games links, viewsettings seed, runner-specific
+     Windows XP compatibility).  When the tool exits: wineserver shutdown → finalize
      pending ``<plugin>.save.<timestamp>`` renames → restore_after_xedit
      (full un-deploy so edited plugins land back in their mod folders) →
      close + modlist refresh.

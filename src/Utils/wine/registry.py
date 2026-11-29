@@ -12,12 +12,8 @@ are handled here:
     therefore case-insensitive on both the key path and the value name, and
     :func:`read_values` returns lowercased names.
 
-This module only reads. The in-place section *editors* -
-``deploy_wine_dll.apply_wine_dll_overrides`` and
-``Utils.bethesda.xedit.set_winxp_compat``
-- keep their own parsers on purpose: their reading is inseparable from sorted
-insertion, ``#time=`` FILETIME rewriting and atomic writes, and reworking them
-would risk corrupting user prefixes for no user-visible gain.
+The in-place editors in ``Utils.deployment.wine_dll`` handle sorted insertion,
+``#time=`` FILETIME rewriting and atomic writes.
 
 Unreadable or absent hives read as ``None``.
 """

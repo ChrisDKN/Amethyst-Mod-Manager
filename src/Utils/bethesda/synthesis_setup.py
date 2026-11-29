@@ -230,15 +230,20 @@ def win11_present(prefix):
             and read_value(prefix, r"Software\Microsoft\Windows NT\CurrentVersion", "CurrentBuild") == "22000")
 
 
-def registry_patches_present(prefix):
+def registry_patches_present(prefix, *, xedit_winxp):
     from .synthesis import _DLL_OVERRIDES, _XEDIT_EXECUTABLES
-    from Utils.wine.registry import read_value
+    from Utils.wine.registry import HIVE_USER, read_value
 
     expected = [(r"Software\Wine\DllOverrides", name, "native,builtin") for name in _DLL_OVERRIDES]
-    expected += [(rf"Software\Wine\AppDefaults\{name}", "Version", "winxp") for name in _XEDIT_EXECUTABLES]
     expected += [(r"Software\Wine\X11 Driver", "UseTakeFocus", "N"),
                  (r"Software\Wine\AppDefaults\Pandora Behaviour Engine+.exe\X11 Driver", "Decorated", "N")]
-    return all(read_value(prefix, key, name, hive="user.reg") == value for key, name, value in expected)
+    if not all(read_value(prefix, key, name, hive=HIVE_USER) == value for key, name, value in expected):
+        return False
+    xedit_versions = (
+        read_value(prefix, rf"Software\Wine\AppDefaults\{name}", "Version", hive=HIVE_USER)
+        for name in _XEDIT_EXECUTABLES
+    )
+    return all(((version or "").casefold() == "winxp") == xedit_winxp for version in xedit_versions)
 
 
 def prepare_prefix(game, script, *, cancel=None, before_write=lambda: None, checkpoint=lambda: None,

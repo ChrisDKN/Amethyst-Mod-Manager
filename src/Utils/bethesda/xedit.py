@@ -14,13 +14,14 @@ import hashlib
 import os
 import re as _re
 import shutil
+import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from Utils.atomic_write import write_atomic_text
-from Utils.wine.registry import guard_user_hive
+from Utils.wine.registry import HIVE_USER, guard_user_hive, normalize_pfx, read_value
 
 if TYPE_CHECKING:
     from Games.base_game import BaseGame
@@ -282,86 +283,70 @@ def flatten_subdirs(dest: Path, exe_name: str) -> None:
             break
 
 
+def xedit_needs_winxp(runner: Path, env: dict) -> bool:
+    from Utils.launchers.steam import proton_run_command
+    from Utils.wine.protontricks import _proton_prefix_version
+
+    runner = Path(runner)
+    wine = runner
+    if runner.name not in ("wine", "wine64"):
+        wine = next(
+            (path for folder in ("files", "dist") for name in ("wine", "wine64")
+             if (path := runner.parent / folder / "bin" / name).is_file()),
+            None,
+        )
+
+    if wine is not None:
+        probe_env = env.copy()
+        try:
+            result = subprocess.run(
+                proton_run_command(wine, "--version", env=probe_env),
+                env=probe_env, capture_output=True, text=True, errors="replace", timeout=5,
+            )
+        except (OSError, subprocess.TimeoutExpired, RuntimeError):
+            pass
+        else:
+            version = _re.search(r"^wine-(\d+)\.\d+\b", result.stdout, _re.MULTILINE)
+            if result.returncode == 0 and version is not None:
+                return int(version.group(1)) < 11
+
+    # Bundled Wine may require the Steam runtime even for --version.
+    proton_version = _proton_prefix_version(runner)
+    version = _re.match(r"(?:GE-Proton|CachyOS-)?(\d+)[.-]", proton_version or "")
+    return version is None or int(version.group(1)) < 11
+
+
 @guard_user_hive
-def set_winxp_compat(prefix_path: Path, exe: Path, log_fn=None) -> None:
-    """Set the Wine per-app Windows version for *exe* to Windows XP.
+def _configure_xedit_compat(
+    prefix_path: Path, exe: Path, runner: Path, env: dict, *, winxp: bool, log_fn,
+) -> None:
+    from Utils.launchers.steam import proton_run_command
 
-    This writes the same entry that winecfg writes when you select an
-    application and change its Windows Version to "Windows XP":
-        HKCU\\Software\\Wine\\AppDefaults\\<exe.name>  "Version"="winxp"
-    in user.reg.
-    """
-    import time as _time
-
-    _log = log_fn or _noop
-
-    # Accept either pfx/ directly or its compatdata parent
-    if not (prefix_path / "user.reg").is_file() and (prefix_path / "pfx" / "user.reg").is_file():
-        prefix_path = prefix_path / "pfx"
-    user_reg = prefix_path / "user.reg"
-    if not user_reg.is_file():
-        _log(f"Warning: user.reg not found at {user_reg}; skipping WinXP version flag.")
-        return
-
-    try:
-        text = user_reg.read_text(encoding="utf-8", errors="replace")
-    except OSError as exc:
-        _log(f"Warning: could not read user.reg: {exc}")
-        return
-
-    section_header = f"[Software\\\\Wine\\\\AppDefaults\\\\{exe.name}]"
-    lines = text.splitlines(keepends=True)
-
-    section_start: int | None = None
-    section_end: int | None = None
-    for i, line in enumerate(lines):
-        stripped = line.strip()
-        if stripped.lower().startswith(section_header.lower()):
-            section_start = i
-        elif section_start is not None and stripped.startswith("["):
-            section_end = i
-            break
-
-    _filetime_hex = format(int((_time.time() + 11644473600) * 1e7), "x")
-    entry_line = '"Version"="winxp"\n'
-
-    if section_start is None:
-        if lines and not lines[-1].endswith("\n"):
-            lines.append("\n")
-        lines.append("\n")
-        lines.append(f"{section_header} {_filetime_hex}\n")
-        lines.append(f"#time={_filetime_hex}\n")
-        lines.append(entry_line)
-        _log(f"SSEEdit: set Windows version to WinXP for {exe.name}.")
+    key = rf"Software\Wine\AppDefaults\{exe.name}"
+    current = read_value(normalize_pfx(prefix_path), key, "Version", hive=HIVE_USER)
+    if (current or "").casefold() == "winxp":
+        if winxp:
+            return
+        action = ("delete", "HKCU\\" + key, "/v", "Version", "/f")
+    elif winxp:
+        action = ("add", "HKCU\\" + key, "/v", "Version", "/t", "REG_SZ", "/d", "winxp", "/f")
     else:
-        body_start = section_start + 1
-        body_end = section_end if section_end is not None else len(lines)
-        key_lines = lines[body_start:body_end]
+        return
 
-        lines[section_start] = f"{section_header} {_filetime_hex}\n"
-        for j, kline in enumerate(key_lines):
-            if kline.lower().startswith("#time="):
-                key_lines[j] = f"#time={_filetime_hex}\n"
-                break
-
-        found = False
-        for j, kline in enumerate(key_lines):
-            if kline.lower().startswith('"version"='):
-                if kline.strip() != entry_line.strip():
-                    key_lines[j] = entry_line
-                    _log(f"SSEEdit: updated Windows version to WinXP for {exe.name}.")
-                found = True
-                break
-        if not found:
-            key_lines.append(entry_line)
-            _log(f"SSEEdit: set Windows version to WinXP for {exe.name}.")
-
-        lines[body_start:body_end] = key_lines
-
+    registry_env = env.copy()
     try:
-        write_atomic_text(user_reg, "".join(lines))
-    except OSError as exc:
-        _log(f"Warning: could not write user.reg: {exc}")
+        result = subprocess.run(
+            proton_run_command(runner, "runinprefix", "reg", *action, env=registry_env),
+            env=registry_env, capture_output=True, text=True, errors="replace", timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired, RuntimeError) as exc:
+        log_fn(f"xEdit: could not update Windows compatibility for {exe.name}: {exc}")
+        return
+    if result.returncode:
+        detail = (result.stderr or result.stdout).strip()[:200]
+        log_fn(f"xEdit: could not update Windows compatibility for {exe.name}: {detail or result.returncode}")
+        return
+    log_fn(f"xEdit: {'enabled' if winxp else 'cleared'} Windows XP compatibility for {exe.name}.")
 
 
 def xedit_settings_ext(xedit_name: str) -> str:
@@ -523,12 +508,11 @@ def prepare_xedit_prefix(
     AppData and the game prefix's My Games folder (xEdit fatals without the
     game INI).  When *xedit_name*/*exe* are given (full xEdit / QAC, not the
     DynDOLOD tools) it also seeds the viewsettings file to suppress the
-    first-run nags and sets the per-app WinXP compat flag.
+    first-run nags and configures Windows XP compatibility for the runner.
 
     Blocking (the registry seed runs wine); call from a worker thread.
     """
     _log = log_fn or _noop
-    from Utils.wine.registry import normalize_pfx
     pfx = normalize_pfx(compat_data)
 
     from Utils.bethesda.registry import maybe_register_for_game
@@ -546,4 +530,7 @@ def prepare_xedit_prefix(
 
     if xedit_name and exe is not None:
         seed_xedit_viewsettings(game, pfx, xedit_name, log_fn=_log)
-        set_winxp_compat(compat_data, exe, log_fn=_log)
+        _configure_xedit_compat(
+            compat_data, exe, proton_script, env,
+            winxp=xedit_needs_winxp(proton_script, env), log_fn=_log,
+        )
