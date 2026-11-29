@@ -12992,6 +12992,10 @@ Run the Downgrade wizard to patch the game back to a version FOSE supports. Your
         <translation>No plugins are owned by mods in the modlist.</translation>
     </message>
     <message>
+        <source>Failed to sync plugin load order: {0}</source>
+        <translation>Failed to sync plugin load order: {0}</translation>
+    </message>
+    <message>
         <source>Locked plugin positions prevent syncing with the modlist.</source>
         <translation>Locked plugin positions prevent syncing with the modlist.</translation>
     </message>

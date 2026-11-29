@@ -21861,8 +21861,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
             save_plugins,
         )
         from Utils.plugins import enforce_primary_plugin_order
-        new_rows, _moved, matched = apply_modlist_order(
-            rows, mod_names, conflict_data.plugin_owner)
+        try:
+            new_rows, _moved, matched = apply_modlist_order(
+                rows, mod_names, conflict_data.plugin_owner)
+        except Exception as exc:
+            self._notify(self.tr("Failed to sync plugin load order: {0}").format(exc), "error")
+            return
         if not matched:
             self._notify(self.tr("No plugins are owned by mods in the modlist."), "info")
             return
