@@ -28,11 +28,13 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from Games.ue5_game import UE5Game, UE5Rule
+from Games.ue5_game import UE5Game, UE5Rule, _VANILLA_BACKUP_DIR
 from Games.Bethesda.bethesda_ini import _read_ini_key, _set_ini_key
 from Utils.deployment import CustomRule, LinkMode
 from Utils.config_paths import get_profiles_dir
-from Utils.atomic_write import write_atomic
+from Utils.atomic_write import write_atomic, write_atomic_text
+from Utils.deployment.shared import _resolve_root_path
+from Utils.plugins import PluginEntry, read_plugins, write_plugins
 
 # Plugins.txt lives here inside the game root (OblivionRemastered/)
 _PLUGINS_TXT_GAME_REL = Path("Content/Dev/ObvData/Data/Plugins.txt")
@@ -55,6 +57,8 @@ class OblivionRemastered(UE5Game):
         "Knights.esp",
         "AltarESPMain.esp", "AltarDeluxe.esp", "AltarESPLocal.esp",
     ]
+    primary_plugin_order = vanilla_plugins
+    plugins_excluded = frozenset({"altargymnavigation.esp", "tamrielleveledregion.esp"})
 
     # Data-folder mods (often ported from original Oblivion) can still be
     # authored as BAIN packages, so keep the picker despite the UE5 base.
@@ -377,7 +381,7 @@ class OblivionRemastered(UE5Game):
         game_path = self.get_game_path()
         if game_path is None:
             return None
-        return game_path / _PLUGINS_TXT_GAME_REL.parent
+        return _resolve_root_path(game_path, _PLUGINS_TXT_GAME_REL).parent
 
     def get_game_path(self) -> Path | None:
         """Resolve the project directory from an install or direct project path."""
@@ -423,69 +427,102 @@ class OblivionRemastered(UE5Game):
             return self._staging_path / "mods"
         return _PROFILES_DIR / self.name / "mods"
 
-    # -----------------------------------------------------------------------
-    # Deploy / restore (adds Plugins.txt symlink)
-    # -----------------------------------------------------------------------
-
     def _plugins_txt_target(self) -> Path | None:
-        game_path = self.get_game_path()
-        if game_path is None:
-            return None
-        return game_path / _PLUGINS_TXT_GAME_REL
+        data_dir = self.get_vanilla_plugins_path()
+        return data_dir / _PLUGINS_TXT_GAME_REL.name if data_dir else None
 
-    def _symlink_plugins_txt(self, profile: str, log_fn) -> None:
-        _log = log_fn
+    def _deployment_plugins(self, profile: str) -> list[PluginEntry]:
+        from Utils.games.registry import _vanilla_plugins_for_game
+
+        source = self.get_profile_root() / "profiles" / profile / "plugins.txt"
+        vanilla = _vanilla_plugins_for_game(self)
+        entries = [PluginEntry(name, True) for name in vanilla.values()]
+        excluded = self.plugins_excluded | {name.lower() for name in self.vanilla_plugins}
+        entries.extend(
+            entry for entry in read_plugins(source, star_prefix=False)
+            if entry.name.lower() not in excluded
+        )
+        return entries
+
+    def _deploy_plugins_txt(self, profile: str, log_fn) -> None:
+        game_path = self.get_game_path()
+        target = self._plugins_txt_target()
+        if game_path is None or target is None:
+            return
+        entries = self._deployment_plugins(profile)
+        if not entries:
+            return
+
+        variants = [
+            path for path in target.parent.iterdir()
+            if path.name.lower() == target.name.lower()
+            and (path.is_symlink() or path.is_file())
+        ] if target.parent.is_dir() else []
+        manifest = self._ue5_deployed_manifest_path()
+        deployed = manifest.read_text(encoding="utf-8").splitlines()
+        backup_root = (self._game_path or game_path) / _VANILLA_BACKUP_DIR
+        for original in variants:
+            rel = original.relative_to(game_path)
+            backup = backup_root / rel
+            if (not original.is_symlink() and not backup.exists()
+                    and rel.as_posix() not in deployed and str(original) not in deployed):
+                write_atomic(backup, original.read_bytes())
+            deployed.append(rel.as_posix())
+        deployed.append(target.relative_to(game_path).as_posix())
+        write_atomic_text(manifest, "\n".join(dict.fromkeys(deployed)))
+        for original in variants:
+            if original != target:
+                original.unlink()
+        write_plugins(target, entries, star_prefix=False)
+        log_fn(f"  Wrote {target.name} → {target}")
+
+    def _remove_plugins_txt_symlink(self, log_fn) -> None:
+        from Utils.games.registry import _vanilla_plugins_for_game
+        from Utils.plugins import remove_plugins_copy
+
         target = self._plugins_txt_target()
         if target is None:
             return
-        source = self.get_profile_root() / "profiles" / profile / "plugins.txt"
-        if not source.is_file():
-            _log(f"  WARN: plugins.txt not found at {source} - skipping deploy.")
-            return
-        from Utils.plugins import deploy_plugins_copy
-        content = source.read_text(encoding="utf-8")
-        deploy_plugins_copy(target.parent, target.name, content, _log)
-
-    def _remove_plugins_txt_symlink(self, log_fn) -> None:
-        from Utils.plugins import remove_plugins_copy
-        target = self._plugins_txt_target()
-        if target is not None:
-            remove_plugins_copy(target.parent, target.name, log_fn)
+        if target.is_file() and not target.is_symlink():
+            current = [entry.name.lower() for entry in read_plugins(target, star_prefix=False)]
+            if current == list(_vanilla_plugins_for_game(self)):
+                return
+        remove_plugins_copy(target.parent, target.name, log_fn)
 
     def _vfs_populate_ue5_layer_files(
         self, destination: Path, profile: str, log_fn,
     ) -> None:
-        """Generate Plugins.txt inside the private UE project layer."""
-        source = self.get_profile_root() / "profiles" / profile / "plugins.txt"
-        if not source.is_file():
-            log_fn(f"  WARN: plugins.txt not found at {source} - skipping deploy.")
+        from Utils.games.frameworks import resolve_file_ci
+
+        target = self._plugins_txt_target()
+        game_path = self.get_game_path()
+        if target is None or game_path is None:
             return
-        from Utils.plugins import deploy_plugins_copy
-        target = Path(destination) / _PLUGINS_TXT_GAME_REL
-        content = source.read_text(encoding="utf-8")
-        deploy_plugins_copy(target.parent, target.name, content, log_fn)
+        entries = self._deployment_plugins(profile)
+        if not entries:
+            return
+        relative = target.relative_to(game_path)
+        if not target.is_file():
+            original = resolve_file_ci(game_path, relative)
+            if original is not None:
+                relative = original.relative_to(game_path)
+        write_plugins(destination / relative, entries, star_prefix=False)
 
     def deploy(self, log_fn=None, mode: LinkMode = LinkMode.HARDLINK,
                profile: str = "default", progress_fn=None) -> None:
         super().deploy(log_fn=log_fn, mode=mode, profile=profile, progress_fn=progress_fn)
-        if self.vfs_launch_enabled:
-            return
-        _log = log_fn or (lambda _: None)
-        _log("Symlinking Plugins.txt ...")
-        self._symlink_plugins_txt(profile, _log)
+        if not self.vfs_launch_enabled:
+            self._deploy_plugins_txt(profile, log_fn or (lambda _: None))
 
     def restore(self, log_fn=None, progress_fn=None) -> None:
-        from Utils.vfs import has_deployment_state
         _log = log_fn or (lambda _: None)
-        had_physical = self._ue5_deployed_manifest_path().is_file()
-        was_vfs = (
-            has_deployment_state(self)
-            or self._vfs_external_manifest_path().exists()
-            or self._vfs_prefix_context_path().exists()
-        )
+        manifest = self._ue5_deployed_manifest_path()
+        if manifest.is_file():
+            deployed = manifest.read_text(encoding="utf-8").splitlines()
+            plugins_rel = _PLUGINS_TXT_GAME_REL.as_posix().lower()
+            if not any(path.lower() == plugins_rel for path in deployed):
+                self._remove_plugins_txt_symlink(_log)
         self._restore_launcher(_log)
         super().restore(log_fn=log_fn, progress_fn=progress_fn)
-        if had_physical or not was_vfs:
-            self._remove_plugins_txt_symlink(_log)
         from Utils.deployment import restore_root_folder_for_game
         restore_root_folder_for_game(self, log_fn=_log)

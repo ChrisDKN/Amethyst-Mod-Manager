@@ -499,8 +499,11 @@ def load_plugins(game, profile: str,
         _diag(f"load_plugins: no plugins.txt (path={p}) → 0 rows")
         return []
     star = getattr(game, "plugins_use_star_prefix", True)
-    entries = read_plugins(p, star_prefix=star)
-    saved_order = read_loadorder(p.parent / "loadorder.txt")
+    excluded = getattr(game, "plugins_excluded", ())
+    entries = [entry for entry in read_plugins(p, star_prefix=star)
+               if entry.name.lower() not in excluded]
+    saved_order = [name for name in read_loadorder(p.parent / "loadorder.txt")
+                   if name.lower() not in excluded]
     _diag(f"load_plugins: profile={profile!r} plugins.txt={len(entries)} "
           f"loadorder.txt={len(saved_order)} "
           f"active_dir={getattr(game, '_active_profile_dir', None)}")
@@ -523,6 +526,7 @@ def load_plugins(game, profile: str,
     exts = tuple(e.lower() for e in (getattr(game, "plugin_extensions", []) or [])) \
         or (".esp", ".esm", ".esl")
     listed_lower = {e.name.lower() for e in entries}
+    listed_lower.update(excluded)
     # Legacy (non-star) games have no disabled syntax in plugins.txt - a
     # user-disabled plugin is OMITTED from the file and survives only in
     # loadorder.txt (see Utils/plugins/__init__.py). Reconstruct those names as
