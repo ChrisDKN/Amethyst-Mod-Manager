@@ -16,6 +16,7 @@ import os
 import re
 import threading
 from dataclasses import dataclass, replace
+from graphlib import TopologicalSorter, CycleError
 from pathlib import Path
 
 from Utils.app_log import app_log
@@ -1681,12 +1682,17 @@ def apply_loot_sort(rows: list[PluginRow], locked_indices: dict[int, PluginRow],
 def apply_modlist_order(rows: list[PluginRow], mod_names: list[str],
                         plugin_owner: dict[str, str]
                         ) -> "tuple[list[PluginRow], int, int]":
-    """Order plugins by ascending mod priority, then by filename role."""
+    """Order plugins by ascending mod priority, then by dependency order (masters first)."""
     positions = {name.lower(): i for i, name in enumerate(mod_names)}
-    patch_patterns = (
-        r"(?:hot|bug)[ ._-]?fix", r"\bfix\b", "patch", "add[ ._-]?on",
-        "expansion", "expanded", "extension", "ext", "remastered",
-    )
+
+    # Plugin order based on a topological sort of their dependencies (mod order takes priority)
+    plugin_graph = {row.name.lower(): row.masters or [] for row in rows}
+    try:
+        plugin_order = {name: i
+                        for i, name in enumerate(TopologicalSorter(plugin_graph).static_order())}
+    except CycleError as exc:
+        print(f"[plugins] apply_modlist_order failed: {exc}", flush=True)
+        raise ValueError("Cyclic master dependency: " + str(exc.args[1])) from exc
 
     def sort_key(item):
         index, row = item
@@ -1695,9 +1701,8 @@ def apply_modlist_order(rows: list[PluginRow], mod_names: list[str],
             return (-2, (), index, "")
         mod_pos = positions.get(owner.lower()) if owner else None
         name = row.name.lower()
-        role = tuple(bool(re.search(pattern, name))
-                     for pattern in patch_patterns)
-        return (-1 if mod_pos is None else mod_pos, role, len(name), name)
+        plg_pos = plugin_order.get(name)
+        return (-1 if mod_pos is None else mod_pos, plg_pos, len(name), name)
 
     matched = 0
     for row in rows:
