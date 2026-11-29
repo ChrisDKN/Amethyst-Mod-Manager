@@ -16,7 +16,8 @@ import os
 import re
 import threading
 from dataclasses import dataclass, replace
-from graphlib import TopologicalSorter, CycleError
+from graphlib import CycleError, TopologicalSorter
+from heapq import heapify, heappop, heappush
 from pathlib import Path
 
 from Utils.app_log import app_log
@@ -1679,37 +1680,74 @@ def apply_loot_sort(rows: list[PluginRow], locked_indices: dict[int, PluginRow],
     return new_rows, moved
 
 
+def _reachable_plugins(start: int, graph: list[set[int]]) -> set[int]:
+    seen = {start}
+    pending = [start]
+    while pending:
+        unseen = graph[pending.pop()] - seen
+        seen.update(unseen)
+        pending.extend(unseen)
+    return seen
+
+
+def _resolve_disabled_master_cycles(rows: list[PluginRow], dependencies: list[set[int]],
+                                    priorities: list[int]) -> None:
+    while True:
+        try:
+            TopologicalSorter(dict(enumerate(dependencies))).prepare()
+            return
+        except CycleError as exc:
+            dependents: list[set[int]] = [set() for _ in rows]
+            for index, masters in enumerate(dependencies):
+                for master in masters:
+                    dependents[master].add(index)
+            start = exc.args[1][0]
+            component = (_reachable_plugins(start, dependencies)
+                         & _reachable_plugins(start, dependents))
+            if any(rows[index].enabled for index in component):
+                names = ", ".join(rows[index].name for index in sorted(component))
+                message = f"Cyclic master dependency: {names}"
+                print(f"[plugins] apply_modlist_order failed: {message}", flush=True)
+                raise ValueError(message) from exc
+
+            # Retain the existing order within each mod for the disabled cycle.
+            cycle = sorted(component, key=lambda index: (priorities[index], index))
+            for index in cycle:
+                dependencies[index].difference_update(component)
+            for master, dependent in zip(cycle, cycle[1:]):
+                dependencies[dependent].add(master)
+
+
 def apply_modlist_order(rows: list[PluginRow], mod_names: list[str],
                         plugin_owner: dict[str, str]
                         ) -> "tuple[list[PluginRow], int, int]":
-    """Order plugins by ascending mod priority, then by dependency order (masters first)."""
+    """Order plugins by mod priority and same-mod master dependencies."""
     positions = {name.lower(): i for i, name in enumerate(mod_names)}
+    mod_positions = [positions.get((plugin_owner.get(row.name.lower()) or "").lower(), -1)
+                     for row in rows]
+    matched = sum(position >= 0 for position in mod_positions)
+    priorities = [-2 if row.vanilla else position for row, position in zip(rows, mod_positions)]
+    by_name = {row.name.lower(): index for index, row in enumerate(rows)}
+    dependencies = [{by_name[master] for master in row.masters or () if master in by_name}
+                    for row in rows]
+    _resolve_disabled_master_cycles(rows, dependencies, priorities)
 
-    # Plugin order based on a topological sort of their dependencies (mod order takes priority)
-    plugin_graph = {row.name.lower(): row.masters or [] for row in rows}
-    try:
-        plugin_order = {name: i
-                        for i, name in enumerate(TopologicalSorter(plugin_graph).static_order())}
-    except CycleError as exc:
-        print(f"[plugins] apply_modlist_order failed: {exc}", flush=True)
-        raise ValueError("Cyclic master dependency: " + str(exc.args[1])) from exc
+    sorter = TopologicalSorter({
+        index: [master for master in masters
+                if priorities[index] != -2 and priorities[master] == priorities[index]]
+        for index, masters in enumerate(dependencies)
+    })
+    sorter.prepare()
+    ready = [(priorities[index], index) for index in sorter.get_ready()]
+    heapify(ready)
+    ordered = []
+    while ready:
+        _, index = heappop(ready)
+        ordered.append(rows[index])
+        sorter.done(index)
+        for dependent in sorter.get_ready():
+            heappush(ready, (priorities[dependent], dependent))
 
-    def sort_key(item):
-        index, row = item
-        owner = plugin_owner.get(row.name.lower())
-        if row.vanilla:
-            return (-2, (), index, "")
-        mod_pos = positions.get(owner.lower()) if owner else None
-        name = row.name.lower()
-        plg_pos = plugin_order.get(name)
-        return (-1 if mod_pos is None else mod_pos, plg_pos, len(name), name)
-
-    matched = 0
-    for row in rows:
-        owner = plugin_owner.get(row.name.lower())
-        if owner and owner.lower() in positions:
-            matched += 1
-    ordered = [row for _, row in sorted(enumerate(rows), key=sort_key)]
     moved = sum(a.name.lower() != b.name.lower()
                 for a, b in zip(rows, ordered))
     return ordered, moved, matched
