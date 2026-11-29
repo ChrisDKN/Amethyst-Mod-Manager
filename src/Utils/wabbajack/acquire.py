@@ -28,6 +28,21 @@ from .verification import bind_verification, file_stamp, verified_replace
 _active_lock = threading.Lock()
 _active = {}
 _AGGREGATE_INTERVAL = 0.5
+_TRANSIENT_DOWNLOAD_SUFFIXES = (
+    ".part",
+    ".tmp",
+    ".crdownload",
+    ".download",
+    ".opdownload",
+    ".partial",
+    ".aria2",
+    ".filepart",
+)
+
+
+def _is_transient_download_name(name: str) -> bool:
+    """Return True for hidden/browser temp files and in-flight partial downloads."""
+    return name.startswith(".") or name.lower().endswith(_TRANSIENT_DOWNLOAD_SUFFIXES)
 
 
 class ArchiveCacheIndex:
@@ -73,7 +88,7 @@ class ArchiveCacheIndex:
                                 if stop is not None and stop.is_set():
                                     raise InterruptedError("Installation stopped")
                                 try:
-                                    if not entry.is_file() or entry.name.endswith((".part", ".tmp")):
+                                    if not entry.is_file() or _is_transient_download_name(entry.name):
                                         continue
                                     size = entry.stat().st_size
                                 except OSError:
@@ -106,6 +121,8 @@ class ArchiveCacheIndex:
 
     def add(self, path):
         path = Path(path).resolve()
+        if _is_transient_download_name(path.name):
+            return
         size = path.stat().st_size
         with self._lock:
             if path.parent in self.roots and size in self.sizes:
