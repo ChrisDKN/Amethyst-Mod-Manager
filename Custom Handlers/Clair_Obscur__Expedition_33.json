@@ -2,11 +2,20 @@
   "name": "Clair Obscur: Expedition 33",
   "game_id": "Clair_Obscur__Expedition_33",
   "exe_name": "Sandfall/Binaries/Win64/SandFall-Win64-Shipping.exe",
+  "exe_name_alts": [
+    "Sandfall/Binaries/Win64/SandFallGOG-Win64-Shipping.exe"
+  ],
   "deploy_type": "ue5",
   "mod_data_path": "Sandfall",
   "steam_id": "1903340",
   "nexus_game_domain": "clairobscurexpedition33",
+  "additional_nexus_domains": [],
+  "thunderstore_community": "",
+  "hexium_community": "",
   "image_url": "https://cdn2.steamgriddb.com/icon/5fd2e6e3604c8ebacfcc8104c8e24daa/32/256x256.png",
+  "auto_install_deps": [
+    "vcredist"
+  ],
   "mod_folder_strip_prefixes": [
     "Sandfall",
     "Binaries",
@@ -24,6 +33,10 @@
     "*EXTRACT_TO*",
     "*LICENSE*"
   ],
+  "excluded_loose_filenames": [],
+  "conflict_detection_ignore_filenames": [],
+  "conflict_detection_ignore_foldernames": [],
+  "conflict_ignore_foldernames": [],
   "mod_folder_strip_prefixes_post": [],
   "mod_install_prefix": "",
   "mod_required_top_level_folders": [],
@@ -40,6 +53,8 @@
   "custom_routing_rules": [
     {
       "dest": "drive_c/users/steamuser/AppData/Local/Sandfall/Saved/Config/Windows",
+      "extensions": [],
+      "folders": [],
       "filenames": [
         "Engine.ini",
         "Game.ini",
@@ -59,47 +74,107 @@
         "Compat.ini",
         "Lightmass.ini"
       ],
+      "loose_only": false,
+      "companion_extensions": [],
       "flatten": true,
-      "to_prefix": true
+      "include_siblings": false,
+      "to_prefix": true,
+      "mirror_dests": [],
+      "exclude_extensions": [],
+      "flatten_contents": false,
+      "rule_id": "legacy:7f2036839a5c5f551ac1"
     },
     {
       "dest": "Binaries/Win64",
       "extensions": [
         ".asi"
       ],
+      "folders": [],
+      "filenames": [],
+      "loose_only": false,
       "companion_extensions": [
         ".ini"
-      ]
+      ],
+      "flatten": false,
+      "include_siblings": false,
+      "to_prefix": false,
+      "mirror_dests": [],
+      "exclude_extensions": [],
+      "flatten_contents": false,
+      "rule_id": "legacy:a8ddb9ecefa0a4a7488d"
     },
     {
       "dest": "Binaries/Win64/ue4ss/Mods",
+      "extensions": [],
       "folders": [
         "Scripts"
       ],
-      "include_siblings": true
+      "filenames": [],
+      "loose_only": false,
+      "companion_extensions": [],
+      "flatten": false,
+      "include_siblings": true,
+      "to_prefix": false,
+      "mirror_dests": [],
+      "exclude_extensions": [],
+      "flatten_contents": false,
+      "rule_id": "legacy:51a1364ff7a2ec2d4f3b"
     },
     {
       "dest": "Binaries/Win64/ue4ss/Mods",
+      "extensions": [],
+      "folders": [],
       "filenames": [
         "main.dll"
       ],
-      "include_siblings": true
+      "loose_only": false,
+      "companion_extensions": [],
+      "flatten": false,
+      "include_siblings": true,
+      "to_prefix": false,
+      "mirror_dests": [],
+      "exclude_extensions": [],
+      "flatten_contents": false,
+      "rule_id": "legacy:f40c44ba442fc53b5e9b"
     },
     {
       "dest": "Binaries/Win64/ue4ss/Mods",
+      "extensions": [],
+      "folders": [],
       "filenames": [
         "mods.txt"
       ],
-      "loose_only": true
+      "loose_only": true,
+      "companion_extensions": [],
+      "flatten": false,
+      "include_siblings": false,
+      "to_prefix": false,
+      "mirror_dests": [],
+      "exclude_extensions": [],
+      "flatten_contents": false,
+      "rule_id": "legacy:adddac823ba9cc449c0a"
     },
     {
       "dest": "Binaries/Win64/ue4ss",
+      "extensions": [],
+      "folders": [],
       "filenames": [
         "UE4SS.dll"
-      ]
+      ],
+      "loose_only": false,
+      "companion_extensions": [],
+      "flatten": false,
+      "include_siblings": false,
+      "to_prefix": false,
+      "mirror_dests": [],
+      "exclude_extensions": [],
+      "flatten_contents": false,
+      "rule_id": "legacy:95b87b7af6f6df5bacbe"
     }
   ],
+  "custom_install_rules": [],
+  "restore_whitelist": [],
   "custom_frameworks": {},
-  "version": 4,
+  "version": 5,
   "editable": false
 }
