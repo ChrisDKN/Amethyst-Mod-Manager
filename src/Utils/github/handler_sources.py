@@ -232,6 +232,7 @@ class HandlerSources:
 
     def definitions(self):
         state = self._state()
+        enabled = {source["id"]: source for source in state["sources"] if source["enabled"]}
         definitions = []
         for gid, options in self._options(state).items():
             chosen = self._chosen(state, gid, options)
@@ -239,8 +240,26 @@ class HandlerSources:
             definition["name"] = state["names"].get(gid, definition["name"])
             definition["_source_file"] = str(chosen["path"])
             definition["_repository_source"] = chosen["source_id"]
+            definition["_repository_updates"] = [
+                enabled[key] for key in self._update_options(chosen, options, enabled)
+            ]
             definitions.append(definition)
         return definitions
+
+    @staticmethod
+    def _update_options(chosen, options, enabled):
+        source_id = chosen["source_id"]
+        if source_id is not None:
+            return {source_id: chosen} if source_id in enabled else {}
+        return {key: option for key, option in options.items() if key in enabled}
+
+    def handler_update_options(self, game_id):
+        state = self._state()
+        options = self._options(state).get(game_id)
+        if not options:
+            return {}
+        enabled = {source["id"] for source in state["sources"] if source["enabled"]}
+        return self._update_options(self._chosen(state, game_id, options), options, enabled)
 
     def selected_handler(self, game_id):
         state = self._state()
@@ -363,4 +382,4 @@ class HandlerSources:
             self._write(state)
             current_options = self._options(state)[gid]
             current = self._chosen(state, gid, current_options)
-            return previous != current
+            return previous != current or sid not in options

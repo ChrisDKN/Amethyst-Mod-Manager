@@ -3509,14 +3509,18 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 and (getattr(game, "editable", False) or load_dev_mode())):
             actions.append(
                 (self.tr("Edit custom game…"), lambda: self._on_game_action("edit_custom")))
-        defn = getattr(game, "_defn", None) if game is not None else None
-        if (game is not None
-                and getattr(game, "is_custom", False)
-                and isinstance(defn, dict)
-                and defn.get("_repository_source")):
-            actions.append(
-                (self.tr("Force update handler"),
-                 lambda: self._on_game_action("update_handler")))
+        defn = getattr(game, "_defn", None)
+        if getattr(game, "is_custom", False) and isinstance(defn, dict):
+            sources = defn.get("_repository_updates", ())
+            if sources:
+                label = self.tr("Force update handler")
+                updates = [
+                    (" · ".join(part for part in (
+                        source["repository"], source["branch"], source["folder"]) if part),
+                     lambda source_id=source["id"]: self._force_update_handler(source_id))
+                    for source in sources
+                ]
+                actions.append((label, updates[0][1] if len(updates) == 1 else updates))
         open_items = [
             (self.tr("Game folder"),     lambda: self._open_game_dir("game")),
             (self.tr("Prefix folder"),   lambda: self._open_game_dir("prefix")),
@@ -3584,8 +3588,6 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._open_custom_game_tab()
         elif which == "edit_custom":
             self._open_edit_custom_game_tab()
-        elif which == "update_handler":
-            self._force_update_handler()
         else:
             self._append_log(f"[game] {which} (not wired yet)")
 
@@ -3671,36 +3673,21 @@ class MainWindow(QMainWindow, PluginPanelControls):
         view = CustomGameView(on_done=_done, existing=defn)
         self._tabs.open_tab(view, self.tr("Edit custom game"), key="custom_game")
 
-    def _force_update_handler(self):
-        """Re-download the active game's handler from its configured repository."""
+    def _force_update_handler(self, source_id):
         from gui_qt.runtime.safe_emit import safe_emit
         from Utils.github.sync import force_update_handler
         game = self._gs.game
-        defn = getattr(game, "_defn", None) if game is not None else None
-        if not isinstance(defn, dict):
-            self._append_log("[game] no handler definition to update")
+        if game is None:
             return
-        # Repo handlers are named <game_id>.json, but a local edit re-saves
-        # under the game_id - try the on-disk name first, then the canonical.
-        candidates = []
-        src = defn.get("_source_file", "")
-        if src:
-            candidates.append(Path(src).name)
-        gid_name = f"{game.game_id}.json"
-        if gid_name not in candidates:
-            candidates.append(gid_name)
         name = game.name
         self._notify(self.tr("Updating handler…"), "info")
-        self._append_log(f"[game] force handler update: {name} ({candidates[0]})")
+        self._append_log(f"[game] force handler update: {name} ({source_id})")
         force_update_handler(
-            candidates, game_id=game.game_id,
+            game.game_id, source_id,
             on_done=lambda status: safe_emit(
                 self._handler_force_updated, name, status))
 
     def _on_handler_force_updated(self, name: str, status: str):
-        """Force-update worker finished (UI thread). On a real update, reload
-        the game registry and re-select the game through the normal path so the
-        new definition takes effect everywhere (views, actions, play bar)."""
         if status == "failed":
             self._notify(
                 self.tr("Handler update failed - check your connection."),
@@ -3713,28 +3700,13 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if status == "unchanged":
             self._notify(self.tr("Handler is already up to date."), "info")
             return
-        from Utils.games.registry import _load_games
-        names = _load_games()
-        self._gs.game_names = names
-        real_names = [n for n in names if n != "No games configured"]
-        # A repo rename may have changed the display name; fall back sanely.
-        target = (name if name in real_names
-                  else (real_names[0] if real_names else None))
-        if target is not None:
-            self._refresh_game_selector_entries(current=target)
-            self._gs.set_game(target)
-            # set_game no-ops when the name didn't change (the common case) -
-            # but _load_games() just rebuilt the game object, so its active
-            # profile dir + per-profile path overrides must be re-applied.
-            self._gs._apply_active_profile()
-            self._game_selector.set_current(target)
-            self._refresh_game_actions()
-            self._refresh_profile_actions()
-            self._refresh_play_selector()
-            self._reload_modlist()
-            self._reload_plugins()
         self._append_log(f"[game] handler updated from repository: {name}")
-        self._notify(self.tr("Handler updated."), "success")
+        if status == "repository_updated":
+            self._notify(
+                self.tr("Repository handler updated. Use Game sources to activate it."), "success")
+        else:
+            self._on_handlers_synced()
+            self._notify(self.tr("Handler updated."), "success")
 
     def _start_gh_sync(self):
         """Kick off background sync of custom handlers + Qt plugins from GitHub."""

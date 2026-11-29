@@ -167,23 +167,17 @@ def sync_custom_handlers(on_changed: Optional[Callable[[], None]] = None,
     threading.Thread(target=_do, daemon=True).start()
 
 
-def force_update_handler(candidates,
-                         on_done: Optional[Callable[[str], None]] = None,
-                         *, game_id=None) -> None:
-    """Force-update the selected repository's handler for a game ID."""
+def force_update_handler(game_id, source_id,
+                         on_done: Optional[Callable[[str], None]] = None) -> None:
     def _do():
         from Utils.github.handler_sources import HandlerSources, _definition
         status = "missing"
         try:
             store = HandlerSources()
-            chosen = store.selected_handler(game_id) if game_id else None
-            if game_id is None:
-                matches = [store.selected_handler(game["game_id"]) for game in store.games()
-                           if any(option["filename"] in candidates for option in game["options"])]
-                chosen = matches[0] if len(matches) == 1 else None
-            if chosen and chosen["source_id"]:
+            chosen = store.handler_update_options(game_id).get(source_id)
+            if chosen:
                 source = next((s for s in store.sources()
-                               if s["id"] == chosen["source_id"] and s["enabled"]), None)
+                               if s["id"] == source_id and s["enabled"]), None)
                 if source:
                     entries = _handler_entries(source, force=True)
                     filename = chosen["filename"]
@@ -192,14 +186,17 @@ def force_update_handler(candidates,
                                          min_interval=0, force=True, allow_stale=False)
                         if raw is None:
                             raise OSError("Could not download " + filename)
-                        actual_gid, _ = _definition(raw)
-                        expected_gid, _ = _definition(json.dumps(chosen["definition"]))
-                        if actual_gid != expected_gid:
+                        actual_gid, definition = _definition(raw)
+                        if actual_gid != game_id:
                             raise ValueError("The repository handler changed its game ID.")
-                        current = store.selected_handler(actual_gid)
-                        if current and current["key"] == chosen["key"]:
-                            status = ("updated" if store.write_handler(source, filename, raw)
-                                      else "unchanged")
+                        current = store.handler_update_options(game_id).get(source_id)
+                        if current and current["filename"] == filename:
+                            if store.write_handler(source, filename, raw):
+                                status = "updated"
+                            elif current["definition"] != definition:
+                                status = "repository_updated"
+                            else:
+                                status = "unchanged"
         except Exception as exc:
             _log_sync("force_update_handler", f"update failed: {exc}")
             status = "failed"
