@@ -4162,12 +4162,27 @@ def _install_bundled_from_extracted(archive_root, modlist_path, staging_path,
 
 def _apply_collection_binary_patches(archive_root, collection_schema, staging_path,
                                      install_results, collection_slug,
-                                     revision_number, log, *, error_sink=None,
-                                     allowed_folders=None):
+                                     revision_number, log, *, game, profile_dir,
+                                     error_sink=None, allowed_folders=None):
     from Utils.collections.patches import apply_collection_patches
+    from Utils.deployment.shared import expand_separator_raw_deploy
+    from Utils.filegraph.constants import ROOT_FOLDER_NAME
+    from Utils.filegraph.paths import mod_strip_args
+    from Utils.profiles.state import read_mod_strip_prefixes, read_separator_deploy_paths
+
     staging_lower = ({p.name.lower(): p.name for p in staging_path.iterdir() if p.is_dir()}
                      if staging_path.exists() else {})
     protected = set()
+    per_mod_strips = read_mod_strip_prefixes(profile_dir)
+    separators = read_separator_deploy_paths(profile_dir)
+    raw_mods = expand_separator_raw_deploy(
+        separators, read_modlist(profile_dir / "modlist.txt")) if separators else set()
+    game_prefixes = getattr(game, "mod_folder_strip_prefixes", None)
+
+    def _strip_rules_for(folder, root_mod):
+        if folder == ROOT_FOLDER_NAME or folder in raw_mods:
+            return frozenset(), []
+        return mod_strip_args(folder, None if root_mod else game_prefixes, per_mod_strips)
 
     def _folder_for(schema_entry):
         src = schema_entry.get("source") or {}
@@ -4193,7 +4208,7 @@ def _apply_collection_binary_patches(archive_root, collection_schema, staging_pa
     result = apply_collection_patches(
         archive_root=archive_root, collection_schema=collection_schema,
         staging_path=staging_path, mod_folder_for=_folder_for, log_fn=log,
-        collection_slug=slug, collection_revision=rev_str)
+        collection_slug=slug, collection_revision=rev_str, strip_rules_for=_strip_rules_for)
     if protected:
         message = ("Collection patches skipped for protected existing mods: "
                    + ", ".join(sorted(protected)))
@@ -4301,7 +4316,8 @@ def _run_step3b(game, api, profile_dir, staging_path, collection_schema,
         try:
             _apply_collection_binary_patches(
                 archive_root, collection_schema, staging_path, install_results,
-                collection_slug, revision_number, log, error_sink=error_sink,
+                collection_slug, revision_number, log, game=game, profile_dir=profile_dir,
+                error_sink=error_sink,
                 allowed_folders=allowed_patch_folders)
         except Exception as exc:
             if error_sink is not None:
