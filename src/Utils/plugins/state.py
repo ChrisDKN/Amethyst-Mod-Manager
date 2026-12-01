@@ -27,7 +27,7 @@ from Utils.app_log import safe_print as print  # noqa: A004
 from Utils.diagnostics.performance import span
 from Utils.plugins import (
     read_plugins, read_loadorder, write_plugins, write_loadorder, PluginEntry,
-    enforce_primary_plugin_order,
+    enforce_primary_plugin_order, insert_by_loadorder,
 )
 
 # Verbose plugin-panel diagnostics. Set AMM_PLUGIN_DIAG=1 to log every stage of
@@ -72,6 +72,7 @@ _BOS_SP_CACHE: dict = {}
 # Serializes BOS/SP scans: overlapping plugin reloads (e.g. the post-conflicts
 # pass racing an auto-deploy's reload) would otherwise each run the scan.
 _BOS_SP_LOCK = threading.Lock()
+_PLUGIN_FILE_LOCK = threading.Lock()
 
 
 @dataclass
@@ -639,10 +640,7 @@ def load_plugins(game, profile: str,
     # resolver to have found at least one path before trusting a miss.
     staging = (game.get_effective_mod_staging_path()
                if hasattr(game, "get_effective_mod_staging_path") else None)
-    # The caller passes a snapshot only after its intent transaction is
-    # accepted. An absent snapshot means a newer reconcile is pending, so
-    # recovery/pruning remains read-only and conservative for this reload.
-    filemap_fresh = snapshot is not None
+    # Only prune against a reconciled snapshot with resolved plugin files.
     filemap_ok = snapshot is not None and bool(resolved)
     # SAFETY 2: never prune while the game object points at a DIFFERENT
     # profile than the one being loaded. Background workers (deploy pipeline,
@@ -735,28 +733,21 @@ def load_plugins(game, profile: str,
         if pruned_now:
             ordered = [e for e in ordered if e.name.lower() not in pruned_now]
 
-    # Persist manual orphans into plugins.txt so LOOT sort and deploy pick
-    # them up even if the user never touches the panel. Same SAFETY-2 guard
-    # as the prune: only write when the game object points at the profile
-    # being loaded. Skip any the prune dropped above (shouldn't happen -
-    # orphans resolve via the Data/Data_Core scan - but stay consistent).
-    if orphans and _active_matches and persist_repairs:
-        still = {e.name.lower() for e in ordered}
-        _append_orphans_to_plugins(
-            p, star, [o for o in orphans if o.name.lower() in still])
-
-    # Persist filemap-recovered plugins too (Tk parity: Tk's Data/ orphan scan
-    # fed the same sync that wrote them back to plugins.txt). Without this, a
-    # plugin that lost its plugins.txt entry - e.g. pruned by an earlier
-    # stale-filemap reload - shows in the panel forever but never reaches
-    # plugins.txt, so deploy's prefix plugins.txt omits it and the game never
-    # loads it. filemap_fresh: only trust the recovery when the filemap is at
-    # least as new as plugins.txt (see SAFETY 4).
-    if recovered and _active_matches and filemap_fresh and persist_repairs:
-        still = {e.name.lower() for e in ordered}
-        _append_orphans_to_plugins(
-            p, star, [PluginEntry(name=n, enabled=True) for n in recovered
-                      if n.lower() in still])
+    if _active_matches and persist_repairs:
+        discovered = {entry.name.lower() for entry in orphans}
+        discovered.update(name.lower() for name in recovered)
+        saved_lower = {name.lower() for name in saved_order}
+        candidates = [
+            entry for entry in ordered
+            if (low := entry.name.lower()) in discovered
+            or not saved_order
+            or (low not in saved_lower and low not in vanilla and low in resolved)
+        ]
+        if any(entry.name.lower() not in vanilla for entry in candidates):
+            with _PLUGIN_FILE_LOCK:
+                if cancelled():
+                    return None
+                _persist_discovered_plugins(p, star, candidates, discovered, vanilla)
 
     if cancelled():
         return None
@@ -854,28 +845,34 @@ def _scan_orphan_plugins(game, data_dir: Path | None,
     return orphans
 
 
-def _append_orphans_to_plugins(plugins_path: Path, star: bool,
-                               orphans: list[PluginEntry]) -> None:
-    """Append plugins missing from plugins.txt (manually-installed Data/
-    orphans AND filemap-recovered entries from enabled mods) so they stay
-    listed (and get deployed / LOOT-sorted) without requiring a panel edit.
-    Best-effort and idempotent - names already listed are skipped, failures
-    are swallowed (the plugin just re-surfaces from its scan next reload).
-    Entries with a loadorder.txt position go back to that slot (plugins.txt
-    file order is the engine load order); the rest append at the end."""
+def _persist_discovered_plugins(plugins_path: Path, star: bool,
+                                candidates: list[PluginEntry], discovered: set[str],
+                                vanilla: dict[str, str]) -> None:
     try:
-        from Utils.plugins import insert_by_loadorder
         entries = read_plugins(plugins_path, star_prefix=star)
+        order_path = plugins_path.parent / "loadorder.txt"
+        order = read_loadorder(order_path)
         listed = {e.name.lower() for e in entries}
-        new = [o for o in orphans if o.name.lower() not in listed]
+        positions = {name.lower(): i for i, name in enumerate(order)}
+        new = [entry for entry in candidates
+               if (low := entry.name.lower()) in discovered and low not in listed
+               and (star or low not in positions)]
+        listed.update(entry.name.lower() for entry in new)
+        order_added = [entry for entry in candidates
+                       if (low := entry.name.lower()) not in positions
+                       and (low in listed or (not order and low in vanilla))]
         if new:
-            lo = read_loadorder(plugins_path.parent / "loadorder.txt")
-            lo_pos = {n.lower(): i for i, n in enumerate(lo)}
-            for o in new:
-                insert_by_loadorder(entries, o, lo_pos)
+            positions.update((entry.name.lower(), i)
+                             for i, entry in enumerate(order_added, start=len(order)))
+            for entry in new:
+                insert_by_loadorder(entries, entry, positions)
+            # Legacy games treat an order-only entry as disabled.
             write_plugins(plugins_path, entries, star_prefix=star)
             app_log(f"Plugins: added {len(new)} plugin(s) missing from "
-                    f"plugins.txt: {', '.join(o.name for o in new)}")
+                    f"plugins.txt: {', '.join(entry.name for entry in new)}")
+        if order_added:
+            write_loadorder(order_path, [PluginEntry(name, True) for name in order]
+                            + order_added)
     except Exception:
         pass
 
@@ -1779,9 +1776,10 @@ def save_plugins(game, profile: str, rows: list[PluginRow], *,
     # (nativePlugins filter) and libloadorder/LOOT all exclude it the same way.
     mod_entries = [PluginEntry(r.name, r.enabled) for r in rows
                    if include_vanilla or not r.vanilla]
-    write_plugins(p, mod_entries, star_prefix=star)
     full = [PluginEntry(r.name, True) for r in rows]
-    write_loadorder(p.parent / "loadorder.txt", full)
+    with _PLUGIN_FILE_LOCK:
+        write_plugins(p, mod_entries, star_prefix=star)
+        write_loadorder(p.parent / "loadorder.txt", full)
     # Timestamp-ordered games (Oblivion/FO3/FNV) need deployed mtimes re-stamped.
     if (stamp_load_order and game is not None
             and hasattr(game, "stamp_plugin_load_order")):
