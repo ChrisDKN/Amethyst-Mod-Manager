@@ -2,11 +2,18 @@
   "name": "RuneScape: Dragonwilds",
   "game_id": "RuneScape__Dragonwilds",
   "exe_name": "RSDragonwilds/Binaries/Win64/RSDragonwilds-Win64-Shipping.exe",
+  "exe_name_alts": [],
   "deploy_type": "ue5",
   "mod_data_path": "RSDragonwilds",
   "steam_id": "1374490",
   "nexus_game_domain": "runescapedragonwilds",
+  "additional_nexus_domains": [],
+  "thunderstore_community": "",
+  "hexium_community": "",
   "image_url": "https://cdn2.steamgriddb.com/icon_thumb/5feee1d34cec9c997857ddfb0e483115.png",
+  "auto_install_deps": [
+    "vcredist"
+  ],
   "mod_folder_strip_prefixes": [
     "RSDragonwilds",
     "Binaries",
@@ -23,12 +30,22 @@
     "*.backup",
     "license"
   ],
-  "mod_folder_strip_prefixes_post": [],
+  "excluded_loose_filenames": [
+    "*.txt"
+  ],
+  "conflict_detection_ignore_filenames": [],
+  "conflict_detection_ignore_foldernames": [],
+  "conflict_ignore_foldernames": [],
+  "mod_folder_strip_prefixes_post": [
+    "~mods"
+  ],
   "mod_install_prefix": "",
-  "mod_required_top_level_folders": [],
-  "mod_auto_strip_until_required": false,
+  "mod_required_top_level_folders": [
+    "~mods"
+  ],
+  "mod_auto_strip_until_required": true,
   "mod_required_file_types": [],
-  "mod_install_as_is_if_no_match": false,
+  "mod_install_as_is_if_no_match": true,
   "restore_before_deploy": true,
   "normalize_folder_case": true,
   "filemap_casing": "upper",
@@ -38,6 +55,8 @@
   "custom_routing_rules": [
     {
       "dest": "drive_c/users/steamuser/AppData/Local/RSDragonwilds/Saved/Config/Windows",
+      "extensions": [],
+      "folders": [],
       "filenames": [
         "Engine.ini",
         "Game.ini",
@@ -57,81 +76,217 @@
         "Compat.ini",
         "Lightmass.ini"
       ],
+      "loose_only": false,
+      "companion_extensions": [],
       "flatten": true,
-      "to_prefix": true
+      "include_siblings": false,
+      "to_prefix": true,
+      "mirror_dests": [],
+      "exclude_extensions": [],
+      "flatten_contents": false,
+      "rule_id": "legacy:7f2036839a5c5f551ac1"
     },
     {
       "dest": "drive_c/users/steamuser/AppData/Local/RSDragonwilds/Saved/SaveGames",
       "extensions": [
         ".sav"
       ],
+      "folders": [],
+      "filenames": [],
+      "loose_only": false,
+      "companion_extensions": [],
       "flatten": true,
-      "to_prefix": true
+      "include_siblings": false,
+      "to_prefix": true,
+      "mirror_dests": [],
+      "exclude_extensions": [],
+      "flatten_contents": false,
+      "rule_id": "legacy:e4d4f37dd413454995f9"
     },
     {
       "dest": "drive_c/users/steamuser/AppData/Local/RSDragonwilds/Saved/SaveGames",
       "extensions": [
         ".json"
       ],
+      "folders": [],
+      "filenames": [],
       "loose_only": true,
+      "companion_extensions": [],
       "flatten": true,
-      "to_prefix": true
+      "include_siblings": false,
+      "to_prefix": true,
+      "mirror_dests": [],
+      "exclude_extensions": [],
+      "flatten_contents": false,
+      "rule_id": "legacy:eafd5713fa63d7f81cc7"
+    },
+    {
+      "dest": "Binaries/Win64/ue4ss/mods",
+      "extensions": [],
+      "folders": [
+        "RuneSchema"
+      ],
+      "filenames": [],
+      "loose_only": false,
+      "companion_extensions": [],
+      "flatten": true,
+      "include_siblings": false,
+      "to_prefix": false,
+      "mirror_dests": [],
+      "exclude_extensions": [],
+      "flatten_contents": false,
+      "rule_id": "user:209f762e22354842822d5af66c29cb00"
+    },
+    {
+      "dest": "Binaries/Win64/ue4ss/mods/RuneSchema/mods",
+      "extensions": [],
+      "folders": [
+        "blueprints",
+        "assets",
+        "buildings",
+        "recipes",
+        "raw",
+        "paks"
+      ],
+      "filenames": [],
+      "loose_only": false,
+      "companion_extensions": [],
+      "flatten": false,
+      "include_siblings": true,
+      "to_prefix": false,
+      "mirror_dests": [],
+      "exclude_extensions": [],
+      "flatten_contents": false,
+      "rule_id": "user:b9c7f82ca97f44bea9c77d8762de3a14"
+    },
+    {
+      "dest": "Binaries/Win64",
+      "extensions": [],
+      "folders": [
+        "ue4ss"
+      ],
+      "filenames": [],
+      "loose_only": false,
+      "companion_extensions": [],
+      "flatten": true,
+      "include_siblings": false,
+      "to_prefix": false,
+      "mirror_dests": [],
+      "exclude_extensions": [],
+      "flatten_contents": false,
+      "rule_id": "legacy:2ad5a3e0e2ff0f79150c"
+    },
+    {
+      "dest": "Binaries/Win64/ue4ss/Mods",
+      "extensions": [],
+      "folders": [
+        "Scripts",
+        "dlls"
+      ],
+      "filenames": [],
+      "loose_only": false,
+      "companion_extensions": [],
+      "flatten": false,
+      "include_siblings": true,
+      "to_prefix": false,
+      "mirror_dests": [],
+      "exclude_extensions": [],
+      "flatten_contents": false,
+      "rule_id": "legacy:51a1364ff7a2ec2d4f3b"
     },
     {
       "dest": "Mods",
+      "extensions": [],
       "folders": [
         "VTSpectator"
       ],
-      "flatten": true
+      "filenames": [],
+      "loose_only": false,
+      "companion_extensions": [],
+      "flatten": true,
+      "include_siblings": false,
+      "to_prefix": false,
+      "mirror_dests": [],
+      "exclude_extensions": [],
+      "flatten_contents": false,
+      "rule_id": "legacy:53ac5d6768bed660965a"
     },
     {
       "dest": "Content/Paks",
+      "extensions": [],
       "folders": [
         "LogicMods"
       ],
-      "flatten": true
+      "filenames": [],
+      "loose_only": false,
+      "companion_extensions": [],
+      "flatten": true,
+      "include_siblings": false,
+      "to_prefix": false,
+      "mirror_dests": [],
+      "exclude_extensions": [],
+      "flatten_contents": false,
+      "rule_id": "legacy:e2effe4944f31f272723"
     },
     {
       "dest": "Content/Paks/~mods",
       "extensions": [
         ".pak"
       ],
-      "include_siblings": true
+      "folders": [],
+      "filenames": [],
+      "loose_only": false,
+      "companion_extensions": [],
+      "flatten": false,
+      "include_siblings": true,
+      "to_prefix": false,
+      "mirror_dests": [],
+      "exclude_extensions": [],
+      "flatten_contents": false,
+      "rule_id": "legacy:56f7d84269e2c4499c9a"
     },
     {
       "dest": "Binaries/Win64",
       "extensions": [
         ".addon64"
       ],
+      "folders": [],
+      "filenames": [],
+      "loose_only": false,
       "companion_extensions": [
         ".ini"
-      ]
-    },
-    {
-      "dest": "Binaries/Win64",
-      "folders": [
-        "ue4ss"
       ],
-      "flatten": true
-    },
-    {
-      "dest": "Binaries/Win64/ue4ss/Mods",
-      "folders": [
-        "Scripts"
-      ],
-      "include_siblings": true
+      "flatten": false,
+      "include_siblings": false,
+      "to_prefix": false,
+      "mirror_dests": [],
+      "exclude_extensions": [],
+      "flatten_contents": false,
+      "rule_id": "legacy:b81d4d4f44a2c05990ac"
     },
     {
       "dest": "Content/Splash",
+      "extensions": [],
+      "folders": [],
       "filenames": [
         "Splash.bmp"
       ],
-      "flatten": true
+      "loose_only": false,
+      "companion_extensions": [],
+      "flatten": true,
+      "include_siblings": false,
+      "to_prefix": false,
+      "mirror_dests": [],
+      "exclude_extensions": [],
+      "flatten_contents": false,
+      "rule_id": "legacy:ad2c5f6fc0fa6935453a"
     }
   ],
+  "custom_install_rules": [],
+  "restore_whitelist": [],
   "custom_frameworks": {
     "UE4SS": "Binaries/Win64/dwmapi.dll"
   },
-  "version": 2,
+  "version": 3,
   "editable": false
 }
