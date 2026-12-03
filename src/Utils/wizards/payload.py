@@ -343,7 +343,8 @@ def _owned_tree(root):
 
 
 def _install_mod(payload, selected, target, name, modlist, log, checkpoint,
-                 record_source, root_folder=True, replace_existing=True):
+                 record_source, root_folder=True, replace_existing=True,
+                 preserve_existing_state=False):
     from Nexus.nexus_meta import read_meta
     from Utils.atomic_write import _tmp_for, rename_new
     from Utils.mods.install_as_mod import register_as_mod_neutral
@@ -358,6 +359,8 @@ def _install_mod(payload, selected, target, name, modlist, log, checkpoint,
     if identity is not None and not replace_existing:
         raise PayloadInstallError("tool_destination_changed", "The new output mod destination is already occupied.")
     modlist_identity = _token(modlist)
+    previous_entry = (next((row for row in read_modlist(modlist) if row.name == name), None)
+                      if preserve_existing_state else None)
     temporary = Path(tempfile.mkdtemp(prefix=".wizard-install-", dir=target.parent))
     backup = temporary / "previous"
     modlist_backup = temporary / "modlist.txt"
@@ -385,7 +388,8 @@ def _install_mod(payload, selected, target, name, modlist, log, checkpoint,
             registered = True
             register_as_mod_neutral(selected, name, payload.archive if record_source else None,
                                     modlist_path=modlist,
-                                    log_fn=log, root_folder=root_folder)
+                                    log_fn=log, root_folder=root_folder,
+                                    preserve_existing_state=preserve_existing_state)
         finally:
             modlist_identity = _token(modlist)
             created_tree["meta.ini"] = _token(target / "meta.ini")
@@ -394,7 +398,8 @@ def _install_mod(payload, selected, target, name, modlist, log, checkpoint,
         metadata = read_meta(target / "meta.ini")
         entry = next((row for row in read_modlist(modlist) if row.name == name), None)
         expected_source = payload.archive.name if record_source else ""
-        if metadata.root_folder != root_folder or metadata.installation_file != expected_source or not entry or not entry.enabled:
+        valid_entry = entry == previous_entry if previous_entry is not None else entry and entry.enabled
+        if metadata.root_folder != root_folder or metadata.installation_file != expected_source or not valid_entry:
             raise RuntimeError("Could not verify the managed mod's registration.")
         payload.check_archive()
         checkpoint()
@@ -446,7 +451,8 @@ def install_prepared_payload(game, payload, mode, *, mod_fallback_name, nexus_mo
                              before_write=lambda: None, on_restore_start=lambda: None,
                              after_restore=lambda: None,
                              after_write=lambda: None, strict_index=False,
-                             mod_name_override=None, record_source=True, root_folder=True):
+                             mod_name_override=None, record_source=True, root_folder=True,
+                             replace_existing=True, preserve_existing_state=False):
     from Utils.deployment.locking import game_mutation_lock
     from Utils.operations import acquire_game_operation
 
@@ -503,7 +509,8 @@ def install_prepared_payload(game, payload, mode, *, mod_fallback_name, nexus_mo
                 modlist = Path(modlist_path) if modlist_path else profile / "modlist.txt"
                 modlist = modlist.parent.resolve() / modlist.name
                 _install_mod(payload, selected, target, name, modlist, log_fn, checkpoint,
-                             record_source, root_folder)
+                             record_source, root_folder, replace_existing,
+                             preserve_existing_state)
             else:
                 journal = _install_files(payload, target, checkpoint)
                 journal.finish(log_fn)

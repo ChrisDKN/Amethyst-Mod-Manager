@@ -10,6 +10,7 @@ root-flagged mod.
 from __future__ import annotations
 
 import threading
+from copy import copy
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -41,7 +42,6 @@ class UmmView(WizardViewBase):
                  **_extra):
         super().__init__(game, log_fn, on_close, ctx,
                          title=self.tr("Install Unity Mod Manager - {0}").format(game.name))
-        self._installed_mode = ""
         self._install_status_sig.connect(self._guard(
             lambda t, c: self._set_status(self._run_status, t, c)))
         self._install_done_sig.connect(self._guard(self._on_install_done))
@@ -157,49 +157,75 @@ class UmmView(WizardViewBase):
         return page
 
     def _goto_install(self):
+        from Games.Owlcat.umm_install import managed_umm_target
+        from Utils.wizards.payload import PayloadInstallError, tree_identity
+
         if self._archive_path is None or not Path(self._archive_path).is_file():
             return
-        self._installed_mode = self._selected_mode()
+        archive = self._archive_path
+        game = copy(self._game)
+        mode = self._selected_mode()
+        if mode == "mod":
+            try:
+                target = managed_umm_target(game, archive)
+                identity = tree_identity(target) if target.is_dir() and not target.is_symlink() else None
+            except (OSError, ValueError, PayloadInstallError) as exc:
+                self._set_status(self._dl_status, self.tr("Error: {0}").format(exc), RED)
+                return
+            if identity is not None:
+                from gui_qt.dialogs.confirm import ConfirmOverlay
+
+                def confirm(ok):
+                    if ok:
+                        self._start_install(game, archive, mode, (target, identity))
+
+                ConfirmOverlay.show_over(
+                    self, self.tr("Replace Unity Mod Manager?"),
+                    self.tr("This replaces all files in the existing mod folder, "
+                            "including any local changes.\n\n{0}").format(target),
+                    self._guard(confirm), confirm_label=self.tr("Replace"),
+                    cancel_label=self.tr("Cancel"))
+                return
+        self._start_install(game, archive, mode)
+
+    def _start_install(self, game, archive, mode, replacement=None):
+        self._lock_close(True)
         self._stack.setCurrentIndex(_PG_INSTALL)
         self._install_bar.setVisible(True)
-        if self._installed_mode == "game":
-            # Files written into a deployed game would post-date the deploy
-            # snapshot; restore to vanilla through the app first.
-            self._run_ctx_restore(self._run_status, on_ok=self._start_install,
-                                  on_fail=self._on_restore_failed)
-            return
-        self._start_install()
+        self._set_status(self._run_status, self.tr("Preparing Unity Mod Manager…"))
+        threading.Thread(target=self._do_install, args=(game, archive, mode, replacement),
+                         daemon=True, name="umm-install").start()
 
-    def _start_install(self):
-        self._set_status(self._run_status, self.tr("Installing Unity Mod Manager…"))
-        threading.Thread(target=self._do_install, daemon=True,
-                         name="umm-install").start()
-
-    def _on_restore_failed(self):
-        self._install_bar.setVisible(False)
-        self._done_btn.setEnabled(True)
-
-    def _do_install(self):
+    def _do_install(self, game, archive, mode, replacement):
         from Games.Owlcat.umm_install import install_umm
-        mode = self._installed_mode
+
+        restore_started = False
+
+        def on_restore_start():
+            nonlocal restore_started
+            restore_started = True
+            safe_emit(self._install_status_sig, self.tr("Restoring the game folder…"), "")
+
         try:
             dest_label, file_count, _mod = install_umm(
-                self._game, self._archive_path, mode, log_fn=self._log)
-            extra = ("" if mode == "game" else
-                     self.tr("\n\nDeploy your mods to activate it."))
+                game, archive, mode, replacement=replacement,
+                on_restore_start=on_restore_start, log_fn=self._log)
+            next_step = self.tr("Deploy before launching to configure the Wine DLL override.")
+            if mode == "mod":
+                next_step = self.tr("Enable Unity Mod Manager in the modlist if needed, then Deploy before launching.")
             safe_emit(self._install_status_sig,
                       self.tr("Unity Mod Manager installed successfully!\n"
-                              "{0} file(s) installed into the {1}.{2}\n\n"
+                              "{0} file(s) installed into the {1}.\n\n{2}\n\n"
                               "Click Done to close.")
-                      .format(file_count, dest_label, extra), GREEN)
+                      .format(file_count, dest_label, next_step), GREEN)
             safe_emit(self._install_done_sig, True)
         except Exception as exc:
             safe_emit(self._install_status_sig, self.tr("Error: {0}").format(exc), RED)
             self._log(f"UMM Wizard error: {exc}")
-            safe_emit(self._install_done_sig, False)
+            safe_emit(self._install_done_sig, restore_started)
 
-    def _on_install_done(self, ok: bool):
+    def _on_install_done(self, refresh: bool):
+        self._lock_close(False)
         self._install_bar.setVisible(False)
         self._done_btn.setEnabled(True)
-        if ok and self._installed_mode == "mod":
-            self._ran = True    # modlist.txt changed; _finish() reloads it
+        self._ran = refresh

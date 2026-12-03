@@ -64,23 +64,29 @@ def find_child(parent: Path, name: str) -> Path | None:
     return next((c for c in sorted(children) if c.name.casefold() == folded), None)
 
 
-def _manifest(path: Path, name: str) -> Path | None:
+def find_managed_dir(game_root: Path, exe: str) -> Path | None:
+    data = find_child(game_root, f"{Path(exe).stem}_Data")
+    managed = find_child(data, "Managed") if data is not None else None
+    return managed if managed is not None and managed.is_dir() else None
+
+
+def find_file(path: Path, name: str) -> Path | None:
     found = find_child(path, name)
     return found if found is not None and found.is_file() else None
 
 
 def classify_mod_dir(path: Path) -> Literal["template", "umm", None]:
     """Classify one mod folder by the manifest it holds directly."""
-    if _manifest(path, UMM_MANIFEST) is not None:
+    if find_file(path, UMM_MANIFEST) is not None:
         return "umm"
-    if _manifest(path, TEMPLATE_MANIFEST) is not None:
+    if find_file(path, TEMPLATE_MANIFEST) is not None:
         return "template"
     return None
 
 
 def template_id(mod_unit: Path) -> str | None:
     """The ``UniqueName`` a Template mod is enabled by, or None."""
-    manifest = _manifest(mod_unit, TEMPLATE_MANIFEST)
+    manifest = find_file(mod_unit, TEMPLATE_MANIFEST)
     if manifest is None:
         return None
     try:
@@ -329,8 +335,9 @@ class OwlcatBase(StandardCustomGame):
         game = self.get_game_path()
         if game is None:
             return None
-        return (game / f"{Path(self.exe).stem}_Data" / "Managed"
-                / "UnityModManager" / "UnityModManager.dll").is_file()
+        managed = find_managed_dir(game, self.exe)
+        manager = find_child(managed, "UnityModManager") if managed is not None else None
+        return manager is not None and find_file(manager, "UnityModManager.dll") is not None
 
     @property
     def wizard_tools(self) -> list:
@@ -371,7 +378,7 @@ class OwlcatBase(StandardCustomGame):
         save inside it) stable across versions.  Anything else keeps the
         staging folder's name.
         """
-        manifest = _manifest(mod_dir, UMM_MANIFEST)
+        manifest = find_file(mod_dir, UMM_MANIFEST)
         if manifest is None:
             return mod_dir.name
         try:

@@ -28,6 +28,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 from xml.sax.saxutils import escape, quoteattr
 
+from Games.Owlcat.owlcat_base import find_child, find_file, find_managed_dir
+
 if TYPE_CHECKING:
     from Games.base_game import BaseGame
 
@@ -59,15 +61,10 @@ def _error(name: str, message: str, details: dict | None = None):
     return PayloadInstallError(name, message, details)
 
 
-def _child(parent: Path, name: str) -> Path | None:
-    from Games.Owlcat.owlcat_base import find_child
-    return find_child(parent, name) if parent.is_dir() else None
-
-
 def _resolve(parent: Path, rel: str) -> Path | None:
     current: Path | None = parent
     for part in rel.split("/"):
-        current = _child(current, part) if current is not None else None
+        current = find_child(current, part) if current is not None else None
     return current if current is not None and current.is_file() else None
 
 
@@ -139,18 +136,17 @@ def _is_32bit(exe: Path) -> bool:
 
 def build_umm_payload(installer: Path, game_root: Path, exe: str, dest: Path) -> list[Path]:
     """Lay out UMM's Doorstop install under *dest*; return the relative files."""
-    data = _child(game_root, f"{Path(exe).stem}_Data")
-    managed = _child(data, "Managed") if data is not None else None
-    if managed is None or not managed.is_dir():
+    managed = find_managed_dir(game_root, exe)
+    if managed is None:
         raise _error("umm_game_files_missing",
                      f"{Path(exe).stem}_Data/Managed was not found in the game folder.",
                      {"game": str(game_root)})
     info = find_game_info(installer, exe)
     below_0_22 = _version(info.findtext("MinimalManagerVersion") or "0.22") < (0, 22)
     harmony_2_2 = _version(info.findtext("HarmonyVersion")) == (2, 2)
-    has_system_xml = _child(managed, "System.Xml.dll") is not None
+    has_system_xml = find_file(managed, "System.Xml.dll") is not None
 
-    manager_rel = Path(data.name) / managed.name / _MANAGER
+    manager_rel = managed.relative_to(game_root) / _MANAGER
     files: dict[Path, Path | bytes] = {}
     proxy = "winhttp_x86.dll" if _is_32bit(game_root / exe) else "winhttp_x64.dll"
     proxy_src = _resolve(installer, proxy)
@@ -205,12 +201,33 @@ def prepare_umm_payload(game: "BaseGame", archive: Path, *, log_fn: LogFn = _noo
         yield payload
 
 
+def managed_umm_target(game: "BaseGame", archive: Path) -> Path:
+    from Utils.wizards.payload import destination
+
+    target, _label, _name = destination(
+        game, archive, "mod", mod_fallback_name=MOD_NAME, mod_name_override=MOD_NAME)
+    return target
+
+
 def install_umm(game: "BaseGame", archive: Path, mode: str = "mod", *,
-                restore_first: bool = False, delete_archive: bool = False,
+                restore_first: bool = True, delete_archive: bool = False,
+                replacement: tuple[Path, tuple] | None = None,
+                on_restore_start=lambda: None,
                 log_fn: LogFn = _noop) -> tuple[str, int, str | None]:
     """Install UMM into the game folder, Root_Folder or a managed root mod."""
-    from Utils.wizards.payload import install_prepared_payload
+    from Utils.wizards.payload import install_prepared_payload, tree_identity
+
+    def check_replacement():
+        if mode != "mod" or replacement is None:
+            return
+        target = managed_umm_target(game, archive)
+        if target != replacement[0] or tree_identity(target) != replacement[1]:
+            raise _error("tool_destination_changed",
+                         "The Unity Mod Manager folder changed. Review the destination again.")
+
     with prepare_umm_payload(game, archive, log_fn=log_fn) as payload:
         return install_prepared_payload(
             game, payload, mode, mod_fallback_name=MOD_NAME, mod_name_override=MOD_NAME,
-            restore_first=restore_first, delete_archive=delete_archive, log_fn=log_fn)
+            restore_first=restore_first, delete_archive=delete_archive, log_fn=log_fn,
+            replace_existing=replacement is not None, preserve_existing_state=True,
+            before_write=check_replacement, on_restore_start=on_restore_start)

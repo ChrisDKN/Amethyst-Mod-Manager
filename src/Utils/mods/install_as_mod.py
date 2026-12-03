@@ -35,6 +35,7 @@ def register_as_mod_neutral(
     log_fn: Callable[[str], None],
     root_folder: bool = True,
     enabled: bool = True,
+    preserve_existing_state: bool = False,
 ) -> Path:
     """GUI-neutral core of :func:`register_as_mod`.
 
@@ -47,7 +48,7 @@ def register_as_mod_neutral(
     mod directory. Call from a worker thread.
     """
     from Nexus.nexus_meta import NexusModMeta, write_meta
-    from Utils.mods.modlist import prepend_mod
+    from Utils.mods.modlist import ensure_mod_preserving_position, prepend_mod
 
     staging = game.get_effective_mod_staging_path()
     if staging is None:
@@ -80,7 +81,8 @@ def register_as_mod_neutral(
         else:
             modlist_path = game.get_profile_root() / "profiles" / "default" / "modlist.txt"
 
-    prepend_mod(modlist_path, mod_name, enabled=enabled)
+    register = ensure_mod_preserving_position if preserve_existing_state else prepend_mod
+    register(modlist_path, mod_name, enabled=enabled)
     log_fn(f"Wizard: added '{mod_name}' to modlist with rootFolder={str(root_folder).lower()}.")
 
     return mod_dir
