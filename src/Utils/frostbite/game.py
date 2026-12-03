@@ -62,6 +62,17 @@ class SuperBundle:
     patch_sb: Path | None     # .sb holding the patch's own bundles
     patched: bool
     toc: dict
+    base_toc_path: Path | None = None
+
+    def chunk_ids(self) -> set:
+        """Chunks listed by the superbundle itself, patch and base index alike.
+
+        A patched index only lists the chunks the patch adds or replaces.
+        """
+        ids = {chunk["id"] for chunk in self.toc.get("chunks", [])}
+        if self.patched and self.base_toc_path is not None:
+            ids.update(chunk["id"] for chunk in read_toc(self.base_toc_path).get("chunks", []))
+        return ids
 
     @property
     def catalogue_backed(self) -> bool:
@@ -69,11 +80,15 @@ class SuperBundle:
 
 
 class GameData:
-    def __init__(self, game_root: Path, ignore_update_folders: tuple[str, ...] = ()) -> None:
+    def __init__(self, game_root: Path, ignore_update_folders: tuple[str, ...] = (),
+                 patch_folder: str = PATCH_FOLDER) -> None:
+        """*patch_folder* names the patch layer to read, the official one by
+        default; *ignore_update_folders* are other layers that are not DLC."""
         self.root = Path(game_root)
         self.base_dir = self.root / "Data"
-        self.patch_dir = self.root / "Update" / PATCH_FOLDER / "Data"
-        ignored = {PATCH_FOLDER.lower(), *(name.lower() for name in ignore_update_folders)}
+        self.patch_dir = self.root / "Update" / patch_folder / "Data"
+        ignored = {PATCH_FOLDER.lower(), patch_folder.lower(),
+                   *(name.lower() for name in ignore_update_folders)}
         self.dlc_dirs = sorted(
             entry / "Data" for entry in _listdir(self.root / "Update")
             if entry.name.lower() not in ignored and (entry / "Data").is_dir())
@@ -103,7 +118,7 @@ class GameData:
             if toc_path is None:
                 continue  # e.g. a language pack that is not installed
             yield SuperBundle(
-                name=name, toc_path=toc_path, patched=patched,
+                name=name, toc_path=toc_path, patched=patched, base_toc_path=base_toc,
                 base_sb=self._base_files.get(name + ".sb"),
                 patch_sb=self._patch_files.get(name + ".sb") if patched else None,
                 toc=read_toc(toc_path))
@@ -138,6 +153,10 @@ class GameData:
         finally:
             for stream in handles.values():
                 stream.close()
+
+    def patch_files(self) -> dict[str, Path]:
+        """Lowercase relative path -> file, for the official patch's indexes."""
+        return dict(self._patch_files)
 
     def index_sources(self) -> list[Path]:
         """Files whose change invalidates anything derived from the layout."""

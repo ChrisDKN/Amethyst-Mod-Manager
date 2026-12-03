@@ -5,8 +5,9 @@ Run directly from the source tree::
     python3 src/Utils/frostbite/_selftest.py
 
 Builds each mod layout (.daimod, binary .fbmod, legacy .fbmod) in a temp
-folder and reads it back, round-trips the tagged object format, and reads a
-small synthetic game folder through the catalogue, layout and index code.
+folder and reads it back, round-trips the tagged object format, reads a small
+synthetic game folder through the catalogue, layout and index code, and
+merges mods into a patch layer for that folder.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from Utils.frostbite.db import Double, Long, Sha1, read_db, write_db  # noqa: E4
 from Utils.frostbite.cas import Catalogue, unpack_payload  # noqa: E402
 from Utils.frostbite.game import GameData, read_toc, write_toc  # noqa: E402
 from Utils.frostbite.index import GameIndex, fingerprint  # noqa: E402
+from Utils.frostbite.merge import build_patch  # noqa: E402
 from Utils.frostbite.mods import read_patch_mod  # noqa: E402
 
 _GUID = uuid.UUID("223ddc49-6335-49db-92b8-f29cf82ed74d")
@@ -433,6 +435,165 @@ def test_index_lookups_and_cache_reuse() -> None:
         assert not cache.with_name("index.sqlite.tmp").exists()
 
 
+def _merge_game(root: Path) -> None:
+    """The synthetic game plus what a merge needs: catalogue, manifest, sizes."""
+    _game(root)
+    patch = root / "Update/Patch"
+    old = _block(b"old plot data")
+    (patch / "Data/cas_01.cas").write_bytes(old)
+    (patch / "Data/cas.cat").write_bytes(
+        b"NyanNyanNyanNyan" + hashlib.sha1(old).digest() + struct.pack("<III", 0, len(old), 1))
+    (patch / "Data/initfs_Win32").write_bytes(b"initfs")
+    (patch / "package.mft").write_bytes(b"Name patch\r\nAuthoritative\r\nVersion 12\r\n")
+    # Give the bundles realistic entries: sizes, a delta-patched ebx, a chunk.
+    base = root / "Data"
+    _superbundle(base, "Win32/Globals", [
+        {"path": "win32/shared", "totalSize": Long(150), "dbx": [],
+         "ebx": [{"name": "da3/Plot", "sha1": Sha1(hashlib.sha1(old).digest()),
+                  "size": Long(100), "originalSize": Long(400), "casPatchType": 2,
+                  "baseSha1": Sha1(bytes(20)), "deltaSha1": Sha1(bytes(20))}],
+         "res": [{"name": "da3/mesh", "sha1": Sha1(bytes(20)), "size": Long(50),
+                  "originalSize": Long(90), "resType": 7, "resRid": Long(1), "resMeta": b"\0"}],
+         "chunks": [], "chunkMeta": []},
+        _bundle("win32/old", ebx=("da3/gone",)),
+    ])
+    patched = read_toc(root / "Update/Patch/Data/win32/globals.toc")
+    patched["bundles"][-1] = {**read_toc(base / "Win32/Globals.toc")["bundles"][0], "base": True}
+    (root / "Update/Patch/Data/win32/globals.toc").write_bytes(write_toc(patched))
+
+
+def _write_fbmod(path: Path, resources: list[tuple[bytes, bytes | None]]) -> Path:
+    path.write_bytes(_fbmod(5, resources))
+    return path
+
+
+def test_merge_replaces_resources_in_every_bundle_holding_them() -> None:
+    plot, mesh, chunk = _block(b"new plot"), _block(b"new mesh"), _block(b"chunk bytes")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "game"
+        _merge_game(root)
+        first = _write_fbmod(Path(tmp) / "first.fbmod", [
+            (_base(1, 0, "da3/plot", b"loses", 5), b"loses"),
+            (_base(2, 1, "da3/mesh", mesh, 5) + struct.pack("<IQi", 7, 2 ** 64 - 3, 2) + b"\x09\x08", mesh),
+        ])
+        second = _write_fbmod(Path(tmp) / "second.fbmod", [
+            (_base(1, 0, "da3/Plot", plot, 5), plot),
+            (_base(3, 1, str(_GUID), chunk, 5, flags=0x08, bundles=(fnv1("win32/level"),))
+             + struct.pack("<IIIIii", 0, 0, 0, 11, 77, -1), chunk),
+            (_base(1, 2, "da3/handled", b"h", 5)[:-4 - 5 - 4] + struct.pack("<i", 99) + _cstr("user")
+             + struct.pack("<i", 0), b"h"),
+        ])
+        game = GameData(root, ignore_update_folders=("Patch_Merged",))
+        index = GameIndex.open(game, Path(tmp) / "index.sqlite")
+        output = root / "Update/Patch_Merged"
+        try:
+            report = build_patch(game, index, [read_patch_mod(first), read_patch_mod(second)], output)
+        finally:
+            index.close()
+
+        assert (report.version, report.bundles, report.resources) == (13, 4, 3), report
+        assert report.superbundles == ["win32/dlc/story", "win32/globals", "win32/untouched"]
+        assert any("da3/handled" in warning and "handler" in warning for warning in report.warnings)
+        assert (output / "package.mft").read_bytes() == b"Name patch\r\nAuthoritative\r\nVersion 13\r\n"
+        assert not output.with_name("Patch_Merged.tmp").exists()
+        # Untouched files are shared with the official patch, not copied.
+        assert (output / "Data/initfs_Win32").stat().st_ino == (
+            root / "Update/Patch/Data/initfs_Win32").stat().st_ino
+        assert (output / "Data/cas_01.cas").stat().st_nlink == 2
+        assert (root / "Update/Patch/package.mft").read_bytes().endswith(b"Version 12\r\n")
+
+        merged = GameData(root, patch_folder="Patch_Merged")
+        layout = {entry["name"]: entry for entry in merged.layout["superBundles"]}
+        # A superbundle the official patch left alone now has a patched index.
+        assert layout["Win32/untouched"] == {"name": "Win32/untouched", "delta": True}
+        assert layout["Win32/binary"] == {"name": "Win32/binary", "same": True}
+        found = {sb.name: sb for sb in merged.superbundles()}
+        # The chunk already lived in a DLC bundle, which is replaced there too;
+        # the new index sits in the patch under the DLC file's own path.
+        assert found["win32/dlc/story"].patched
+        assert (output / "Data/Win32/dlc/story.toc").is_file()
+        bundles = {entry["id"]: (entry, bundle)
+                   for name in ("win32/globals", "win32/untouched", "win32/dlc/story")
+                   for entry, bundle in merged.bundles(found[name])}
+
+        entry, shared = bundles["win32/shared"]
+        assert entry.get("delta") and "base" not in entry
+        ebx = shared["ebx"][0]
+        # The later mod wins, and the entry is no longer a delta against the base.
+        assert ebx == {"name": "da3/Plot", "sha1": Sha1(hashlib.sha1(plot).digest()),
+                       "size": Long(len(plot)), "originalSize": Long(1000), "casPatchType": 1}
+        res = shared["res"][0]
+        assert (res["sha1"], res["resRid"], res["resMeta"], res["resType"]) == (
+            Sha1(hashlib.sha1(mesh).digest()), Long(-3), b"\x09\x08", 7)
+        assert shared["totalSize"] == Long(len(plot) + len(mesh)) and "dbx" not in shared
+
+        # The same ebx in two more bundles, one of them only in the base game.
+        assert bundles["win32/new"][1]["ebx"][1]["sha1"] == ebx["sha1"]
+        entry, level = bundles["win32/level"]
+        assert entry.get("delta") and level["ebx"][0]["sha1"] == ebx["sha1"]
+        assert level["chunks"] == [{"id": _GUID, "sha1": Sha1(hashlib.sha1(chunk).digest()),
+                                    "size": len(chunk), "logicalOffset": 0, "logicalSize": 11}]
+        assert level["chunkMeta"] == [{"h32": 77, "meta": {}}]
+        assert bundles["win32/dlc_bundle"][1]["chunks"][0]["sha1"] == level["chunks"][0]["sha1"]
+        assert bundles["win32/dlc_bundle"][1]["chunks"][0]["casPatchType"] == 1
+        # A bundle the mods did not touch keeps its bytes.
+        assert bundles["win32/old"][1]["ebx"][0]["name"] == "da3/renamed"
+
+        catalogue = Catalogue(merged.patch_dir)
+        for payload in (plot, mesh, chunk):
+            assert catalogue.read(hashlib.sha1(payload).digest()) == payload
+        assert hashlib.sha1(b"loses").digest() not in catalogue
+        archive = (output / "Data/cas_02.cas").read_bytes()
+        assert archive[:4] == b"\xfa\xce\x0f\xf0" and len(archive) == 3 * 32 + len(plot + mesh + chunk)
+
+
+def test_merge_daimod_adds_chunks_and_keeps_removed_ones() -> None:
+    mesh, added = _block(b"daimod mesh"), _block(b"streamed")
+    other = uuid.UUID("11111111-2222-3333-4444-555555555555")
+    manifest = f"""<daimod version="1"><details><name>M</name></details><resources>
+<resource name="da3/mesh" type="res" action="modify" resType="7" resRid="5" meta="0A" originalSize="64" sha1="{hashlib.sha1(mesh).hexdigest()}" resourceId="0" />
+<resource name="{_GUID.bytes_le.hex()}" type="chunk" action="remove" />
+<resource name="{other.bytes_le.hex()}" type="chunk" action="add" chunkH32="9" meta="00" rangeStart="0" rangeEnd="0" logicalOffset="0" logicalSize="8" sha1="{hashlib.sha1(added).hexdigest()}" resourceId="1" />
+</resources><bundles><bundle name="win32/shared" action="modify"><entries><entry id="0"/><entry id="1"/><entry id="2"/></entries></bundle>
+<bundle name="win32/nowhere" action="modify"><entries><entry id="0"/></entries></bundle></bundles></daimod>"""
+    blob = (b"DAIMODV2" + struct.pack("<i", 1) + _cstr("M") + _cstr(manifest) + _cstr("")
+            + struct.pack("<i", 2) + struct.pack("<i", len(mesh)) + mesh
+            + struct.pack("<i", len(added)) + added)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "game"
+        _merge_game(root)
+        path = Path(tmp) / "mod.daimod"
+        path.write_bytes(blob)
+        game = GameData(root, ignore_update_folders=("Patch_Merged",))
+        index = GameIndex.open(game, Path(tmp) / "index.sqlite")
+        output = root / "Update/Patch_Merged"
+        try:
+            report = build_patch(game, index, [read_patch_mod(path)], output, version=20)
+            assert report.version == 20 and report.superbundles == ["win32/globals"]
+            assert any("does not have" in warning for warning in report.warnings)
+            merged = GameData(root, patch_folder="Patch_Merged")
+            globals_sb = next(sb for sb in merged.superbundles() if sb.name == "win32/globals")
+            shared = next(b for e, b in merged.bundles(globals_sb) if e["id"] == "win32/shared")
+            assert shared["res"][0]["sha1"] == Sha1(hashlib.sha1(mesh).digest())
+            assert [chunk["id"] for chunk in shared["chunks"]] == [other]
+            assert shared["chunkMeta"] == [{"h32": 9, "meta": {}}]
+
+            # Merging nothing still yields a loadable layer, and replaces the old one.
+            report = build_patch(game, index, [], output)
+            assert report.bundles == 0 and report.superbundles == []
+            assert not (output / "Data/cas_02.cas").exists()
+            assert (output / "Data/cas.cat").read_bytes() == (
+                root / "Update/Patch/Data/cas.cat").read_bytes()
+            for forbidden in (root / "Update/Patch", root / "Update/Story_DLC"):
+                try:
+                    build_patch(game, index, [], forbidden)
+                    raise AssertionError(f"{forbidden.name} was accepted as output")
+                except ValueError:
+                    pass
+        finally:
+            index.close()
+
+
 def main() -> None:
     for check in (
         test_fnv1_matches_known_bundle_hash,
@@ -448,6 +609,8 @@ def main() -> None:
         test_toc_header_forms,
         test_game_layout_resolves_base_patch_and_dlc_files,
         test_index_lookups_and_cache_reuse,
+        test_merge_replaces_resources_in_every_bundle_holding_them,
+        test_merge_daimod_adds_chunks_and_keeps_removed_ones,
     ):
         try:
             check()
@@ -455,7 +618,7 @@ def main() -> None:
         except Exception as exc:
             print(f"FAIL  {check.__name__}: {type(exc).__name__}: {exc}")
             raise
-    print("ok  frostbite object format, patch mod readers, game layout and index")
+    print("ok  frostbite object format, patch mod readers, game layout, index and merge")
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ from typing import Callable
 
 from .game import GameData
 
-_SCHEMA_VERSION = "2"
+_SCHEMA_VERSION = "3"
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE superbundle (
@@ -114,6 +114,9 @@ class GameIndex:
             "ORDER BY superbundle.id", (guid.lower(),))
         return [row[0] for row in rows]
 
+    def bundle_names(self) -> list[str]:
+        return [row[0] for row in self._db.execute("SELECT DISTINCT name FROM bundle")]
+
     def unread_superbundles(self) -> list[str]:
         """Binary superbundles, whose bundle contents are not indexed."""
         rows = self._db.execute(
@@ -146,7 +149,7 @@ def _build(connection: sqlite3.Connection, game: GameData, stamp: str,
              int(superbundle.patched)))
         connection.executemany(
             "INSERT INTO toc_chunk VALUES (?, ?)",
-            [(str(chunk["id"]), number) for chunk in superbundle.toc.get("chunks", [])])
+            [(str(guid), number) for guid in superbundle.chunk_ids()])
         if superbundle.catalogue_backed:
             members: list[tuple[int, int]] = []
             bundles: list[tuple[int, str, int]] = []

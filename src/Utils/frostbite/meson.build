@@ -6,6 +6,7 @@ py.install_sources(
   'db.py',
   'game.py',
   'index.py',
+  'merge.py',
   'mods.py',
   subdir: 'Utils/frostbite',
 )
