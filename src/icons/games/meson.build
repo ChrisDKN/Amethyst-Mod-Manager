@@ -7,6 +7,7 @@ py.install_sources(
   'darktide.png',
   'devil_may_cry_5.png',
   'dragon_age_origins.png',
+  'dragon_age_inquisition.png',
   'dragons_dogma_2.png',
   'dysonsphereprogram.png',
   'elden_ring.png',
