@@ -17,6 +17,7 @@ one wins. Only catalogue-backed superbundles are rewritten.
 from __future__ import annotations
 
 import copy
+import hashlib
 import os
 import re
 import shutil
@@ -111,7 +112,9 @@ def _plan(mods: list[PatchMod], index: GameIndex) -> _Plan:
     def bundle_name(mod: PatchMod, value: int) -> str | None:
         name = by_hash.get(value)
         if name is None:
-            plan.warnings.append(f"{mod.path.name}: refers to a bundle the game does not have")
+            message = f"{mod.path.name}: refers to a bundle the game does not have"
+            if message not in plan.warnings:
+                plan.warnings.append(message)
         return name
 
     for mod in mods:
@@ -130,6 +133,14 @@ def _plan(mods: list[PatchMod], index: GameIndex) -> _Plan:
                 plan.warnings.append(
                     f"{mod.path.name}: {res.name!r} needs a merge handler and was skipped")
                 continue
+            if res.data is not None and res.sha1 is None:
+                # Early legacy .fbmod files do not record the payload's hash.
+                try:
+                    res.sha1 = hashlib.sha1(res.read_data()).digest()
+                except OSError as exc:
+                    plan.warnings.append(
+                        f"{mod.path.name}: payload of {res.name!r} is unreadable ({exc}); skipped")
+                    continue
             if res.data is not None:
                 plan.payloads[key] = res
             if mod.format != "fbmod":
@@ -150,6 +161,12 @@ def _plan(mods: list[PatchMod], index: GameIndex) -> _Plan:
                     if res.toc_chunk and res.added:
                         plan.toc_add.add(key[1])
             for value in res.add_bundles:
+                if value == _TOC_CHUNKS:
+                    # Frosty's name for a superbundle's own chunk list.
+                    if res.kind == "chunk" and res.data is not None:
+                        plan.toc_modify.add(key[1])
+                        plan.toc_add.add(key[1])
+                    continue
                 bundle = bundle_name(mod, value)
                 if bundle is not None:
                     plan.ops(bundle).add.add(key)
