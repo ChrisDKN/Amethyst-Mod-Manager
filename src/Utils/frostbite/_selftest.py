@@ -5,7 +5,8 @@ Run directly from the source tree::
     python3 src/Utils/frostbite/_selftest.py
 
 Builds each mod layout (.daimod, binary .fbmod, legacy .fbmod) in a temp
-folder and reads it back, and round-trips the tagged object format.
+folder and reads it back, round-trips the tagged object format, and reads a
+small synthetic game folder through the catalogue, layout and index code.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import struct
 import sys
 import tempfile
 import uuid
+import zlib
 from pathlib import Path
 
 _SRC_ROOT = Path(__file__).resolve().parents[2]
@@ -23,6 +25,9 @@ if str(_SRC_ROOT) not in sys.path:
 
 from Utils.frostbite.binary import FormatError, Reader, fnv1  # noqa: E402
 from Utils.frostbite.db import Double, Long, Sha1, read_db, write_db  # noqa: E402
+from Utils.frostbite.cas import Catalogue, unpack_payload  # noqa: E402
+from Utils.frostbite.game import GameData, read_toc, write_toc  # noqa: E402
+from Utils.frostbite.index import GameIndex, fingerprint  # noqa: E402
 from Utils.frostbite.mods import read_patch_mod  # noqa: E402
 
 _GUID = uuid.UUID("223ddc49-6335-49db-92b8-f29cf82ed74d")
@@ -246,6 +251,188 @@ def test_unknown_file_is_rejected() -> None:
                 assert "junk.fbmod" in str(exc)
 
 
+def _block(raw: bytes, compress: bool = True) -> bytes:
+    if not compress:
+        return struct.pack(">IHH", len(raw), 0x0070, 0) + raw
+    packed = zlib.compress(raw)
+    return struct.pack(">IHH", len(raw), 0x0270, len(packed)) + packed
+
+
+def _superbundle(folder: Path, name: str, bundles: list[dict], *, cas: bool = True,
+                 chunks: tuple = (), flags: dict | None = None) -> None:
+    """Write <name>.toc/.sb under *folder*; *flags* maps bundle id -> index flags."""
+    blob, entries = b"", []
+    for bundle in bundles:
+        encoded = write_db(bundle)
+        entry = {"id": bundle["path"], "offset": Long(len(blob)), "size": len(encoded)}
+        entry.update((flags or {}).get(bundle["path"], {}))
+        entries.append(entry)
+        blob += encoded
+    toc = {"bundles": entries, "chunks": [{"id": guid} for guid in chunks]}
+    if cas:
+        toc["cas"] = True
+    path = folder / (name + ".toc")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(write_toc(toc))
+    path.with_suffix(".sb").write_bytes(blob)
+
+
+def _bundle(path: str, ebx: tuple = (), res: tuple = (), chunks: tuple = ()) -> dict:
+    sha1 = Sha1(bytes(20))
+    return {
+        "path": path,
+        "ebx": [{"name": name, "sha1": sha1} for name in ebx],
+        "res": [{"name": name, "sha1": sha1} for name in res],
+        "chunks": [{"id": guid, "sha1": sha1} for guid in chunks],
+    }
+
+
+def _game(root: Path) -> None:
+    """Base game, one DLC and a patch that replaces part of one superbundle."""
+    base, dlc, patch = root / "Data", root / "Update/Story_DLC/Data", root / "Update/Patch/Data"
+    _superbundle(base, "Win32/Globals", [
+        _bundle("win32/shared", ebx=("da3/Plot",), res=("da3/mesh",)),
+        _bundle("win32/old", ebx=("da3/gone",)),
+    ])
+    _superbundle(base, "Win32/untouched", [_bundle("win32/level", ebx=("da3/plot",))])
+    _superbundle(dlc, "Win32/dlc/story", [_bundle("win32/dlc_bundle", chunks=(_GUID,))])
+    _superbundle(base, "Win32/binary", [_bundle("win32/binary_bundle")], cas=False)
+    # Patched index: one bundle kept from the base file, one replaced, one new.
+    # The base file's second bundle sits at a different offset there.
+    _superbundle(patch, "win32/globals", [
+        _bundle("win32/new", ebx=("da3/added", "da3/plot")),
+        _bundle("win32/old", ebx=("da3/renamed",)),
+    ], chunks=(_GUID,))
+    patched = read_toc(patch / "win32/globals.toc")
+    base_entry = read_toc(base / "Win32/Globals.toc")["bundles"][0]
+    patched["bundles"].append({**base_entry, "base": True})
+    (patch / "win32/globals.toc").write_bytes(write_toc(patched))
+    (patch / "layout.toc").write_bytes(write_toc({
+        "superBundles": [
+            {"name": "Win32/globals", "delta": True},
+            {"name": "Win32/untouched", "same": True},
+            {"name": "Win32/dlc/story", "same": True},
+            {"name": "Win32/binary", "same": True},
+            {"name": "Win32/loc/de", "delta": True},
+        ],
+        "head": 598987, "base": 318476,
+    }))
+    # A language pack that is not installed: patch index only, no base file.
+    _superbundle(patch, "Win32/loc/de", [_bundle("win32/de_text", ebx=("da3/de",))],
+                 flags={"win32/de_text": {"base": True}})
+
+
+def test_catalogue_reads_and_unpacks_payloads() -> None:
+    first = _block(b"A" * 5000) + _block(b"tail", compress=False)
+    second = _block(b"second")
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        (folder / "cas_01.cas").write_bytes(b"pad" + first)
+        (folder / "cas_02.cas").write_bytes(second)
+        (folder / "cas.cat").write_bytes(
+            b"NyanNyanNyanNyan"
+            + hashlib.sha1(first).digest() + struct.pack("<III", 3, len(first), 1)
+            + hashlib.sha1(second).digest() + struct.pack("<III", 0, len(second), 2))
+        catalogue = Catalogue(folder)
+        assert hashlib.sha1(first).digest() in catalogue and bytes(20) not in catalogue
+        assert unpack_payload(catalogue.read(hashlib.sha1(first).digest())) == b"A" * 5000 + b"tail"
+        assert unpack_payload(catalogue.read(hashlib.sha1(second).digest())) == b"second"
+        (folder / "cas.cat").write_bytes(b"NyanNyanNyanNyan" + b"short")
+        try:
+            Catalogue(folder)
+            raise AssertionError("a truncated catalogue was accepted")
+        except FormatError:
+            pass
+    try:
+        unpack_payload(struct.pack(">IHH", 4, 0x0F70, 4) + b"abcd")
+        raise AssertionError("an unknown compression type was accepted")
+    except FormatError as exc:
+        assert "0x0f70" in str(exc)
+
+
+def test_toc_header_forms() -> None:
+    value = {"cas": True, "bundles": []}
+    plain = write_toc(value)
+    assert len(plain) - len(write_db(value)) == 0x22C
+    key = bytes((i * 7 + 3) % 256 for i in range(260))
+    body = bytes(byte ^ key[i % 257] for i, byte in enumerate(write_db(value)))
+    header = bytearray(0x22C)
+    header[:4] = b"\x00\xd1\xce\x01"
+    header[0x128:0x128 + 260] = bytes(byte ^ 123 for byte in key)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "x.toc"
+        for content in (plain, bytes(header) + body, write_db(value)):
+            path.write_bytes(content)
+            assert read_toc(path) == value
+
+
+def test_game_layout_resolves_base_patch_and_dlc_files() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _game(root)
+        (root / "Update/Patch_Merged/Data").mkdir(parents=True)
+        game = GameData(root, ignore_update_folders=("patch_merged",))
+        assert game.head == 598987
+        assert [folder.parent.name for folder in game.dlc_dirs] == ["Story_DLC"]
+        found = {sb.name: sb for sb in game.superbundles()}
+        # The uninstalled language still has its patch index.
+        assert set(found) == {"win32/globals", "win32/untouched", "win32/dlc/story",
+                              "win32/binary", "win32/loc/de"}
+        patched = found["win32/globals"]
+        assert patched.patched and patched.base_sb.name == "Globals.sb"
+        assert not found["win32/untouched"].patched
+        assert "Story_DLC" in found["win32/dlc/story"].base_sb.parts
+        names = {entry["id"]: [e["name"] for e in bundle["ebx"]]
+                 for entry, bundle in game.bundles(patched)}
+        # "old" comes from the patch file, "shared" from the base file.
+        assert names == {"win32/new": ["da3/added", "da3/plot"], "win32/old": ["da3/renamed"],
+                         "win32/shared": ["da3/Plot"]}
+        assert list(game.bundles(found["win32/binary"])) == []
+        assert list(game.bundles(found["win32/loc/de"])) == []
+
+
+def test_index_lookups_and_cache_reuse() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "game"
+        _game(root)
+        cache = Path(tmp) / "cache" / "index.sqlite"
+        game = GameData(root)
+        index = GameIndex.open(game, cache)
+        try:
+            assert index.bundles_of("ebx", "DA3/Plot") == ["win32/new", "win32/shared", "win32/level"]
+            assert index.bundles_of("ebx", "da3/gone") == []
+            assert index.bundles_of("res", "da3/mesh") == ["win32/shared"]
+            assert index.bundles_of("chunk", str(_GUID)) == ["win32/dlc_bundle"]
+            assert index.superbundles_listing_chunk(str(_GUID)) == ["win32/globals"]
+            assert index.superbundles_of_bundle("win32/level") == ["win32/untouched"]
+            assert index.superbundles_of_bundle("win32/binary_bundle") == ["win32/binary"]
+            assert index.unread_superbundles() == ["win32/binary"]
+            assert index.counts() == {"ebx": 3, "res": 1, "chunk": 1,
+                                      "bundles": 6, "superbundles": 5}
+        finally:
+            index.close()
+
+        calls: list[int] = []
+        GameIndex.open(game, cache, lambda done, total: calls.append(done)).close()
+        assert calls == [], "an unchanged game was indexed again"
+
+        before = fingerprint(game)
+        _superbundle(root / "Data", "Win32/untouched",
+                     [_bundle("win32/level", ebx=("da3/plot", "da3/extra"))])
+        game = GameData(root)
+        assert fingerprint(game) != before
+        index = GameIndex.open(game, cache, lambda done, total: calls.append(done))
+        try:
+            assert calls == [1, 2, 3, 4, 5]
+            assert index.bundles_of("ebx", "da3/extra") == ["win32/level"]
+        finally:
+            index.close()
+
+        cache.write_bytes(b"not a database")
+        GameIndex.open(game, cache).close()
+        assert not cache.with_name("index.sqlite.tmp").exists()
+
+
 def main() -> None:
     for check in (
         test_fnv1_matches_known_bundle_hash,
@@ -257,6 +444,10 @@ def main() -> None:
         test_daimod_reads_manifest_payloads_and_bundle_entries,
         test_configurable_daimod_exposes_its_script,
         test_unknown_file_is_rejected,
+        test_catalogue_reads_and_unpacks_payloads,
+        test_toc_header_forms,
+        test_game_layout_resolves_base_patch_and_dlc_files,
+        test_index_lookups_and_cache_reuse,
     ):
         try:
             check()
@@ -264,7 +455,7 @@ def main() -> None:
         except Exception as exc:
             print(f"FAIL  {check.__name__}: {type(exc).__name__}: {exc}")
             raise
-    print("ok  frostbite object format and patch mod readers")
+    print("ok  frostbite object format, patch mod readers, game layout and index")
 
 
 if __name__ == "__main__":
