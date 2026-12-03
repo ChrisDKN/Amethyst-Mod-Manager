@@ -262,5 +262,11 @@ Version 12
 
 DAI Mod Manager writes its merged output to a sibling folder
 (`Update/Patch_ModManagerMerge/`) with a higher `Version`, and the game loads
-that one. No launch argument is needed and no game file is changed. This is
-the approach chosen for this handler; it is not implemented yet.
+that one. No launch argument is needed and no game file is changed.
+
+This handler does the same. On deploy it reads the `.fbmod` and `.daimod`
+files of the enabled mods straight from staging (they are never placed in the
+game folder), merges them in mod-list order with the higher mod winning, and
+writes `Update/Patch_Amethyst/` with the official version plus one. Restore
+deletes that folder. Files the merge does not change are hard links to the
+official patch.
