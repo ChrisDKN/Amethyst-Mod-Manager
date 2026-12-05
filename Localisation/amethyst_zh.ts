@@ -379,7 +379,7 @@ Choose Roads or Paths Only, click Generate, then close it when finished.</source
     </message>
     <message>
       <source>Play</source>
-      <translation>播放</translation>
+      <translation>启动</translation>
     </message>
     <message>
       <source>Stop</source>
@@ -3878,18 +3878,20 @@ Your unsaved location changes will be kept in this form. After Restore succeeds,
       <translation>是</translation>
     </message>
     <message>
-      <source>Remove the instance configuration for {0}?
+      <source>Remove {0} from Amethyst? The game will be restored and its instance configuration removed.
 
-Deleted: game config + generated caches; the game is restored to vanilla.
-Kept: your mods, profiles, and overwrite folders.
+The checkbox also deletes staged mods, profiles (including profile saves), overwrite files, and installed tools. Downloaded archives and deployment recovery backups are kept.
 
 This cannot be undone.</source>
-      <translation>移除 {0} 的实例配置吗？
+      <translation type="unfinished">Remove {0} from Amethyst? The game will be restored and its instance configuration removed.
 
-删除：游戏配置 + 生成的缓存；游戏会还原为原版。
-保留：模组、配置文件与覆盖文件夹。
+The checkbox also deletes staged mods, profiles (including profile saves), overwrite files, and installed tools. Downloaded archives and deployment recovery backups are kept.
 
-此操作无法撤销。</translation>
+This cannot be undone.</translation>
+    </message>
+    <message>
+      <source>Also delete mods and instance data</source>
+      <translation>也删除模组和实例数据</translation>
     </message>
     <message>
       <source>Remove Instance - {0}</source>
@@ -12990,6 +12992,10 @@ Run the Downgrade wizard to patch the game back to a version FOSE supports. Your
       <translation>模组列表中的模组均未提供插件。</translation>
     </message>
     <message>
+      <source>Failed to sync plugin load order: {0}</source>
+      <translation>无法同步插件加载订单: {0}</translation>
+    </message>
+    <message>
       <source>Locked plugin positions prevent syncing with the modlist.</source>
       <translation>插件位置已锁定，无法与模组列表同步。</translation>
     </message>
@@ -18473,6 +18479,10 @@ Drag a plugin from the left pane to add a rule.</source>
     <message>
       <source>Version unknown</source>
       <translation>版本未知</translation>
+    </message>
+    <message>
+      <source>Update available</source>
+      <translation>可用更新</translation>
     </message>
     <message>
       <source>Not installed</source>
