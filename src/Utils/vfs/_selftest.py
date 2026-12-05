@@ -22,6 +22,7 @@ import sys
 import tempfile
 import types
 from pathlib import Path
+from queue import Queue
 from unittest.mock import patch
 
 
@@ -4740,19 +4741,22 @@ def test_appimage_bubblewrap_fallback() -> None:
 
 def test_watched_game_launch_uses_safe_standard_handles() -> None:
     """Desktop/Flatpak stdin must never reach Wine as an anonymous fd."""
-    fake_proc = types.SimpleNamespace(pid=1234)
+    fake_proc = types.SimpleNamespace(pid=1234, wait=lambda: 0)
+    logs = Queue()
     with tempfile.TemporaryDirectory() as tmp:
         cache = Path(tmp) / "flatpak-cache"
         with (
             patch.dict(os.environ, {"XDG_CACHE_HOME": str(cache)}),
             patch("Utils.executables.launch.subprocess.Popen",
                   return_value=fake_proc) as popen,
-            patch("threading.Thread") as thread,
         ):
             spawn_process_watched(
                 ["flatpak-spawn", "--host", "game.exe"],
                 label="Run EXE game.exe",
+                log_fn=logs.put,
             )
+            assert "started (pid 1234)" in logs.get(timeout=5)
+            assert "exited cleanly (rc=0)" in logs.get(timeout=5)
 
         kwargs = popen.call_args.kwargs
         assert kwargs["stdin"] is subprocess.DEVNULL
@@ -4761,8 +4765,7 @@ def test_watched_game_launch_uses_safe_standard_handles() -> None:
         assert stderr is not subprocess.DEVNULL
         assert Path(stderr.name).parent == cache / "AmethystModManager"
         assert Path(stderr.name).name.startswith("amm-launch-stderr-")
-        thread.return_value.start.assert_called_once_with()
-        stderr.close()
+        assert stderr.closed
     print("✓ watched game launches use Wine-safe standard handles")
 
 

@@ -1687,8 +1687,8 @@ def spawn_process_watched(cmd: list, *, env: "dict | None" = None,
     ``tempfile.TemporaryFile`` is an anonymous O_TMPFILE fd and triggers the
     same Wine bug. Verified against the GE-Proton10-33 coredumps.
     """
+    from concurrent.futures import Future
     import tempfile
-    import threading
     import time
 
     errfile = None
@@ -1720,33 +1720,29 @@ def spawn_process_watched(cmd: list, *, env: "dict | None" = None,
     # command actually inspected.
     from Utils.environment.xdg import strip_sandbox_display_env
     env = strip_sandbox_display_env(cmd, env)
-    try:
-        proc = subprocess.Popen(
-            cmd,
-            env=env,
-            cwd=str(cwd) if cwd is not None else None,
-            stdin=subprocess.DEVNULL,
-            stdout=(errfile if launch_logs.active() and errfile is not None
-                    else subprocess.DEVNULL),
-            stderr=errfile if errfile is not None else subprocess.DEVNULL,
-            start_new_session=True,
-        )
-    except Exception as e:
-        if errfile is not None:
-            errfile.close()
-        log_fn(f"{label} error: {e}")
-        launch_report.mark_failed(f"{label} could not be started - {e}")
-        return
-    log_fn(f"{label}: started (pid {proc.pid})")
-    # Captured here: _watch runs on its own thread, where the thread-local
-    # binding no longer applies.
+    stdout = errfile if launch_logs.active() and errfile is not None else subprocess.DEVNULL
     rep = launch_report.current()
-    started = time.monotonic()
-    if rep is not None:
-        rep.mark_spawned()
-    game_process.attach_process(proc)
+    spawned: Future[subprocess.Popen] = Future()
+    registered = threading.Event()
 
-    def _watch() -> None:
+    def _spawn_and_watch() -> None:
+        # Bubblewrap's --die-with-parent tracks the spawning thread on Linux.
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                env=env,
+                cwd=str(cwd) if cwd is not None else None,
+                stdin=subprocess.DEVNULL,
+                stdout=stdout,
+                stderr=errfile if errfile is not None else subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except BaseException as exc:
+            spawned.set_exception(exc)
+            return
+        started = time.monotonic()
+        spawned.set_result(proc)
+        registered.wait()
         rc = proc.wait()
         # Read stderr BEFORE reporting the exit: a launcher that refuses to
         # start (me3 with no matching Proton, say) explains itself there, and
@@ -1788,7 +1784,22 @@ def spawn_process_watched(cmd: list, *, env: "dict | None" = None,
             if line.strip():
                 log_fn(f"{label}:   {line}")
 
-    threading.Thread(target=_watch, daemon=True).start()
+    try:
+        try:
+            threading.Thread(target=_spawn_and_watch, daemon=True).start()
+            proc = spawned.result()
+        except Exception as e:
+            if errfile is not None:
+                errfile.close()
+            log_fn(f"{label} error: {e}")
+            launch_report.mark_failed(f"{label} could not be started - {e}")
+            return
+        log_fn(f"{label}: started (pid {proc.pid})")
+        if rep is not None:
+            rep.mark_spawned()
+        game_process.attach_process(proc)
+    finally:
+        registered.set()
 
 
 def launch_via_steam(steam_id: str, log_fn=_noop_log,
