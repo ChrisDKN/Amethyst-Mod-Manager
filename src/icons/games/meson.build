@@ -76,5 +76,6 @@ py.install_sources(
   'graveyard_keeper_2.png',
   'v_rising.png',
   'cult_of_the_lamb.png',
+  'coral_island.png',
   subdir: 'icons' / 'games',
 )
