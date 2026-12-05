@@ -66,6 +66,10 @@ class REEngineLooseLoadingBase(ProfileVFSGameMixin, BaseGame):
         return "dxgi.dll"
 
     @property
+    def excluded_loose_filenames(self) -> set[str]:
+        return {"*.txt","*.md","*.jpeg","*.png","*.jpg"}
+
+    @property
     def frameworks(self) -> dict[str, str]:
         return {"ReFramework": "dinput8.dll"}
 

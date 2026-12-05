@@ -125,6 +125,10 @@ class REEngineInvalidationBase(ProfileVFSGameMixin, BaseGame):
         return True
 
     @property
+    def excluded_loose_filenames(self) -> set[str]:
+        return {"*.txt","*.md","*.jpeg","*.png","*.jpg"}
+
+    @property
     def wizard_tools(self):
         from Games.base_game import WizardTool
         return self._base_wizard_tools() + [
