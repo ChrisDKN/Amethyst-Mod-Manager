@@ -8810,8 +8810,7 @@ Povolte záznamy o spuštění v nastavení spuštění a poté stiskněte tlač
     <message>
       <source>Showing the last 2 MiB.
 </source>
-      <translation type="unfinished">Showing the last 2 MiB.
-</translation>
+      <translation>Zobrazují se poslední 2 MiB.</translation>
     </message>
     <message>
       <source>Could not read log: {0}</source>
