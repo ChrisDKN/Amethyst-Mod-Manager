@@ -5,6 +5,8 @@ from Games.RE_Engine_Invalidation.re_engine_invalidation_base import REEngineInv
 
 class DragonsDogma2(REEngineInvalidationBase):
 
+    supports_pak_mods = True
+
     @property
     def name(self) -> str:
         return "Dragons Dogma 2"
