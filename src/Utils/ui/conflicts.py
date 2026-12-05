@@ -14,12 +14,105 @@ Filegraph snapshot (BSA rows are prefixed ``archive.bsa : inner/path``).
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 from Utils.games.conflict_blacklist import path_is_ignored
 from Utils.filegraph.constants import FLAG_CONFLICT_IGNORED
 
-# Rows whose path looks like ``archive.bsa : inner/path`` come from an archive.
-BSA_ROW_RE = re.compile(r"^[^/\\:]+\.(?:bsa|ba2)\s+:\s", re.IGNORECASE)
+# Rows whose path looks like ``archive.bsa : inner/path`` (or .ba2/.pak) come from an archive.
+BSA_ROW_RE = re.compile(r"^[^/\\:]+\.(?:bsa|ba2|pak)\s+:\s", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class ConflictPartners:
+    loose_beats: frozenset[str]
+    loose_beaten_by: frozenset[str]
+    archive_beats: frozenset[str]
+    archive_beaten_by: frozenset[str]
+
+
+def _stack_owners(names) -> list[str]:
+    """Provider owners in load order, each mod once at its highest occurrence.
+
+    Follows Mod Organizer 2: a mod that provides a path more than once sits
+    at its highest position, so a stack A < B < A means A beats B and B
+    never beats A.
+    """
+    names = list(names)
+    last = {name: index for index, name in enumerate(names)}
+    return [name for index, name in enumerate(names) if last[name] == index]
+
+
+def all_conflict_partners(snapshot, mod_name: str) -> ConflictPartners:
+    """MO2-style conflict partners: every provider of every file of the mod.
+
+    Unlike the chain edges used by the per-file views (only direct neighbours
+    in each provider stack), this considers ALL other providers of each of the
+    mod's files: for a stack A (wins) > B > C, selecting B reports A (beats B)
+    and C (beaten by B); selecting A reports B and C; selecting C reports A
+    and B.
+    """
+    loose_beats: set[str] = set()
+    loose_beaten_by: set[str] = set()
+    archive_beats: set[str] = set()
+    archive_beaten_by: set[str] = set()
+    for file in (*snapshot.mod_files(mod_name), *snapshot.archive_files(mod_name)):
+        if file.flags & FLAG_CONFLICT_IGNORED:
+            continue
+        if file.provider_kind != "archive_member" and not file.deployable:
+            continue
+        ns = file.namespace
+        owners = _stack_owners(
+            p.mod_name
+            for p in snapshot.providers(
+                file.target, file.destination_key, namespace=ns)
+        )
+        if mod_name not in owners:
+            continue
+        idx = owners.index(mod_name)
+        lower = set(owners[:idx])
+        higher = set(owners[idx + 1:])
+        if ns == "archive":
+            archive_beats |= lower
+            archive_beaten_by |= higher
+        else:
+            loose_beats |= lower
+            loose_beaten_by |= higher
+        if ns == "normal":
+            root_owners = {
+                p.mod_name
+                for p in snapshot.providers(
+                    file.target, file.destination_key, namespace="root")
+            }
+            loose_beaten_by |= root_owners - {mod_name}
+        elif ns == "root":
+            normal_owners = {
+                p.mod_name
+                for p in snapshot.providers(
+                    file.target, file.destination_key, namespace="normal")
+            }
+            loose_beats |= normal_owners - {mod_name}
+        if snapshot.loose_beats_archive:
+            if ns == "archive":
+                normal_owners = {
+                    p.mod_name
+                    for p in snapshot.providers(
+                        file.target, file.destination_key, namespace="normal")
+                }
+                archive_beaten_by |= normal_owners - {mod_name}
+            elif ns == "normal":
+                archive_owners = {
+                    p.mod_name
+                    for p in snapshot.providers(
+                        file.target, file.destination_key, namespace="archive")
+                }
+                archive_beats |= archive_owners - {mod_name}
+    return ConflictPartners(
+        loose_beats=frozenset(loose_beats),
+        loose_beaten_by=frozenset(loose_beaten_by),
+        archive_beats=frozenset(archive_beats),
+        archive_beaten_by=frozenset(archive_beaten_by),
+    )
 
 
 def _compute_snapshot_conflicts(
@@ -42,17 +135,19 @@ def _compute_snapshot_conflicts(
             identity_losses.add(edge.winner)
 
     def _owners(providers):
-        """Provider owners in load order with consecutive duplicates folded."""
-        result = []
-        for provider in providers:
-            if not result or result[-1] != provider.mod_name:
-                result.append(provider.mod_name)
-        return result
+        return _stack_owners(provider.mod_name for provider in providers)
 
     data_prefix = str(data_prefix or "").replace("\\", "/").strip("/")
     data_prefix_lower = data_prefix.lower()
 
     def _display(file) -> str:
+        if file.provider_kind == "archive_member":
+            key = file.destination_key
+            if isinstance(key, (bytes, bytearray)):
+                key = bytes(key).decode("utf-8", "surrogateescape")
+            key = str(key or "")
+            if key.startswith("pak:") and key != (file.legacy_rel or ""):
+                return key
         legacy = (file.legacy_rel or file.source).replace("\\", "/")
         destination = file.destination.replace("\\", "/")
         if file.namespace == "root":
@@ -104,28 +199,36 @@ def _compute_snapshot_conflicts(
             for providers in by_namespace.values()
             for provider in providers
         )
-        # Keep the provider namespaces on each adjacency.  A mod can provide
-        # the same destination from both a loose file and an archive; folding
-        # those into one owner-only edge makes its archive row inherit the
-        # loose row's result (and vice versa).
+        # Follows Mod Organizer 2: every lower provider of the file counts,
+        # not just the adjacent one.  Keep the provider namespaces on each
+        # edge.  A mod can provide the same destination from both a loose
+        # file and an archive; folding those into one owner-only edge makes
+        # its archive row inherit the loose row's result (and vice versa).
         direct: list[tuple[str, str, str, str, str]] = []
         for namespace, kind in (("normal", "loose"), ("root", "loose"),
                                 ("archive", "archive")):
+            stack = owners[namespace]
             direct.extend(
-                (loser, winner, kind, namespace, namespace)
-                for loser, winner in zip(
-                    owners[namespace], owners[namespace][1:])
+                (stack[i], stack[j], kind, namespace, namespace)
+                for i in range(len(stack))
+                for j in range(i + 1, len(stack))
+                if stack[i] != stack[j]
             )
         if owners["normal"] and owners["root"]:
-            direct.append((
-                owners["normal"][-1], owners["root"][-1], "loose",
-                "normal", "root",
-            ))
+            root_winner = owners["root"][-1]
+            direct.extend(
+                (loser, root_winner, "loose", "normal", "root")
+                for loser in owners["normal"]
+                if loser != root_winner
+            )
         if (snapshot.loose_beats_archive
                 and owners["archive"] and owners["normal"]):
-            direct.append((
-                owners["archive"][-1], owners["normal"][-1],
-                "loose_archive", "archive", "normal"))
+            normal_winner = owners["normal"][-1]
+            direct.extend(
+                (loser, normal_winner, "loose_archive", "archive", "normal")
+                for loser in owners["archive"]
+                if loser != normal_winner
+            )
 
         beaten: dict[str, str] = {
             loser: kind

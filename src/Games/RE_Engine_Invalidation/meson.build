@@ -1,5 +1,10 @@
 py.install_sources(
   '__init__.py',
+  '_pak_bridge_selftest.py',
+  '_pak_conflicts_selftest.py',
+  '_pak_mods_deploy_selftest.py',
+  '_pak_mods_selftest.py',
+  '_pak_test_support.py',
   'devil_may_cry_5.py',
   'dragons_dogma_2.py',
   're_engine_invalidation_base.py',

@@ -97,6 +97,36 @@ _COL_TO_SORTKEY = {
 }
 
 
+def merge_partners(names, maps, exact_for):
+    """Return ``(higher, lower, bsa_higher, bsa_lower)`` for *names*.
+
+    *maps* is ``(overrides, overridden_by, bsa_overrides, bsa_overridden_by)``,
+    each a ``dict[str, set[str]]``.  *exact_for(name)* returns the mod's
+    ``ConflictPartners``, or None when they are not available.
+
+    ``higher`` holds the mods that *names* beat (loose and archive), ``lower``
+    the mods that beat them; the ``bsa_*`` sets are archive-only.  Each set is
+    the union of the map entries and the exact partners.
+    """
+    ov, ob, bov, bob = maps
+    higher: set[str] = set()
+    lower: set[str] = set()
+    bsa_higher: set[str] = set()
+    bsa_lower: set[str] = set()
+    for n in names:
+        p = exact_for(n)
+        if p is not None:
+            higher |= p.loose_beats | p.archive_beats
+            lower |= p.loose_beaten_by | p.archive_beaten_by
+            bsa_higher |= p.archive_beats
+            bsa_lower |= p.archive_beaten_by
+        higher |= ov.get(n, set()) | bov.get(n, set())
+        lower |= ob.get(n, set()) | bob.get(n, set())
+        bsa_higher |= bov.get(n, set())
+        bsa_lower |= bob.get(n, set())
+    return higher, lower, bsa_higher, bsa_lower
+
+
 class ModListView(QTreeView):
     def _refresh_plugin_columns(self):
         self._restoring = True
@@ -197,6 +227,11 @@ class ModListView(QTreeView):
         self._overridden_by: dict[str, set[str]] = {}
         self._bsa_overrides: dict[str, set[str]] = {}
         self._bsa_overridden_by: dict[str, set[str]] = {}
+        # Latest Filegraph snapshot for MO2-style exact conflict partners;
+        # None means fall back to the chain-edge maps only. Cache is keyed by
+        # (snapshot generation, mod name) and dropped on every new snapshot.
+        self._conflict_snapshot = None
+        self._exact_partner_cache: dict = {}
         # Last hidden-row set actually applied via setRowHidden - lets
         # apply_collapse touch only the delta. Row indices go stale on any
         # structural change, so drop the cache there.
@@ -1169,6 +1204,30 @@ class ModListView(QTreeView):
         # Re-apply any active highlight against the fresh maps.
         self._refresh_self_highlights()
 
+    def set_conflict_snapshot(self, snapshot) -> None:
+        """Store the Filegraph snapshot used for MO2-style exact conflict
+        partners. A new snapshot invalidates the per-mod partner cache."""
+        self._conflict_snapshot = snapshot
+        self._exact_partner_cache = {}
+
+    def _exact_partners(self, name):
+        """ConflictPartners for *name* from every provider of each of its
+        files (MO2 behaviour), or None when unavailable - callers then fall
+        back to the chain-edge maps. Cached per (generation, name)."""
+        snapshot = self._conflict_snapshot
+        if snapshot is None:
+            return None
+        key = (getattr(snapshot, "generation", None), name)
+        if key in self._exact_partner_cache:
+            return self._exact_partner_cache[key]
+        try:
+            from Utils.ui.conflicts import all_conflict_partners
+            result = all_conflict_partners(snapshot, name)
+        except Exception:
+            result = None
+        self._exact_partner_cache[key] = result
+        return result
+
     def apply_conflict_map_delta(
         self, overrides, overridden_by, bsa_overrides, bsa_overridden_by,
         changed_mods,
@@ -1248,11 +1307,8 @@ class ModListView(QTreeView):
         ob = getattr(self, "_overridden_by", {})
         bov = getattr(self, "_bsa_overrides", {})
         bob = getattr(self, "_bsa_overridden_by", {})
-        higher: set[str] = set()
-        lower: set[str] = set()
-        for n in names:
-            higher |= ov.get(n, set()) | bov.get(n, set())
-            lower |= ob.get(n, set()) | bob.get(n, set())
+        higher, lower, _bh, _bl = merge_partners(
+            names, (ov, ob, bov, bob), self._exact_partners)
         higher -= names
         lower -= names
         higher &= active
@@ -1264,13 +1320,13 @@ class ModListView(QTreeView):
         tints plugins for BSA conflicts, never loose-file ones)."""
         active = self.model().enabled_mod_names()
         names = set(names) & active
+        ov = getattr(self, "_overrides", {})
+        ob = getattr(self, "_overridden_by", {})
         bov = getattr(self, "_bsa_overrides", {})
         bob = getattr(self, "_bsa_overridden_by", {})
-        higher: set[str] = set()
-        lower: set[str] = set()
-        for n in names:
-            higher |= bov.get(n, set())
-            lower |= bob.get(n, set())
+        # 3rd/4th results are the archive-only partners this method tints.
+        _h, _l, higher, lower = merge_partners(
+            names, (ov, ob, bov, bob), self._exact_partners)
         higher -= names
         lower -= names
         higher &= active
