@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 from pathlib import Path
 
 from Games.base_game import BaseGame
@@ -28,7 +29,7 @@ from Utils.re_engine.pak import (
 )
 from Utils.launchers.steam import parse_acf_beta_key
 from Utils.re_engine.tex import convert_tex_v10_to_v34, tex_needs_conversion
-from Utils.re_engine import pak_bridge, pak_mods
+from Utils.re_engine import pak_bridge, pak_mods, pak_names
 
 _PROFILES_DIR = get_profiles_dir()
 
@@ -59,10 +60,77 @@ class REEngineInvalidationBase(ProfileVFSGameMixin, BaseGame):
     # pak_mods/xNNNN-*.pak for REFramework. ``pak_mod_patch_reserve`` empty
     # placeholder patches precede the mod patches so a game update adding the
     # next vanilla patch number does not land on a mod.
-    # Opt-in per game: everything PAK-related (install hook, deploy, wizard)
-    # is inert unless a subclass sets this True.
+    # Opt-in per game: everything PAK-related (install hook, deploy, wizard,
+    # archive conflicts) is inert unless a subclass sets this True.
     supports_pak_mods = False
     pak_mod_patch_reserve = 5
+
+    # PAK archive conflicts (Utils.filegraph.archives reads the RE PAK hash index).
+    # Rank = mod priority, then archive name, like the pak_mods deploy order.
+    # None (= hook absent, the filegraph default) when PAK mods are off.
+    @property
+    def archive_name_ordering(self) -> bool | None:
+        return False if self.supports_pak_mods else None
+
+    # Old -> current file version suffixes for path-list name resolution (see Utils.re_engine.pak_names).
+    pak_name_suffix_variants: dict[str, tuple[str, ...]] = {}
+
+    # URL of a REE.PAK.Tool-style path list for this game ("" = none known). Downloaded only on user request.
+    pak_names_list_url: str = ""
+
+    @property
+    def archive_extensions(self) -> frozenset[str]:
+        if not self.supports_pak_mods:
+            return super().archive_extensions
+        return frozenset({".pak"})
+
+    def archive_member_path(self, archive: str, member: str) -> str | None:
+        """Readable name for a PAK hash member when a path list is installed.
+
+        Returns None for packer metadata entries, which the filegraph then skips.
+        """
+        if not self.supports_pak_mods or not member.startswith("pak:"):
+            return member
+        if member in pak_names.IGNORED_MEMBERS:
+            return None
+        return pak_names.display_member(member, self._pak_name_table())
+
+    # Seconds the loaded name table is reused before the list is stat()ed
+    # again: archive_member_path runs once per PAK member during a build.
+    _PAK_NAMES_RECHECK_SECONDS = 1.0
+
+    def _pak_name_table(self) -> dict[str, str]:
+        now = time.monotonic()
+        cached = getattr(self, "_pak_names_cached", None)
+        if cached is not None and now - cached[0] < self._PAK_NAMES_RECHECK_SECONDS:
+            return cached[1]
+        table = pak_names.load_names(
+            pak_names.list_path(self.game_id),
+            variants=self.pak_name_suffix_variants,
+        )
+        self._pak_names_cached = (now, table)
+        return table
+
+    def archive_member_revision(self) -> str:
+        """Fingerprint of everything archive_member_path depends on; a change makes the filegraph rebuild."""
+        if not self.supports_pak_mods:
+            return ""
+        # A new build follows a revision check: re-read the list then.
+        self._pak_names_cached = None
+        path = pak_names.list_path(self.game_id)
+        try:
+            st = path.stat()
+            names = f"{st.st_mtime_ns}:{st.st_size}"
+        except OSError:
+            names = "none"
+        return (f"names={names};variants={pak_names.variants_signature(self.pak_name_suffix_variants)};"
+                f"ignored={','.join(sorted(pak_names.IGNORED_MEMBERS))}")
+
+    @property
+    def archive_plugin_ordering(self) -> bool:
+        if not self.supports_pak_mods:
+            return super().archive_plugin_ordering
+        return False
 
     def __init__(self):
         self._game_path: Path | None = None

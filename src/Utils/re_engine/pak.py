@@ -141,6 +141,49 @@ def _read_header(data: bytes) -> tuple[int, int, int, int, int]:
     return major, minor, feature, total_files, entry_size
 
 
+def is_re_pak(path) -> bool:
+    """True if the file at *path* starts with the PAK magic ``b"KPKA"``."""
+    try:
+        with open(path, "rb") as f:
+            return f.read(4) == b"KPKA"
+    except OSError:
+        return False
+
+
+def read_re_pak_hashes(path) -> list[str]:
+    """Return the member list of the PAK at *path* as ``"pak:<hl><hu>"`` strings.
+
+    Reads only the 16-byte header and the entry table - never the file data.
+    Entries whose hash pair is (0, 0) are skipped, duplicate hash pairs keep
+    their first occurrence, and entries cut off by a short file stop the read.
+    Returns [] on bad magic, unsupported version, encrypted entry tables
+    (feature bit 0x8), or any read error.
+    """
+    try:
+        with open(path, "rb") as f:
+            header = f.read(_HEADER_SIZE)
+            if len(header) < _HEADER_SIZE:
+                raise ValueError("PAK file too small to contain a valid header.")
+            major, _minor, feature, total_files, entry_size = _read_header(header)
+            if (feature & 0x8) != 0:
+                return []
+            hash_offset = _HASH_OFFSET_V2 if major == 2 else _HASH_OFFSET_V4
+            members: list[str] = []
+            seen: set[tuple[int, int]] = set()
+            for _ in range(total_files):
+                entry = f.read(entry_size)
+                if len(entry) < entry_size:
+                    break
+                hl, hu = struct.unpack_from("<II", entry, hash_offset)
+                if (hl, hu) == (0, 0) or (hl, hu) in seen:
+                    continue
+                seen.add((hl, hu))
+                members.append("pak:%08x%08x" % (hl, hu))
+            return members
+    except (ValueError, OSError):
+        return []
+
+
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------

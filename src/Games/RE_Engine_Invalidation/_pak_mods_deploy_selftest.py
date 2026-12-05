@@ -295,6 +295,12 @@ class NonDD2PakInertTest(PakModsDeploySelfTest):
         self.assertFalse(g.supports_pak_mods)
         self.assertTrue(DragonsDogma2.supports_pak_mods)
         self.assertNotIn("re_pak_method", [t.id for t in g.wizard_tools])
+        self.assertEqual(g.archive_member_revision(), "")
+        # origin/main: RE invalidation games inherit BaseGame's defaults.
+        self.assertEqual(g.archive_extensions, frozenset())
+        self.assertTrue(g.archive_plugin_ordering)
+        self.assertIsNone(g.archive_name_ordering)
+        self.assertEqual(g.archive_member_path("a.pak", "pak:0123"), "pak:0123")
         self.assertEqual(g.mod_required_top_level_folders,
                          {"reframework", "natives"})
         self.assertNotIn(pak_mods.normalize_mod_paks,

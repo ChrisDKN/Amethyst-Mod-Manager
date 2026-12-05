@@ -16,18 +16,20 @@ as misplaced, and picking a load method for them moves the files into place.
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox, QHBoxLayout, QHeaderView, QLabel, QPlainTextEdit, QPushButton,
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from gui_qt.appearance.theme import active_palette, _c, close_button, err_text
+from gui_qt.runtime.safe_emit import safe_emit
 from Utils.diagnostics.privacy import redact_paths
-from Utils.re_engine import pak_mods
+from Utils.re_engine import pak_mods, pak_names
 
 if TYPE_CHECKING:
     from Games.base_game import BaseGame
@@ -35,6 +37,10 @@ if TYPE_CHECKING:
 
 class RePakMethodView(QWidget):
     """Switch staged mods between native-patch and REFramework PAK loading."""
+
+    # Download worker thread -> UI thread.
+    _dl_log = Signal(str)
+    _dl_done = Signal(str)
 
     def __init__(self, game: "BaseGame", log_fn=None, on_close=None, ctx=None):
         super().__init__()
@@ -49,6 +55,13 @@ class RePakMethodView(QWidget):
             self._staging = None
         self._combos: dict[str, QComboBox] = {}
         self._initial: dict[str, str] = {}
+
+        # On-demand file-name list download (empty URL -> no button at all).
+        self._dl_url = getattr(game, "pak_names_list_url", "") or ""
+        self._dl_running = False
+        self._dl_btn: QPushButton | None = None
+        self._dl_log.connect(self._log)
+        self._dl_done.connect(self._dl_finish)
 
         self.setObjectName("RePakMethodView")
         self._build()
@@ -97,6 +110,8 @@ class RePakMethodView(QWidget):
 
         rows = self._scan()
         if not rows:
+            # The download button below still applies: conflict names
+            # matter as soon as a PAK mod is installed.
             empty = QLabel(self.tr("No installed mod contains .pak files."))
             empty.setStyleSheet(f"color:{_c(p,'TEXT_DIM')};")
             bl.addWidget(empty)
@@ -166,6 +181,14 @@ class RePakMethodView(QWidget):
             self._apply_btn.setCursor(Qt.PointingHandCursor)
             self._apply_btn.clicked.connect(self._apply)
             apply_row.addWidget(self._apply_btn)
+        if self._dl_url:
+            self._dl_btn = QPushButton(self._dl_label())
+            self._dl_btn.setCursor(Qt.PointingHandCursor)
+            self._dl_btn.setToolTip(self.tr(
+                "Downloads the list of known game file names from {0} so PAK "
+                "conflicts show real file names.").format(self._dl_url))
+            self._dl_btn.clicked.connect(self._download)
+            apply_row.addWidget(self._dl_btn)
         apply_row.addStretch(1)
         bl.addLayout(apply_row)
 
@@ -248,3 +271,41 @@ class RePakMethodView(QWidget):
         elif callable(getattr(self._ctx, "refresh_modlist", None)):
             self._ctx.refresh_modlist()
         self._log(self.tr("Done. Deploy again to apply the new load order."))
+
+    # ---- file name list download ------------------------------------------
+    def _dl_label(self) -> str:
+        try:
+            have_list = pak_names.list_path(self._game.game_id).is_file()
+        except Exception:  # noqa: BLE001 - the label just falls back
+            have_list = False
+        return self.tr("Update file names") if have_list \
+            else self.tr("Download file names")
+
+    def _download_worker(self) -> str:
+        """Runs off the UI thread: no widget access, only the signals."""
+        try:
+            n = pak_names.download_list(
+                self._dl_url, pak_names.list_path(self._game.game_id),
+                log_fn=lambda m: safe_emit(self._dl_log, m))
+            return self.tr("Downloaded {0} file names. Conflict names "
+                           "update on the next refresh.").format(n)
+        except Exception as e:  # noqa: BLE001 - surface, don't kill the tab
+            return self.tr("Download failed: {0}").format(e)
+
+    def _download(self, *_args):
+        if self._dl_running:
+            return
+        self._dl_running = True
+        if self._dl_btn is not None:
+            self._dl_btn.setEnabled(False)
+        self._log(self.tr("Downloading file names from {0} …").format(self._dl_url))
+        threading.Thread(
+            target=lambda: safe_emit(self._dl_done, self._download_worker()),
+            daemon=True, name="re-pak-names-download").start()
+
+    def _dl_finish(self, msg: str):
+        self._log(msg)
+        self._dl_running = False
+        if self._dl_btn is not None:
+            self._dl_btn.setEnabled(True)
+            self._dl_btn.setText(self._dl_label())

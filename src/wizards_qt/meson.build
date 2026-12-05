@@ -2,6 +2,7 @@ py.install_sources(
   'ReShade.ini',
   '__init__.py',
   '_mod_loader_installer_view.py',
+  '_pak_names_download_selftest.py',
   '_view_base.py',
   'autoblend_view.py',
   'autoseasons_view.py',

@@ -79,9 +79,13 @@ class Snap2:
     File objects are synthesised from the stacks; there is no file list.
     """
 
-    def __init__(self, stacks, loose_beats_archive=False):
+    def __init__(self, stacks, loose_beats_archive=False, raw_members=None):
         self.stacks = stacks
         self.loose_beats_archive = loose_beats_archive
+        # Optional {destination_key: raw member name}: files for those keys
+        # report the raw archive member in legacy_rel/destination while
+        # destination_key keeps the resolved name (RE Engine PAK members).
+        self.raw_members = dict(raw_members or {})
 
     def conflict_state(self):
         return SimpleNamespace(edges=())
@@ -107,10 +111,11 @@ class Snap2:
             if (ns == "archive") != archive or mod not in names:
                 continue
             path = key.decode()
+            raw = self.raw_members.get(key)
             files.append(SimpleNamespace(
-                legacy_rel=path,
+                legacy_rel=path if raw is None else raw,
                 source="mods/" + mod + "/" + path,
-                destination=path,
+                destination=path if raw is None else raw,
                 namespace=ns,
                 target="game",
                 destination_key=key,
@@ -279,6 +284,20 @@ class ShowConflictsTests(unittest.TestCase):
                 if row[1] == "B, C" and row[0].endswith("t.tex")]
         self.assertEqual(len(rows), 1)
         self.assertEqual(lose, [])
+
+    def test_pak_member_shows_resolved_name(self):
+        """RE Engine PAK members show the resolved pak:<real path> name in
+        the conflict list, not the raw hash member."""
+        snap = Snap2(
+            {(b"pak:natives/stm/t.tex", "archive"): ["B", "A"]},
+            raw_members={b"pak:natives/stm/t.tex": "pak:0123456789abcdef"},
+        )
+        win, lose, none, archive_only = _compute_snapshot_conflicts(
+            "A", snap)
+        self.assertEqual(len(win), 1)
+        display = win[0][0]
+        self.assertTrue(display.endswith("pak:natives/stm/t.tex"), display)
+        self.assertNotIn("0123456789abcdef", display)
 
 
 if __name__ == "__main__":
