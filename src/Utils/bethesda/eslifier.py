@@ -13,17 +13,22 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
 if TYPE_CHECKING:
     from Games.base_game import BaseGame
+    from Nexus.nexus_api import NexusAPI, NexusModFile
 
-GITHUB_API_URL = "https://api.github.com/repos/MaskPlague/ESLifier/releases/latest"
-EXE_NAME = "ESLifier.exe"
+NEXUS_DOMAIN = "skyrimspecialedition"
+NEXUS_MOD_ID = 145168
+NEXUS_URL = f"https://www.nexusmods.com/{NEXUS_DOMAIN}/mods/{NEXUS_MOD_ID}?tab=files"
+EXE_NAME = "ESLifier-SSE.exe"
 APP_DIR = "ESLifier"
 OUTPUT_NAME = "ESLifier Output"
+_BROWSER_ARCHIVE = re.compile(rf"^eslifier[ _-]+{NEXUS_MOD_ID}[ _-]", re.IGNORECASE)
 
 
 def _noop(_msg: str) -> None:
@@ -32,7 +37,55 @@ def _noop(_msg: str) -> None:
 
 def find_eslifier_exe(game: "BaseGame") -> Path | None:
     from Utils.bethesda.xedit import tool_exe_path
-    return tool_exe_path(game, EXE_NAME, APP_DIR)
+    return (tool_exe_path(game, EXE_NAME, APP_DIR)
+            or tool_exe_path(game, "ESLifier.exe", APP_DIR))
+
+
+def latest_main_file(api: NexusAPI) -> NexusModFile:
+    files = api.get_mod_files(NEXUS_DOMAIN, NEXUS_MOD_ID).files
+    main = [file for file in files if file.category_id == 1
+            or (file.category_name or "").strip().upper() == "MAIN"]
+    if not main:
+        raise RuntimeError("Nexus Mods returned no ESLifier Main files.")
+    return max(main, key=lambda file: (file.uploaded_timestamp, file.file_id))
+
+
+def find_browser_archive(*, since: float) -> Path | None:
+    from Nexus.nexus_download import _zip_is_intact
+    from Utils.downloads.locations import get_effective_download_locations
+    from Utils.wizards.archives import is_archive
+
+    candidates = []
+    for folder in get_effective_download_locations():
+        try:
+            entries = list(folder.iterdir())
+        except OSError:
+            continue
+        for path in entries:
+            if not _BROWSER_ARCHIVE.match(path.name) or not is_archive(path.name):
+                continue
+            try:
+                modified = path.stat().st_mtime
+                if modified >= since and path.is_file() and _zip_is_intact(path):
+                    candidates.append((modified, path))
+            except OSError:
+                continue
+    return max(candidates, default=(0, None), key=lambda item: item[0])[1]
+
+
+def install_eslifier_archive(game: BaseGame, archive: Path,
+                            log_fn: Callable[[str], None] = _noop) -> Path:
+    from Utils.wizards.applications import (
+        install_application_payload, prepare_application_payload,
+    )
+
+    choice = {"app_dir": APP_DIR, "exe_name": EXE_NAME, "label": "ESLifier"}
+    with prepare_application_payload(archive, choice, log_fn=log_fn) as payload:
+        if Path("bsarch/BSArch.exe") not in payload.files:
+            raise RuntimeError("The ESLifier archive is missing bsarch/BSArch.exe.")
+        target, _ = install_application_payload(game, payload, choice,
+                                                log_fn=log_fn, family="eslifier")
+    return target / EXE_NAME
 
 
 def _safe_profile_name(profile: str) -> str:
