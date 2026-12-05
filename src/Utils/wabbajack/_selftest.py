@@ -396,6 +396,56 @@ class IntegrityChecks(unittest.TestCase):
             with self.assertRaisesRegex(WabbajackError, "outside managed"):
                 remove_installed_list(second, outside)
 
+    def test_archive_cache_ignores_transient_browser_temp_files(self):
+        from .acquire import ArchiveCacheIndex
+
+        payload = b"simulated-wabbajack-archive-bytes"
+        expected_hash = digest(payload)
+        transient_names = (
+            ".org.chromium.Chromium.SqCfyW",
+            ".com.google.Chrome.AbCdEf",
+            ".goutputstream-123456",
+            "Embershard.7z.crdownload",
+            "Embershard.7z.CRDOWNLOAD",
+            "Embershard.7z.part",
+            "Embershard.7z.tmp",
+            "Embershard.7z.TMP",
+            "Embershard.7z.download",
+            "Embershard.7z.opdownload",
+            "Embershard.7z.partial",
+            "Embershard.7z.aria2",
+            "Embershard.7z.filepart",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            downloads = Path(tmp) / "Downloads"
+            downloads.mkdir()
+            index = ArchiveCacheIndex([downloads], {len(payload)})
+
+            for name in transient_names:
+                transient = downloads / name
+                transient.write_bytes(payload)
+                index.add(transient)
+            index.refresh(force=True)
+            self.assertEqual(index.candidates(len(payload)), ())
+
+            # Multi-part archive names with ".part" mid-name remain valid candidates.
+            multipart = downloads / "archive.part1.rar"
+            multipart.write_bytes(payload)
+            index.refresh(force=True)
+            self.assertEqual(index.candidates(len(payload)), (multipart.resolve(),))
+            multipart.unlink()
+
+            # Simulate Chromium writing a hidden temp file then renaming to the final archive.
+            chromium_temp = downloads / ".org.chromium.Chromium.SqCfyW"
+            final_archive = downloads / "Embershard Mines Log Path Fix-132289-1-0-1729872986.7z"
+            index.refresh(force=True)
+            self.assertEqual(index.candidates(len(payload)), ())
+
+            chromium_temp.rename(final_archive)
+            index.refresh(force=True)
+            self.assertEqual(index.candidates(len(payload)), (final_archive.resolve(),))
+            self.assertEqual(file_hash(final_archive), expected_hash)
+
 
 if __name__ == "__main__":
     unittest.main()
