@@ -3878,18 +3878,20 @@ Ihre ungespeicherten Standortänderungen werden in diesem Formular beibehalten. 
       <translation>Ja</translation>
     </message>
     <message>
-      <source>Remove the instance configuration for {0}?
+      <source>Remove {0} from Amethyst? The game will be restored and its instance configuration removed.
 
-Deleted: game config + generated caches; the game is restored to vanilla.
-Kept: your mods, profiles, and overwrite folders.
+The checkbox also deletes staged mods, profiles (including profile saves), overwrite files, and installed tools. Downloaded archives and deployment recovery backups are kept.
 
 This cannot be undone.</source>
-      <translation>Entfernen Sie die Instanzkonfiguration für {0}?
+      <translation>{0} aus Amethyst entfernen? Das Spiel wird wiederhergestellt und seine Instanz-Konfiguration entfernt.
 
-Gelöscht: Spielkonfiguration + generierte Caches; das Spiel wird in Vanille wiederhergestellt.
-Gepflegt: Ihre Mods, Profile und überschreiben Ordner.
+Das Kontrollkästchen löscht außerdem inszenierte Mods, Profile (einschließlich Profilspeichern), Dateien und installierte Werkzeuge. Heruntergeladene Archive und Wiederherstellungs-Backups werden beibehalten.
 
 Dies kann nicht rückgängig gemacht werden.</translation>
+    </message>
+    <message>
+      <source>Also delete mods and instance data</source>
+      <translation>Lösche auch Mods und Instanzdaten</translation>
     </message>
     <message>
       <source>Remove Instance - {0}</source>
@@ -12990,6 +12992,10 @@ Führen Sie den Downgrade-Assistenten aus, um das Spiel auf eine von FOSE unters
       <translation>Keine Plugins gehören Mods in der Modliste.</translation>
     </message>
     <message>
+      <source>Failed to sync plugin load order: {0}</source>
+      <translation>Fehler beim Synchronisieren der Plugin Laden Bestellung: {0}</translation>
+    </message>
+    <message>
       <source>Locked plugin positions prevent syncing with the modlist.</source>
       <translation>Gesperrte Plugin-Positionen verhindern die Synchronisierung mit der Modliste.</translation>
     </message>
@@ -18471,6 +18477,10 @@ Ziehe ein Plugin aus dem linken Bereich, um eine Regel hinzuzufügen.</translati
     <message>
       <source>Version unknown</source>
       <translation>Version unbekannt</translation>
+    </message>
+    <message>
+      <source>Update available</source>
+      <translation>Update verfügbar</translation>
     </message>
     <message>
       <source>Not installed</source>
