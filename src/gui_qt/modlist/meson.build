@@ -1,5 +1,6 @@
 py.install_sources(
   '__init__.py',
+  '_partners_selftest.py',
   'bundle_options.py',
   'conflicts.py',
   'content.py',

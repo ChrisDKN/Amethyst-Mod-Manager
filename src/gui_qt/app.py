@@ -22983,6 +22983,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                             phase_started=phase_started)
             # Cross-panel highlighting needs the override + owner maps.
             phase_started = timing.now() if timing is not None else None
+            self._modlist_view.set_conflict_snapshot(getattr(data, "snapshot", None))
             with span("view.apply_conflict_map_delta" if incremental_delta
                       else "view.set_conflict_maps"):
                 if incremental_delta:

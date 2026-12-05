@@ -92,6 +92,7 @@ class ModListTab(QWidget):
 
     def refresh_conflicts(self, changed_mods=None):
         main = self.window._modlist_view
+        self.view.set_conflict_snapshot(getattr(main, "_conflict_snapshot", None))
         maps = (main._overrides, main._overridden_by,
                 main._bsa_overrides, main._bsa_overridden_by)
         if changed_mods is None:
