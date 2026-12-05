@@ -3877,18 +3877,20 @@ Twoje niezapisane zmiany lokalizacji zostaną zachowane w tej formie. Po zakońc
       <translation>Tak</translation>
     </message>
     <message>
-      <source>Remove the instance configuration for {0}?
+      <source>Remove {0} from Amethyst? The game will be restored and its instance configuration removed.
 
-Deleted: game config + generated caches; the game is restored to vanilla.
-Kept: your mods, profiles, and overwrite folders.
+The checkbox also deletes staged mods, profiles (including profile saves), overwrite files, and installed tools. Downloaded archives and deployment recovery backups are kept.
 
 This cannot be undone.</source>
-      <translation>Usuń konfigurację instancji dla {0}?
+      <translation>Usunąć {0} z Ametysta? Gra zostanie przywrócona, a konfiguracja jej instancji usunięta.
 
-Usunięty: gra config + generowane cache; gra jest przywrócona do wanilii.
-Zachowane: mody, profile i nadpisać foldery.
+Pole wyboru usuwa również modyfikacje etapowe, profile (w tym zapisy profilu), nadpisywanie plików i zainstalowane narzędzia. Pobrane archiwa i kopie zapasowe odzyskiwania zostaną zachowane.
 
-Tego nie da się cofnąć.</translation>
+Tej operacji nie można cofnąć.</translation>
+    </message>
+    <message>
+      <source>Also delete mods and instance data</source>
+      <translation>Usuń również dane modyfikacji i instancji</translation>
     </message>
     <message>
       <source>Remove Instance - {0}</source>
@@ -12990,6 +12992,10 @@ Uruchom kreator Downgrade, aby przywrócić wersję gry obsługiwaną przez FOSE
       <translation>Żadne wtyczki nie są własnością modów na liście modów.</translation>
     </message>
     <message>
+      <source>Failed to sync plugin load order: {0}</source>
+      <translation>Nie udało się zsynchronizować zamówienia wczytywania wtyczki: {0}</translation>
+    </message>
+    <message>
       <source>Locked plugin positions prevent syncing with the modlist.</source>
       <translation>Zablokowane pozycje wtyczki uniemożliwiają synchronizację z listą modów.</translation>
     </message>
@@ -18469,6 +18475,10 @@ Przeciągnij wtyczkę z lewego panelu, aby dodać regułę.</translation>
     <message>
       <source>Version unknown</source>
       <translation>Wersja nieznana</translation>
+    </message>
+    <message>
+      <source>Update available</source>
+      <translation>Dostępna aktualizacja</translation>
     </message>
     <message>
       <source>Not installed</source>

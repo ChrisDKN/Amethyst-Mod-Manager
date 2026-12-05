@@ -3878,18 +3878,20 @@ Your unsaved location changes will be kept in this form. After Restore succeeds,
       <translation>お問い合わせ</translation>
     </message>
     <message>
-      <source>Remove the instance configuration for {0}?
+      <source>Remove {0} from Amethyst? The game will be restored and its instance configuration removed.
 
-Deleted: game config + generated caches; the game is restored to vanilla.
-Kept: your mods, profiles, and overwrite folders.
+The checkbox also deletes staged mods, profiles (including profile saves), overwrite files, and installed tools. Downloaded archives and deployment recovery backups are kept.
 
 This cannot be undone.</source>
-      <translation>{0} のインスタンス構成を削除しますか?
+      <translation type="unfinished">Remove {0} from Amethyst? The game will be restored and its instance configuration removed.
 
-Deleted: ゲームコンフィグ + 生成されたキャッシュ; ゲームはバニラに復元されます。
-Kept: mods、プロファイル、および上書きフォルダ。
+The checkbox also deletes staged mods, profiles (including profile saves), overwrite files, and installed tools. Downloaded archives and deployment recovery backups are kept.
 
-これは元に戻すことができません.</translation>
+This cannot be undone.</translation>
+    </message>
+    <message>
+      <source>Also delete mods and instance data</source>
+      <translation>Modとインスタンスデータも削除する</translation>
     </message>
     <message>
       <source>Remove Instance - {0}</source>
@@ -12990,6 +12992,10 @@ Run the Downgrade wizard to patch the game back to a version FOSE supports. Your
       <translation>Modリスト内のModが所有しているプラグインはありません。</translation>
     </message>
     <message>
+      <source>Failed to sync plugin load order: {0}</source>
+      <translation>プラグインの読み込み順序の同期に失敗しました: {0}</translation>
+    </message>
+    <message>
       <source>Locked plugin positions prevent syncing with the modlist.</source>
       <translation>ロックされたプラグインの位置はModリストとの同期を防ぎます。</translation>
     </message>
@@ -18471,6 +18477,10 @@ Drag a plugin from the left pane to add a rule.</source>
     <message>
       <source>Version unknown</source>
       <translation>バージョン不明</translation>
+    </message>
+    <message>
+      <source>Update available</source>
+      <translation>アップデートがあります</translation>
     </message>
     <message>
       <source>Not installed</source>

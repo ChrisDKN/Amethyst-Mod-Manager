@@ -3878,18 +3878,20 @@ Le modifiche non salvate della posizione saranno mantenute in questo modulo. Dop
       <translation>Sì</translation>
     </message>
     <message>
-      <source>Remove the instance configuration for {0}?
+      <source>Remove {0} from Amethyst? The game will be restored and its instance configuration removed.
 
-Deleted: game config + generated caches; the game is restored to vanilla.
-Kept: your mods, profiles, and overwrite folders.
+The checkbox also deletes staged mods, profiles (including profile saves), overwrite files, and installed tools. Downloaded archives and deployment recovery backups are kept.
 
 This cannot be undone.</source>
-      <translation>Rimuovere la configurazione delle istanze per {0}?
+      <translation>Rimuovere {0} da Amethyst? Il gioco verrà ripristinato e la sua configurazione istanza verrà rimossa.
 
-Eliminato: game config + cache generate; il gioco viene ripristinato alla vaniglia.
-Kept: i tuoi mod, profili e cartelle di sovrascrittura.
+La casella di controllo elimina anche le mod in stadio, i profili (inclusi i salvataggi del profilo), sovrascrivere i file e gli strumenti installati. Gli archivi scaricati e i backup di ripristino della distribuzione sono conservati.
 
 Questo non può essere annullato.</translation>
+    </message>
+    <message>
+      <source>Also delete mods and instance data</source>
+      <translation>Elimina anche le mod e i dati di istanza</translation>
     </message>
     <message>
       <source>Remove Instance - {0}</source>
@@ -12990,6 +12992,10 @@ Eseguire la procedura guidata di Downgrade per patchare il gioco di nuovo a una 
       <translation>Nessun plugin è di proprietà di mod nella modlist.</translation>
     </message>
     <message>
+      <source>Failed to sync plugin load order: {0}</source>
+      <translation>Sincronizzazione dell'ordine di caricamento del plugin non riuscita: {0}</translation>
+    </message>
+    <message>
       <source>Locked plugin positions prevent syncing with the modlist.</source>
       <translation>Le posizioni dei plugin bloccate impediscono la sincronizzazione con la modlist.</translation>
     </message>
@@ -18471,6 +18477,10 @@ Trascina un plugin dal riquadro di sinistra per aggiungere una regola.</translat
     <message>
       <source>Version unknown</source>
       <translation>Versione sconosciuta</translation>
+    </message>
+    <message>
+      <source>Update available</source>
+      <translation>Aggiornamento disponibile</translation>
     </message>
     <message>
       <source>Not installed</source>

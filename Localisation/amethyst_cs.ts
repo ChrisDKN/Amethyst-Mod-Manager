@@ -3878,18 +3878,20 @@ Vaše neuložené změny polohy budou zachovány v tomto formuláři. Po úspě�
       <translation>Ano</translation>
     </message>
     <message>
-      <source>Remove the instance configuration for {0}?
+      <source>Remove {0} from Amethyst? The game will be restored and its instance configuration removed.
 
-Deleted: game config + generated caches; the game is restored to vanilla.
-Kept: your mods, profiles, and overwrite folders.
+The checkbox also deletes staged mods, profiles (including profile saves), overwrite files, and installed tools. Downloaded archives and deployment recovery backups are kept.
 
 This cannot be undone.</source>
-      <translation>Odstranit konfiguraci instance pro {0}?
+      <translation>Odstranit {0} z Amethyst? Hra bude obnovena a její konfigurace bude odstraněna.
 
-Smazáno: herní config + generované cache; hra je obnovena na vanilku.
-Kept: vaše módy, profily, a přepsat složky.
+Zaškrtávací políčko také smaže postupné mody, profily (včetně ukládání profilů), přepsat soubory a nainstalované nástroje. Stažené archivy a zálohy k obnovení nasazení jsou zachovány.
 
-To se nedá odčinit.</translation>
+Tuto akci nelze vrátit zpět.</translation>
+    </message>
+    <message>
+      <source>Also delete mods and instance data</source>
+      <translation>Vymazat také mody a data instance</translation>
     </message>
     <message>
       <source>Remove Instance - {0}</source>
@@ -12989,6 +12991,10 @@ Spustit průvodce Downgrade pro opravu hry zpět na verzi FOSE podporu. Váš se
       <translation>Žádné pluginy nejsou vlastněny mody v modlistu.</translation>
     </message>
     <message>
+      <source>Failed to sync plugin load order: {0}</source>
+      <translation>Synchronizace objednávky pluginu selhala: {0}</translation>
+    </message>
+    <message>
       <source>Locked plugin positions prevent syncing with the modlist.</source>
       <translation>Uzamčené pozice pluginu brání synchronizaci s modlistem.</translation>
     </message>
@@ -18470,6 +18476,10 @@ Chcete-li přidat pravidlo, přetáhněte plugin z levého panelu.</translation>
     <message>
       <source>Version unknown</source>
       <translation>Neznámá verze</translation>
+    </message>
+    <message>
+      <source>Update available</source>
+      <translation>K dispozici je aktualizace</translation>
     </message>
     <message>
       <source>Not installed</source>

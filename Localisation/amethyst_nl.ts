@@ -3878,18 +3878,20 @@ Je niet-opgeslagen locatie wijzigingen zullen in dit formulier worden bewaard. S
       <translation>Ja</translation>
     </message>
     <message>
-      <source>Remove the instance configuration for {0}?
+      <source>Remove {0} from Amethyst? The game will be restored and its instance configuration removed.
 
-Deleted: game config + generated caches; the game is restored to vanilla.
-Kept: your mods, profiles, and overwrite folders.
+The checkbox also deletes staged mods, profiles (including profile saves), overwrite files, and installed tools. Downloaded archives and deployment recovery backups are kept.
 
 This cannot be undone.</source>
-      <translation>De instantieconfiguratie voor {0} verwijderen?
+      <translation>{0} uit Amethyst verwijderen? Het spel zal worden hersteld en de installatie configuratie zal worden verwijderd.
 
-Verwijderd: game config + gegenereerde caches; het spel wordt hersteld naar vanille.
-Houdt: uw mods, profielen en overschrijven mappen.
+Het selectievakje verwijdert ook gefaseerde mods, profielen (inclusief profielopslaan), overschrijf bestanden en geïnstalleerde tools. Gedownloade archieven en implementatie herstel back-ups worden bewaard.
 
 Dit kan niet ongedaan worden gemaakt.</translation>
+    </message>
+    <message>
+      <source>Also delete mods and instance data</source>
+      <translation>Ook mods en instance gegevens verwijderen</translation>
     </message>
     <message>
       <source>Remove Instance - {0}</source>
@@ -12990,6 +12992,10 @@ Voer de Downgrade wizard om het spel terug te patchen naar een versie die FOSE o
       <translation>Geen plugins zijn eigendom van mods in de modlist.</translation>
     </message>
     <message>
+      <source>Failed to sync plugin load order: {0}</source>
+      <translation>Synchroniseren van plugin laden volgorde is mislukt: {0}</translation>
+    </message>
+    <message>
       <source>Locked plugin positions prevent syncing with the modlist.</source>
       <translation>Vergrendelde plugin-posities voorkomen synchronisatie met de modlist.</translation>
     </message>
@@ -18471,6 +18477,10 @@ Sleep een plug-in vanuit het linkerdeelvenster om een regel toe te voegen.</tran
     <message>
       <source>Version unknown</source>
       <translation>Versie onbekend</translation>
+    </message>
+    <message>
+      <source>Update available</source>
+      <translation>Update beschikbaar</translation>
     </message>
     <message>
       <source>Not installed</source>
