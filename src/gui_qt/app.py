@@ -1581,22 +1581,30 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 lower = lower - {OVERWRITE_NAME}
                 higher = higher | {OVERWRITE_NAME}
             mv.model().set_highlights(higher=higher, lower=lower)
-            # Plugins panel: orange the selected mods' plugins. Green/red is
-            # applied ONLY for BSA conflicts (Tk parity) - loose-file conflicts
-            # do NOT colour plugins - and only to plugins that own a BSA.
-            cd = self._conflict_data
-            owner = cd.plugin_owner if cd else {}
-            bsa_higher, bsa_lower = mv.bsa_conflict_partners(names)
-            pv.set_highlight_from_mods(
-                names, bsa_higher, bsa_lower, owner,
-                archive_plugin_stems=(
-                    cd.archive_plugin_stems if cd is not None else {}))
+            self._set_mod_plugin_highlights(mv, names)
             # Picking a mod clears any plugin selection (mutual exclusivity).
             pv.clearSelection()
             # Feed the Mod Files tab the single selected mod (real mods only).
             self._update_mod_files_selection(names)
         finally:
             self._xpanel_busy = False
+
+    def _set_mod_plugin_highlights(self, view, names):
+        data = self._conflict_data
+        higher, lower = view.bsa_conflict_partners(names)
+        self._plugin_view.set_highlight_from_mods(
+            names, higher, lower, data.plugin_owner if data else {},
+            archive_plugin_stems=data.archive_plugin_stems if data else {})
+
+    def _refresh_mod_plugin_highlights(self):
+        if (not self._conflict_maps_current
+                or self._plugin_view.selectionModel().hasSelection()
+                or self._req_tab_active()):
+            return
+        view = self._selected_modlist_view()
+        names = view.selected_mod_names()
+        if names:
+            self._set_mod_plugin_highlights(view, names)
 
     def _update_mod_files_selection(self, _names):
         """Show the single selected mod in the Mod Files tab. A separator or a
@@ -21205,6 +21213,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # After the search/filter passes, so a restored row that is now hidden
         # is skipped rather than left selected-but-invisible.
         self._restore_plugin_selection(keep_sel, keep_current)
+        self._refresh_mod_plugin_highlights()
         self._refresh_plugin_stats()
         self._refresh_framework_banner()
         self._apply_plugins_supported()
@@ -22977,14 +22986,15 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     self._modlist_view.apply_conflict_map_delta(
                         data.overrides, data.overridden_by,
                         data.bsa_overrides, data.bsa_overridden_by,
-                        changed_conflict_mods)
+                        data.changed_partner_mods)
                 else:
                     self._modlist_view.set_conflict_maps(
                         data.overrides, data.overridden_by,
                         data.bsa_overrides, data.bsa_overridden_by)
             modlist_tab = getattr(self, "_modlist_tab", None)
             if modlist_tab is not None:
-                modlist_tab.refresh_conflicts(changed_conflict_mods if incremental_delta else None)
+                modlist_tab.refresh_conflicts(
+                    data.changed_partner_mods if incremental_delta else None)
             if timing is not None:
                 timing.mark("selection highlight partner maps updated",
                             phase_started=phase_started)
@@ -22994,6 +23004,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     resolution_delta.changed_plugin_owners)
             else:
                 self._plugin_view.set_plugin_owner(data.plugin_owner)
+            self._refresh_mod_plugin_highlights()
             self._refresh_plugin_panel_tabs()
             # Rebuild the filter data + repopulate the filter panel's dynamic lists,
             # then reapply whatever filters are currently active.

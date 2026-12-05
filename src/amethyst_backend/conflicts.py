@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import copy
-from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
@@ -13,21 +12,12 @@ class CachedSnapshot:
     def __init__(self, snapshot):
         self.snapshot = snapshot
         self.state = snapshot.conflict_state()
-        self.providers_cache = OrderedDict()
 
     def __getattr__(self, name):
         return getattr(self.snapshot, name)
 
     def conflict_state(self):
         return self.state
-
-    def providers(self, target, path, kinds=(), namespace="normal"):
-        key = (target, path, tuple(kinds), namespace)
-        if key not in self.providers_cache:
-            self.providers_cache[key] = self.snapshot.providers(target, path, kinds, namespace)
-            if len(self.providers_cache) > 65536:
-                self.providers_cache.popitem(last=False)
-        return self.providers_cache[key]
 
 
 @contextmanager
@@ -73,7 +63,7 @@ def conflict_rows(game, snapshot, mod):
 
 
 def inspection(game, profile, snapshot, mod, section, offset, limit):
-    from Utils.ui.conflicts import BSA_ROW_RE
+    from Utils.ui.conflicts import ARCHIVE_ROW_RE
 
     wins, losses, uncontested, archive_only = conflict_rows(game, snapshot, mod)
     sections = {"wins": wins, "losses": losses, "uncontested": uncontested}
@@ -81,14 +71,14 @@ def inspection(game, profile, snapshot, mod, section, offset, limit):
     page = rows[offset:offset + limit]
     if section == "wins":
         items = [{"path": path, "mods_beaten": partners,
-                  "archive_member": bool(BSA_ROW_RE.match(path)),
-                  "archive_related": path in archive_only or bool(BSA_ROW_RE.match(path))}
+                  "archive_member": bool(ARCHIVE_ROW_RE.match(path)),
+                  "archive_related": path in archive_only or bool(ARCHIVE_ROW_RE.match(path))}
                  for path, partners in page]
     elif section == "losses":
-        items = [{"path": path, "winner": winner, "archive_member": bool(BSA_ROW_RE.match(path))}
+        items = [{"path": path, "winner": winner, "archive_member": bool(ARCHIVE_ROW_RE.match(path))}
                  for path, winner in page]
     else:
-        items = [{"path": path, "archive_member": bool(BSA_ROW_RE.match(path))} for path in page]
+        items = [{"path": path, "archive_member": bool(ARCHIVE_ROW_RE.match(path))} for path in page]
     return {"ok": True, "profile": profile.name, "mod": mod,
             "revision": snapshot_revision(snapshot), "filegraph_generation": snapshot.generation,
             "summary": asdict(snapshot.conflict_summary(mod)),

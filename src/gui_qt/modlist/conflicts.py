@@ -3,8 +3,8 @@ Qt port of the Tk `gui/dialogs.py:OverwritesPanel`, styled for Qt.
 
 Three panes: files this mod OVERRIDES (green, path | mods beaten), files this mod
 is OVERRIDDEN BY (red, path | winning mod), and files with NO CONFLICT (blue).
-BSA/BA2 archive rows (``archive.bsa : inner/path``) are tinted cyan. The file-level
-data is computed on a worker thread via the neutral Utils.ui.conflicts.
+Archive rows are tinted cyan. File-level data comes from Utils.ui.conflicts
+on a worker thread.
 """
 
 from __future__ import annotations
@@ -19,16 +19,16 @@ from PySide6.QtWidgets import (
 
 from gui_qt.appearance.theme import active_palette, bind_theme, _c, close_button
 from gui_qt.runtime.worker import run_in_worker
-from Utils.ui.conflicts import BSA_ROW_RE
+from Utils.ui.conflicts import ARCHIVE_ROW_RE
 
-_BSA_ROLE = Qt.UserRole + 20
+_ARCHIVE_ROLE = Qt.UserRole + 20
 _INFO_ROLE = Qt.UserRole + 21
 
 
 class ShowConflictsView(QWidget):
     """Full-tab conflict detail for one mod."""
 
-    # (generation, win, lose, no_conflict, bsa_win_paths) from worker → UI.
+    # (generation, win, lose, no_conflict, archive_only) from worker → UI.
     _ready = Signal(int, object, object, object, object)
 
     def __init__(self, mod_name, ctx, on_close=None, log_fn=None):
@@ -52,7 +52,7 @@ class ShowConflictsView(QWidget):
                 continue
             for row in range(tree.topLevelItemCount()):
                 item = tree.topLevelItem(row)
-                if item.data(0, _BSA_ROLE):
+                if item.data(0, _ARCHIVE_ROLE):
                     item.setForeground(0, QColor(_c(p, "TONE_CYAN")))
                 elif item.data(0, _INFO_ROLE):
                     item.setForeground(0, QColor(_c(p, "TEXT_DIM")))
@@ -159,16 +159,14 @@ class ShowConflictsView(QWidget):
                       unpack=True,
                       error_result=(generation, None, None, None, None))
 
-    def _on_ready(self, generation, win, lose, none, bsa_win_paths):
+    def _on_ready(self, generation, win, lose, none, archive_only):
         if generation != self._generation:
             return
         if win is None and lose is None and none is None:
             self._status.setText(self.tr("Could not compute conflicts - see the log."))
             return
-        # bsa_paths adds the cyan tint to loose rows that beat archives only;
-        # this mod's own `archive.bsa : path` rows match BSA_ROW_RE instead.
         self._fill_two(self._over_pane, self._over_tree, win,
-                       bsa_paths=bsa_win_paths or set())
+                       archive_only=archive_only or set())
         self._fill_two(self._under_pane, self._under_tree, lose)
         self._fill_one(self._none_pane, self._none_tree, none)
         self._status.setVisible(False)
@@ -182,7 +180,7 @@ class ShowConflictsView(QWidget):
             tree.resizeColumnToContents(col)
             hv.resizeSection(col, min(max(hv.sectionSize(col) + 12, 90), 320))
 
-    def _fill_two(self, pane, tree, rows, bsa_paths=frozenset()):
+    def _fill_two(self, pane, tree, rows, archive_only=frozenset()):
         rows = sorted(rows or [], key=lambda r: r[0].lower())
         tree.clear()
         pane._header.setText(self.tr("{0}  ({1})").format(pane._title, len(rows)))
@@ -195,9 +193,9 @@ class ShowConflictsView(QWidget):
             return
         for path, other in rows:
             it = QTreeWidgetItem([path, other])
-            if BSA_ROW_RE.match(path) or path in bsa_paths:
+            if ARCHIVE_ROW_RE.match(path) or path in archive_only:
                 it.setForeground(0, QColor(_c(active_palette(), "TONE_CYAN")))
-                it.setData(0, _BSA_ROLE, True)
+                it.setData(0, _ARCHIVE_ROLE, True)
             tree.addTopLevelItem(it)
         self._size_extra_columns(tree)
 
@@ -213,7 +211,7 @@ class ShowConflictsView(QWidget):
             return
         for path in rows:
             it = QTreeWidgetItem([path])
-            if BSA_ROW_RE.match(path):
+            if ARCHIVE_ROW_RE.match(path):
                 it.setForeground(0, QColor(_c(active_palette(), "TONE_CYAN")))
-                it.setData(0, _BSA_ROLE, True)
+                it.setData(0, _ARCHIVE_ROLE, True)
             tree.addTopLevelItem(it)

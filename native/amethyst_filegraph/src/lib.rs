@@ -680,6 +680,35 @@ impl ResolvedSnapshot {
         encoded_py(py, &self.snapshot.conflict_summary(mod_name))
     }
 
+    fn conflict_partner_pairs(&self, py: Python<'_>, show_archives: bool) -> PyResult<Py<PyBytes>> {
+        let snapshot = self.snapshot.clone();
+        let bytes = py
+            .detach(move || encode(&snapshot.conflict_partner_pairs(show_archives)))
+            .map_err(PyErr::from)?;
+        Ok(PyBytes::new(py, &bytes).unbind())
+    }
+
+    fn mod_file_conflict(
+        &self,
+        py: Python<'_>,
+        mod_name: &str,
+        candidate_id: i64,
+        namespace: &str,
+        target: &str,
+        path: &[u8],
+    ) -> PyResult<Py<PyBytes>> {
+        encoded_py(
+            py,
+            &self.snapshot.mod_file_conflict(
+                mod_name,
+                candidate_id,
+                parse_namespace(namespace)?,
+                target,
+                path,
+            ),
+        )
+    }
+
     #[pyo3(signature = (mod_name, kinds=Vec::new()))]
     fn conflict_partners(
         &self,

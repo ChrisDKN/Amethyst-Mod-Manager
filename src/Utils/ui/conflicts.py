@@ -4,11 +4,11 @@ Given a mod, produces three lists of the files it provides plus a tint set:
   - files_win        : (path, "modA, modB")  - this mod overrides those mods here
   - files_lose       : (path, winning_mod)   - this mod is overridden here
   - files_no_conflict: [path]                - no other enabled mod provides it
-  - bsa_win_paths    : {path}                - win rows beating archive contents
+  - archive_only    : {path}                - win rows beating archive contents
                         only; the UI tints these cyan like the archive rows
 
-Both loose files and BSA/BA2 archive contents are projected from one immutable
-Filegraph snapshot (BSA rows are prefixed ``archive.bsa : inner/path``).
+Loose files and archive contents come from one immutable Filegraph snapshot.
+Archive rows are prefixed with the archive's filename.
 """
 
 from __future__ import annotations
@@ -18,8 +18,7 @@ import re
 from Utils.games.conflict_blacklist import path_is_ignored
 from Utils.filegraph.constants import FLAG_CONFLICT_IGNORED
 
-# Rows whose path looks like ``archive.bsa : inner/path`` come from an archive.
-BSA_ROW_RE = re.compile(r"^[^/\\:]+\.(?:bsa|ba2)\s+:\s", re.IGNORECASE)
+ARCHIVE_ROW_RE = re.compile(r"^[^/\\:]+\.(?:bsa|ba2|pak|utoc)\s+:\s", re.IGNORECASE)
 
 
 def _compute_snapshot_conflicts(
@@ -40,14 +39,6 @@ def _compute_snapshot_conflicts(
             identity_wins.add(edge.loser)
         elif edge.loser == mod_name:
             identity_losses.add(edge.winner)
-
-    def _owners(providers):
-        """Provider owners in load order with consecutive duplicates folded."""
-        result = []
-        for provider in providers:
-            if not result or result[-1] != provider.mod_name:
-                result.append(provider.mod_name)
-        return result
 
     data_prefix = str(data_prefix or "").replace("\\", "/").strip("/")
     data_prefix_lower = data_prefix.lower()
@@ -90,69 +81,17 @@ def _compute_snapshot_conflicts(
             # Show Conflicts without making the raw file a graph provider.
             files_lose.append((display, "(no winner - disabled?)"))
             continue
-        by_namespace = {
-            namespace: snapshot.providers(
-                file.target, file.destination_key, namespace=namespace)
-            for namespace in ("normal", "root", "archive")
-        }
-        owners = {
-            namespace: _owners(providers)
-            for namespace, providers in by_namespace.items()
-        }
-        active_candidate = any(
-            provider.candidate_id == file.candidate_id
-            for providers in by_namespace.values()
-            for provider in providers
-        )
-        # Keep the provider namespaces on each adjacency.  A mod can provide
-        # the same destination from both a loose file and an archive; folding
-        # those into one owner-only edge makes its archive row inherit the
-        # loose row's result (and vice versa).
-        direct: list[tuple[str, str, str, str, str]] = []
-        for namespace, kind in (("normal", "loose"), ("root", "loose"),
-                                ("archive", "archive")):
-            direct.extend(
-                (loser, winner, kind, namespace, namespace)
-                for loser, winner in zip(
-                    owners[namespace], owners[namespace][1:])
-            )
-        if owners["normal"] and owners["root"]:
-            direct.append((
-                owners["normal"][-1], owners["root"][-1], "loose",
-                "normal", "root",
-            ))
-        if (snapshot.loose_beats_archive
-                and owners["archive"] and owners["normal"]):
-            direct.append((
-                owners["archive"][-1], owners["normal"][-1],
-                "loose_archive", "archive", "normal"))
-
-        beaten: dict[str, str] = {
-            loser: kind
-            for loser, winner, kind, _loser_namespace, winner_namespace in direct
-            if (winner == mod_name and winner_namespace == file.namespace
-                and loser != mod_name)
-        }
-        destination_involved = any(
-            (loser == mod_name and loser_namespace == file.namespace)
-            or (winner == mod_name and winner_namespace == file.namespace)
-            for (loser, winner, _kind, loser_namespace,
-                 winner_namespace) in direct)
+        active_candidate, winner, destination_involved, pairs = (
+            snapshot.mod_file_conflict(mod_name, file))
+        beaten = {name for name, _ in pairs}
         if not destination_involved and file.conflict_status:
-            for loser in identity_wins:
-                beaten.setdefault(loser, "identity")
+            beaten.update(identity_wins)
         if beaten:
             partners = sorted(beaten)
             files_win.append((display, partners if structured else ", ".join(partners)))
-            if all(beaten[partner] == "loose_archive" for partner in partners):
+            if pairs and all(archive_cross for _, archive_cross in pairs):
                 archive_only.add(display)
 
-        winner = owners[file.namespace][-1] if owners[file.namespace] else None
-        if file.namespace == "normal" and owners["root"]:
-            winner = owners["root"][-1]
-        elif (file.namespace == "archive" and snapshot.loose_beats_archive
-              and owners["normal"] and owners["normal"][-1] != mod_name):
-            winner = owners["normal"][-1]
         if winner is not None and winner != mod_name:
             files_lose.append((display, winner))
         elif (not destination_involved and file.conflict_status < 0

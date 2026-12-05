@@ -14,7 +14,7 @@ import msgpack
 from Utils.filegraph.models import FileGraphUnavailable
 
 
-API_VERSION = 13
+API_VERSION = 14
 SCHEMA_VERSION = 10
 ENGINE_REVISION = 1
 RULES_REVISION = 19

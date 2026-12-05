@@ -1943,6 +1943,78 @@ impl GraphSnapshot {
         self.summaries.get(mod_name).cloned().unwrap_or_default()
     }
 
+    pub fn conflict_partner_pairs(&self, show_archives: bool) -> Vec<(&str, &str, &str)> {
+        let mut pairs: HashSet<_> = self
+            .edges
+            .keys()
+            .filter(|edge| edge.kind == ConflictKind::Identity)
+            .copied()
+            .collect();
+        for state in self.destination_states.values() {
+            visit_conflict_partners(state, self, show_archives, |edge, _, _| {
+                pairs.insert(edge);
+            });
+        }
+        pairs
+            .into_iter()
+            .filter_map(|edge| {
+                Some((
+                    edge.kind.as_str(),
+                    self.inventory.mod_name(edge.loser)?,
+                    self.inventory.mod_name(edge.winner)?,
+                ))
+            })
+            .collect()
+    }
+
+    pub fn mod_file_conflict(
+        &self,
+        mod_name: &str,
+        candidate_id: i64,
+        namespace: Namespace,
+        target: &str,
+        path: &[u8],
+    ) -> (bool, Option<&str>, bool, Vec<(&str, bool)>) {
+        let Some(state) = self
+            .inventory
+            .effective(target, path)
+            .and_then(|key| self.destination_states.get(&key))
+        else {
+            return (false, None, false, Vec::new());
+        };
+        let candidate = |index| self.candidate_at(index);
+        let active = state
+            .stack(namespace)
+            .iter()
+            .filter_map(|&index| candidate(index))
+            .any(|entry| entry.id == candidate_id);
+        let winner_namespace = match namespace {
+            Namespace::Normal if state.published(Namespace::Root).is_some() => Namespace::Root,
+            Namespace::Archive if state.loose_archive_conflict => Namespace::Normal,
+            _ => namespace,
+        };
+        let winner = state
+            .published(winner_namespace)
+            .and_then(candidate)
+            .map(|entry| entry.mod_name.as_ref());
+        let mut involved = false;
+        let mut beaten = Vec::new();
+        if let Some(mod_id) = self.inventory.mod_id(mod_name) {
+            visit_conflict_partners(state, self, true, |edge, loser_ns, winner_ns| {
+                if edge.loser == mod_id && loser_ns == namespace {
+                    involved = true;
+                }
+                if edge.winner == mod_id && winner_ns == namespace {
+                    involved = true;
+                    if let Some(loser) = self.inventory.mod_name(edge.loser) {
+                        beaten.push((loser, edge.kind == ConflictKind::LooseArchive));
+                    }
+                }
+            });
+        }
+        (active, winner, involved, beaten)
+    }
+
     pub fn conflict_partners(&self, mod_name: &str, kinds: &BTreeSet<String>) -> BTreeSet<String> {
         let mut result = BTreeSet::new();
         let Some(mod_id) = self.inventory.mod_id(mod_name) else {
@@ -2532,6 +2604,72 @@ fn destination_edges(state: &DestinationState, snapshot: &GraphSnapshot) -> Smal
         result.push(edge);
     }
     result
+}
+
+fn conflict_owners<'a>(
+    state: &DestinationState,
+    snapshot: &'a GraphSnapshot,
+    namespace: Namespace,
+) -> SmallVec<[&'a Candidate; 4]> {
+    let mut owners: SmallVec<[&Candidate; 4]> = SmallVec::new();
+    for candidate in state
+        .stack(namespace)
+        .iter()
+        .rev()
+        .filter_map(|&id| snapshot.candidate_at(id))
+    {
+        if !owners.iter().any(|owner| owner.mod_id == candidate.mod_id) {
+            owners.push(candidate);
+        }
+    }
+    owners
+}
+
+fn visit_conflict_partners(
+    state: &DestinationState,
+    snapshot: &GraphSnapshot,
+    show_archives: bool,
+    mut visit: impl FnMut(EdgeKey, Namespace, Namespace),
+) {
+    if state.providers.len() < 2 {
+        return;
+    }
+    let normal = conflict_owners(state, snapshot, Namespace::Normal);
+    let root = conflict_owners(state, snapshot, Namespace::Root);
+    let archive = if show_archives {
+        conflict_owners(state, snapshot, Namespace::Archive)
+    } else {
+        SmallVec::new()
+    };
+    for (namespace, kind, owners) in [
+        (Namespace::Normal, ConflictKind::Loose, &normal),
+        (Namespace::Root, ConflictKind::Loose, &root),
+        (Namespace::Archive, ConflictKind::Archive, &archive),
+    ] {
+        for (index, winner) in owners.iter().enumerate() {
+            for loser in &owners[index + 1..] {
+                if let Some(edge) = edge_key(kind, loser, winner) {
+                    visit(edge, namespace, namespace);
+                }
+            }
+        }
+    }
+    if let Some(winner) = root.first() {
+        for loser in &normal {
+            if let Some(edge) = edge_key(ConflictKind::Loose, loser, winner) {
+                visit(edge, Namespace::Normal, Namespace::Root);
+            }
+        }
+    }
+    if state.loose_archive_conflict
+        && let Some(winner) = normal.first()
+    {
+        for loser in &archive {
+            if let Some(edge) = edge_key(ConflictKind::LooseArchive, loser, winner) {
+                visit(edge, Namespace::Archive, Namespace::Normal);
+            }
+        }
+    }
 }
 
 fn identity_edges(state: &IdentityState, snapshot: &GraphSnapshot) -> SmallVec<[EdgeKey; 4]> {

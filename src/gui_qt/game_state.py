@@ -61,6 +61,7 @@ class ConflictData:
     overridden_by: dict[str, set] = field(default_factory=dict)
     bsa_overrides: dict[str, set] = field(default_factory=dict)
     bsa_overridden_by: dict[str, set] = field(default_factory=dict)
+    changed_partner_mods: set[str] = field(default_factory=set)
     plugin_owner: dict[str, str] = field(default_factory=dict)
     # Filemap/index-derived flag inputs (mod names): mods with pre-RTX
     # (natives/x64) files (info flag) and mods owning root-rule-routed files
@@ -81,7 +82,7 @@ class ConflictData:
     plugin_mods: set = field(default_factory=set)
     bsa_mods: set = field(default_factory=set)
     archive_plugin_stems: dict[str, frozenset[str]] = field(default_factory=dict)
-    edge_refcounts: dict[tuple[str, str, str], int] = field(default_factory=dict)
+    loose_archive_refcounts: dict[tuple[str, str], int] = field(default_factory=dict)
     loose_archive_winner_counts: dict[str, int] = field(default_factory=dict)
     framework_file_mods: set = field(default_factory=set)
     # Mods whose loose file overrides some archive's copy of it. In no other
@@ -101,6 +102,31 @@ class ConflictData:
     # switch).  Consumers must perform a full initial projection in that case.
     projection_is_incremental: bool = False
     profile_id: str = ""
+
+    def update_conflict_partners(self, snapshot, *, show_archives: bool) -> None:
+        overrides: dict[str, set[str]] = {}
+        overridden_by: dict[str, set[str]] = {}
+        bsa_overrides: dict[str, set[str]] = {}
+        bsa_overridden_by: dict[str, set[str]] = {}
+        for kind, loser, winner in snapshot.conflict_partner_pairs(show_archives=show_archives):
+            if kind in ("archive", "loose_archive"):
+                bsa_overrides.setdefault(winner, set()).add(loser)
+                bsa_overridden_by.setdefault(loser, set()).add(winner)
+            else:
+                overrides.setdefault(winner, set()).add(loser)
+                overridden_by.setdefault(loser, set()).add(winner)
+        for old, new in (
+            (self.overrides, overrides),
+            (self.overridden_by, overridden_by),
+            (self.bsa_overrides, bsa_overrides),
+            (self.bsa_overridden_by, bsa_overridden_by),
+        ):
+            self.changed_partner_mods.update(
+                name for name in old.keys() | new.keys() if old.get(name) != new.get(name))
+        self.overrides = overrides
+        self.overridden_by = overridden_by
+        self.bsa_overrides = bsa_overrides
+        self.bsa_overridden_by = bsa_overridden_by
 
 
 class GameState:
@@ -432,7 +458,6 @@ class GameState:
         )
 
         if can_apply_delta:
-            data.snapshot = snapshot
             data.resolution_delta = delta
             data.projection_is_incremental = True
             for name, summary in delta.changed_summaries.items():
@@ -463,59 +488,27 @@ class GameState:
                     else:
                         members.discard(name)
 
-            def _set_partner(overrides, overridden_by, edge, present):
-                if present:
-                    overrides.setdefault(edge.winner, set()).add(edge.loser)
-                    overridden_by.setdefault(edge.loser, set()).add(edge.winner)
-                else:
-                    winners = overrides.get(edge.winner)
-                    if winners is not None:
-                        winners.discard(edge.loser)
-                        if not winners:
-                            overrides.pop(edge.winner, None)
-                    losers = overridden_by.get(edge.loser)
-                    if losers is not None:
-                        losers.discard(edge.winner)
-                        if not losers:
-                            overridden_by.pop(edge.loser, None)
-
             for edge in delta.changed_edges:
-                edge_key = (edge.kind, edge.loser, edge.winner)
-                old_refcount = data.edge_refcounts.get(edge_key, 0)
+                if edge.kind != "loose_archive":
+                    continue
+                pair = (edge.loser, edge.winner)
+                old_refcount = data.loose_archive_refcounts.get(pair, 0)
                 if edge.refcount:
-                    data.edge_refcounts[edge_key] = edge.refcount
+                    data.loose_archive_refcounts[pair] = edge.refcount
                 else:
-                    data.edge_refcounts.pop(edge_key, None)
-                if edge.kind in ("loose", "identity"):
-                    pair_present = any(
-                        data.edge_refcounts.get(
-                            (kind, edge.loser, edge.winner), 0)
-                        for kind in ("loose", "identity")
-                    )
-                    _set_partner(
-                        data.overrides, data.overridden_by, edge,
-                        pair_present)
-                elif edge.kind in ("archive", "loose_archive") and show_archives:
-                    pair_present = any(
-                        data.edge_refcounts.get((kind, edge.loser, edge.winner), 0)
-                        for kind in ("archive", "loose_archive")
-                    )
-                    _set_partner(
-                        data.bsa_overrides, data.bsa_overridden_by, edge,
-                        pair_present)
-                if edge.kind == "loose_archive":
-                    total = max(
-                        0,
-                        data.loose_archive_winner_counts.get(edge.winner, 0)
-                        + edge.refcount - old_refcount,
-                    )
-                    if total:
-                        data.loose_archive_winner_counts[edge.winner] = total
-                        if show_archives:
-                            data.loose_beats_bsa_mods.add(edge.winner)
-                    else:
-                        data.loose_archive_winner_counts.pop(edge.winner, None)
-                        data.loose_beats_bsa_mods.discard(edge.winner)
+                    data.loose_archive_refcounts.pop(pair, None)
+                total = max(
+                    0,
+                    data.loose_archive_winner_counts.get(edge.winner, 0)
+                    + edge.refcount - old_refcount,
+                )
+                if total:
+                    data.loose_archive_winner_counts[edge.winner] = total
+                    if show_archives:
+                        data.loose_beats_bsa_mods.add(edge.winner)
+                else:
+                    data.loose_archive_winner_counts.pop(edge.winner, None)
+                    data.loose_beats_bsa_mods.discard(edge.winner)
             if not show_archives:
                 for name, summary in delta.changed_summaries.items():
                     visible_code = _loose_code_without_archive_wins(
@@ -528,7 +521,6 @@ class GameState:
             with span("filegraph.conflict_state"):
                 resolved = snapshot.conflict_state()
             data = ConflictData(
-                snapshot=snapshot,
                 resolution_delta=delta,
                 projection_is_incremental=False,
                 profile_id=profile_id,
@@ -549,20 +541,15 @@ class GameState:
                 if summary.identity_code
             }
             for edge in resolved.edges:
-                edge_key = (edge.kind, edge.loser, edge.winner)
-                data.edge_refcounts[edge_key] = edge.refcount
-                if edge.kind in ("loose", "identity"):
-                    data.overrides.setdefault(edge.winner, set()).add(edge.loser)
-                    data.overridden_by.setdefault(edge.loser, set()).add(edge.winner)
-                elif edge.kind in ("archive", "loose_archive") and show_archives:
-                    data.bsa_overrides.setdefault(edge.winner, set()).add(edge.loser)
-                    data.bsa_overridden_by.setdefault(edge.loser, set()).add(edge.winner)
-                if edge.kind == "loose_archive":
-                    data.loose_archive_winner_counts[edge.winner] = (
-                        data.loose_archive_winner_counts.get(edge.winner, 0)
-                        + edge.refcount)
-                    if show_archives:
-                        data.loose_beats_bsa_mods.add(edge.winner)
+                if edge.kind != "loose_archive":
+                    continue
+                pair = (edge.loser, edge.winner)
+                data.loose_archive_refcounts[pair] = edge.refcount
+                data.loose_archive_winner_counts[edge.winner] = (
+                    data.loose_archive_winner_counts.get(edge.winner, 0)
+                    + edge.refcount)
+                if show_archives:
+                    data.loose_beats_bsa_mods.add(edge.winner)
             if not show_archives:
                 for name, summary in resolved.summaries.items():
                     visible_code = _loose_code_without_archive_wins(
@@ -585,6 +572,11 @@ class GameState:
                 if flags & FLAG_FRAMEWORK:
                     data.framework_file_mods.add(name)
 
+        data.changed_partner_mods = set()
+        if not can_apply_delta or snapshot.generation != delta.base_generation:
+            with span("filegraph.conflict_partner_pairs"):
+                data.update_conflict_partners(snapshot, show_archives=show_archives)
+        data.snapshot = snapshot
         if timing is not None:
             timing.mark(
                 "incremental conflict projection applied"

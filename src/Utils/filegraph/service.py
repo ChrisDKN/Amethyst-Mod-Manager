@@ -359,6 +359,14 @@ class ResolvedSnapshot:
         return ConflictSummary.from_wire(
             unpack(self._native.conflict_summary(mod_name)))
 
+    def conflict_partner_pairs(self, *, show_archives: bool) -> list[list[str]]:
+        return unpack(self._native.conflict_partner_pairs(show_archives))
+
+    def mod_file_conflict(self, mod_name: str, file: ModFile):
+        return unpack(self._native.mod_file_conflict(
+            mod_name, file.candidate_id, file.namespace, file.target,
+            file.destination_key))
+
     def conflict_partners(self, mod_name: str,
                           kinds: Iterable[str] = ()) -> set[str]:
         return set(unpack(self._native.conflict_partners(
