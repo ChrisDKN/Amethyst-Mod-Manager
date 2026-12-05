@@ -3878,18 +3878,20 @@ Los cambios de ubicación no guardados se mantendrán en este formulario. Despu�
       <translation>Sí</translation>
     </message>
     <message>
-      <source>Remove the instance configuration for {0}?
+      <source>Remove {0} from Amethyst? The game will be restored and its instance configuration removed.
 
-Deleted: game config + generated caches; the game is restored to vanilla.
-Kept: your mods, profiles, and overwrite folders.
+The checkbox also deletes staged mods, profiles (including profile saves), overwrite files, and installed tools. Downloaded archives and deployment recovery backups are kept.
 
 This cannot be undone.</source>
-      <translation>Eliminar la configuración de instancia para {0}?
+      <translation type="unfinished">Remove {0} from Amethyst? The game will be restored and its instance configuration removed.
 
-Eliminado: configuración del juego + cajas generadas; el juego se restaura a la vainilla.
-Guardado: tus mods, perfiles y carpetas de sobreescritura.
+The checkbox also deletes staged mods, profiles (including profile saves), overwrite files, and installed tools. Downloaded archives and deployment recovery backups are kept.
 
-Esto no puede ser deshecho.</translation>
+This cannot be undone.</translation>
+    </message>
+    <message>
+      <source>Also delete mods and instance data</source>
+      <translation>Borrar también mods y datos de instancia</translation>
     </message>
     <message>
       <source>Remove Instance - {0}</source>
@@ -12990,6 +12992,10 @@ Ejecute el mago de Downgrade para recortar el juego de nuevo a una versión comp
       <translation>Ningún plugin es propiedad de mods en la lista de mods.</translation>
     </message>
     <message>
+      <source>Failed to sync plugin load order: {0}</source>
+      <translation>Error al sincronizar el pedido de carga de plugin: {0}</translation>
+    </message>
+    <message>
       <source>Locked plugin positions prevent syncing with the modlist.</source>
       <translation>Las posiciones bloqueadas del plugin impiden la sincronización con la lista de mods.</translation>
     </message>
@@ -18471,6 +18477,10 @@ Arrastra un complemento desde el panel de la izquierda para añadir una regla.</
     <message>
       <source>Version unknown</source>
       <translation>Versión desconocida</translation>
+    </message>
+    <message>
+      <source>Update available</source>
+      <translation>Actualización disponible</translation>
     </message>
     <message>
       <source>Not installed</source>
