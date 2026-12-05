@@ -3878,18 +3878,20 @@ Vos modifications de localisation non enregistrées seront conservées dans ce f
       <translation>Oui</translation>
     </message>
     <message>
-      <source>Remove the instance configuration for {0}?
+      <source>Remove {0} from Amethyst? The game will be restored and its instance configuration removed.
 
-Deleted: game config + generated caches; the game is restored to vanilla.
-Kept: your mods, profiles, and overwrite folders.
+The checkbox also deletes staged mods, profiles (including profile saves), overwrite files, and installed tools. Downloaded archives and deployment recovery backups are kept.
 
 This cannot be undone.</source>
-      <translation>Supprimer la configuration d'instance pour {0} ?
+      <translation>Supprimer {0} de l'Améthyste ? Le jeu sera restauré et sa configuration d'instance sera supprimée.
 
-Supprimé: config jeu + caches générés; le jeu est restauré à la vanille.
-Kept: vos mods, profils et dossiers d'écrasement.
+La case à cocher supprime également les mods, les profils (incluant les sauvegardes de profil), l'écrasement des fichiers et les outils installés. Les archives téléchargées et les sauvegardes de récupération de déploiement sont conservées.
 
-Cela ne peut être annulé.</translation>
+Cette action est irréversible.</translation>
+    </message>
+    <message>
+      <source>Also delete mods and instance data</source>
+      <translation>Supprimer également les données des mods et des instances</translation>
     </message>
     <message>
       <source>Remove Instance - {0}</source>
@@ -12990,6 +12992,10 @@ Exécutez l'assistant Downgrade pour corriger le jeu de retour à une version pr
       <translation>Aucun plugin n'est détenu par des mods dans la liste de mods.</translation>
     </message>
     <message>
+      <source>Failed to sync plugin load order: {0}</source>
+      <translation>Impossible de synchroniser l'ordre de chargement du plugin : {0}</translation>
+    </message>
+    <message>
       <source>Locked plugin positions prevent syncing with the modlist.</source>
       <translation>Les positions verrouillées des plugins empêchent la synchronisation avec la liste de modes.</translation>
     </message>
@@ -18471,6 +18477,10 @@ Faites glisser un plugin depuis le volet de gauche pour ajouter une règle.</tra
     <message>
       <source>Version unknown</source>
       <translation>Version inconnue</translation>
+    </message>
+    <message>
+      <source>Update available</source>
+      <translation>Mise à jour disponible</translation>
     </message>
     <message>
       <source>Not installed</source>
