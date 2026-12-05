@@ -3878,18 +3878,20 @@ As alterações de local não salvas serão mantidas neste formulário. Após a 
       <translation>Sim</translation>
     </message>
     <message>
-      <source>Remove the instance configuration for {0}?
+      <source>Remove {0} from Amethyst? The game will be restored and its instance configuration removed.
 
-Deleted: game config + generated caches; the game is restored to vanilla.
-Kept: your mods, profiles, and overwrite folders.
+The checkbox also deletes staged mods, profiles (including profile saves), overwrite files, and installed tools. Downloaded archives and deployment recovery backups are kept.
 
 This cannot be undone.</source>
-      <translation>Remover a configuração da instância para o {0}?
+      <translation type="unfinished">Remove {0} from Amethyst? The game will be restored and its instance configuration removed.
 
-Excluído: jogo config + caches gerados; o jogo é restaurado à baunilha.
-Mantido: seus mods, perfis e pastas de substituição.
+The checkbox also deletes staged mods, profiles (including profile saves), overwrite files, and installed tools. Downloaded archives and deployment recovery backups are kept.
 
-Isto não pode ser desfeito.</translation>
+This cannot be undone.</translation>
+    </message>
+    <message>
+      <source>Also delete mods and instance data</source>
+      <translation>Também excluir dados de mods e de instância</translation>
     </message>
     <message>
       <source>Remove Instance - {0}</source>
@@ -12990,6 +12992,10 @@ Execute o assistente Downgrade para remendar o jogo de volta para uma versão su
       <translation>Nenhum plugin é propriedade de mods na lista de modificações.</translation>
     </message>
     <message>
+      <source>Failed to sync plugin load order: {0}</source>
+      <translation>Falha ao sincronizar o pedido de carregamento do plugin: {0}</translation>
+    </message>
+    <message>
       <source>Locked plugin positions prevent syncing with the modlist.</source>
       <translation>Posições bloqueadas do plugin impedem a sincronização com a lista.</translation>
     </message>
@@ -18471,6 +18477,10 @@ Arraste um plugin do painel da esquerda para adicionar uma regra.</translation>
     <message>
       <source>Version unknown</source>
       <translation>Versão desconhecida</translation>
+    </message>
+    <message>
+      <source>Update available</source>
+      <translation>Atualização disponível</translation>
     </message>
     <message>
       <source>Not installed</source>
