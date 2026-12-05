@@ -379,7 +379,7 @@ Choose Roads or Paths Only, click Generate, then close it when finished.</source
     </message>
     <message>
       <source>Play</source>
-      <translation>启动</translation>
+      <translation>播放</translation>
     </message>
     <message>
       <source>Stop</source>
