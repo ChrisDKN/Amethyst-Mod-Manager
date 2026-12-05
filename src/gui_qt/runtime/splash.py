@@ -16,7 +16,7 @@ from __future__ import annotations
 import os
 import sys
 
-from PySide6.QtCore import Qt, QRectF
+from PySide6.QtCore import Qt, QRectF, QSize
 from PySide6.QtGui import QColor, QCursor, QGuiApplication, QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
 
@@ -44,22 +44,18 @@ class Splash(QWidget):
 
         self.reload_logo()
 
-    def reload_logo(self):
+    def reload_logo(self) -> None:
         logo = icon_path("Logo.png")
         self._logo = QPixmap(str(logo)) if logo.is_file() else QPixmap()
+        self._logo_size = QSize(160, 160)
         if not self._logo.isNull():
-            # Draw the logo at a sensible on-screen size regardless of the
-            # source resolution.
-            side = 160
-            self._logo = self._logo.scaled(
-                side, side,
-                Qt.KeepAspectRatio, Qt.SmoothTransformation,
-            )
+            self._logo_size = self._logo.size().scaled(
+                self._logo_size, Qt.KeepAspectRatio,
+            ).expandedTo(QSize(1, 1))
 
-        logo_w = self._logo.width() if not self._logo.isNull() else 160
-        logo_h = self._logo.height() if not self._logo.isNull() else 160
         # Extra height for the status line beneath the logo.
-        self.resize(logo_w + _PAD * 2, logo_h + _PAD * 2 + 26)
+        self.resize(self._logo_size.width() + _PAD * 2,
+                    self._logo_size.height() + _PAD * 2 + 26)
 
         # Hard-edge fallback for compositor-less X11: clip to the rounded card.
         # (Where per-pixel alpha works this mask is a no-op visually.)
@@ -105,8 +101,12 @@ class Splash(QWidget):
 
         # Logo, centred horizontally, near the top.
         if not self._logo.isNull():
-            x = (self.width() - self._logo.width()) // 2
-            p.drawPixmap(x, _PAD, self._logo)
+            p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+            logo_w = self._logo_size.width()
+            logo_h = self._logo_size.height()
+            x = (self.width() - logo_w) / 2
+            p.drawPixmap(QRectF(x, _PAD, logo_w, logo_h),
+                         self._logo, QRectF(self._logo.rect()))
 
         # Status line.
         if self._message:
