@@ -1,3 +1,6 @@
+commit_message: "New translations %original_file_name% (%language%)"
+append_commit_message: false
+
 files:
   - source: /Localisation/amethyst_en.ts
     translation: /Localisation/amethyst_%locale_with_underscore%.ts
