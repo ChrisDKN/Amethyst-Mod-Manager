@@ -1,12 +1,16 @@
-- Unreleased
+- 2.6.5
 ## Game Support
-- Added Pathfinder: Kingmaker, Pathfinder: Wrath of the Righteous and Warhammer 40,000: Rogue Trader (Steam, GOG and Epic)
-  - Unity Mod Manager mods and Owlcat Template mods; Template mods are enabled in OwlcatModificationManagerSettings.json automatically
-  - Custom portrait packs install to the game's Portraits folder
-  - Kingmaker and Wrath need Unity Mod Manager installed into the game (Doorstop Proxy) - Amethyst detects it and sets the winhttp override
-  - New Wizard tool: Install Unity Mod Manager (Kingmaker and Wrath) - installs UMM from its Nexus archive natively, into the game folder or as a managed mod
+- Added Pathfinder: Kingmaker, Pathfinder: Wrath of the Righteous and Warhammer 40,000: Rogue Trader
+- Added Cult of the Lamb
+- Added Coral Island
 ## Additions
+- Added an option to delete staged mods, profiles, and other instance data when removing a game instance.
 - Added an option to use the primary display's resolution by default for new Wabbajack installations. (#848)
+- Added a Unity Mod Manager wizard for Pathfinder: Kingmaker and Pathfinder: Wrath of the Righteous. It can install into the game folder or as a managed mod. (#861)
+- Added shortcuts to Nexus Mods comments from the mod list and Nexus Browser.
+## Changes
+- The Plugin Store now highlights available updates.
+- Nightreign Seamless Co-op now loads earlier when launched through me3. (#830)
 ## Bug Fixes
 - Fixed Nexus mod lookups failing when a response omits the mod name or ID.
 - Fixed Baldur's Gate 3 load-order imports enabling a disabled variant that shares a UUID with an enabled mod.
@@ -15,10 +19,23 @@
 - Fixed stale Bethesda prefix INI links allowing deployment and Restore to change another profile's settings.
 - Fixed Collection installs accepting cached or newly downloaded archives that fail the manifest checksum.
 - Fixed Nexus Collection files with the same mod name overwriting one another during installation.
+- Fixed plugin sync placing patches before masters packaged in the same mod. (#863)
 - Fixed .NET Framework setup failing on stale or incomplete Wine Mono uninstall registrations. (#842)
 - Fixed .NET Framework setup failing when Proton links Wine builtins that the installer needs to replace. (#843)
 - Fixed Restore and redeploy leaving root mod files behind in profiles without a `Root_Folder` directory. (#844)
 - Fixed Steam Runtime errors and warnings being misclassified in the Log tab. (#847)
+- Fixed games launched through VFS closing prematurely when the launch worker exits.
+- Fixed Vortex Collection patches failing to find files inside staging subfolders such as `Data`. (#867)
+- Fixed plugins discovered on refresh being left out of the saved load order. (#868)
+- Fixed Oblivion Remastered ignoring the profile's plugin load order after deployment.
+- Restored the Force update handler option for locally edited game handlers with a repository source.
+- Fixed xEdit retaining a Windows XP compatibility override on Wine 11 and newer.
+- Fixed Collection patches rejecting valid checksums for empty source files. (#854)
+- Fixed failed Nexus mod requirement checks appearing as if there were no requirements. Failed checks can now be retried. (#836)
+- Fixed native Steam launches getting stuck on KDE's Steam link opener. (#845)
+- Fixed Dragon Age: Origins Wabbajack lists installing override files to the wrong folder.
+- Fixed Wabbajack treating incomplete browser downloads as cached archives.
+- Fixed Wabbajack failing to rebuild BSA archives with Unicode filenames.
 
 ---
 
