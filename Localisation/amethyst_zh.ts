@@ -1503,7 +1503,7 @@ Close it when you are done, then click Done.</source>
     <name>BodySlideView</name>
     <message>
       <source>{0} - {1}</source>
-      <translation>{0} - {1} </translation>
+      <translation>{0} - {1}</translation>
     </message>
     <message>
       <source>Step 3: Run {0}</source>
@@ -2019,7 +2019,7 @@ Press Try Again, or use Browse to select it manually.</source>
     </message>
     <message>
       <source>Assets Optimizer (CAO)</source>
-      <translation>资源优化器 (CAO)</translation>
+      <translation>Assets Optimizer (CAO)</translation>
     </message>
     <message>
       <source>{0} was not found.</source>
@@ -2634,7 +2634,7 @@ md5 缓存会保留。压缩包将在需要时重新下载。缓存的应用程�
     </message>
     <message>
       <source> MB/s</source>
-      <translation>甲基溴</translation>
+      <translation> MB/s</translation>
     </message>
     <message>
       <source>Unlimited</source>
@@ -3275,7 +3275,7 @@ md5 缓存会保留。压缩包将在需要时重新下载。缓存的应用程�
     </message>
     <message>
       <source>Windows / Proton</source>
-      <translation>Windows / 质点</translation>
+      <translation>Windows / Proton</translation>
     </message>
     <message>
       <source>Behaviour</source>
@@ -3439,7 +3439,7 @@ The default profile's settings are not affected.</source>
     </message>
     <message>
       <source>{0} prefix</source>
-      <translation>{0} 前缀</translation>
+      <translation>{0} prefix</translation>
     </message>
     <message>
       <source>Prefix already configured. You can update the path below.</source>
@@ -3531,7 +3531,7 @@ The default profile's settings are not affected.</source>
     </message>
     <message>
       <source>Windows/Proton</source>
-      <translation>视窗/ 质子</translation>
+      <translation>Windows/Proton</translation>
     </message>
     <message>
       <source>Native Linux build selected; no Proton prefix will be used.</source>
@@ -3655,7 +3655,7 @@ The default profile's settings are not affected.</source>
     </message>
     <message>
       <source>Proton prefix</source>
-      <translation>质子前缀</translation>
+      <translation>Proton prefix</translation>
     </message>
     <message>
       <source>Default location</source>
@@ -5359,7 +5359,7 @@ When it completes, the app switches to the new profile - then come back here and
     </message>
     <message>
       <source>Steam App ID</source>
-      <translation>Steam 应用程序标识</translation>
+      <translation>Steam App ID</translation>
     </message>
     <message>
       <source>Nexus Mods Domain</source>
@@ -5918,7 +5918,7 @@ Prefix：{1}</translation>
     </message>
     <message>
       <source>{0} / {1}</source>
-      <translation>{0} / {1} </translation>
+      <translation>{0} / {1}</translation>
     </message>
     <message>
       <source>Name</source>
@@ -6072,7 +6072,7 @@ Check the output above and the log.</source>
     <name>DynDOLODView</name>
     <message>
       <source>{0} - {1}</source>
-      <translation>{0} - {1} </translation>
+      <translation>{0} - {1}</translation>
     </message>
     <message>
       <source>Update Tool</source>
@@ -6379,7 +6379,7 @@ When generation finishes, choose Exit or Save &amp; Exit without zipping. Keep t
     </message>
     <message>
       <source>{0} / {1}</source>
-      <translation>{0} / {1} </translation>
+      <translation>{0} / {1}</translation>
     </message>
     <message>
       <source>No staged plugins were found. EET will open without a target; choose a file from inside the application.</source>
@@ -6399,7 +6399,7 @@ When generation finishes, choose Exit or Save &amp; Exit without zipping. Keep t
     </message>
     <message>
       <source>ESP-ESM Translator</source>
-      <translation>ESP-ESM 翻译器</translation>
+      <translation>ESP-ESM Translator</translation>
     </message>
     <message>
       <source>{0} was not found.</source>
@@ -7292,7 +7292,7 @@ Proton prefix：先点击一次“安装 Java 到 prefix”，之后它会自动
     </message>
     <message>
       <source>Thunderstore</source>
-      <translation>霹雳店</translation>
+      <translation>Thunderstore</translation>
     </message>
     <message>
       <source>Mod provider</source>
@@ -7960,7 +7960,7 @@ Click Done to clean up the extracted files and close.</source>
     </message>
     <message>
       <source>My Games</source>
-      <translation>我的游戏</translation>
+      <translation>My Games</translation>
     </message>
     <message>
       <source>Logs</source>
@@ -9171,11 +9171,11 @@ Enable Capture launch logs in launch settings, then press Play. Native and plain
     </message>
     <message>
       <source>Mailbox</source>
-      <translation>邮箱</translation>
+      <translation>Mailbox</translation>
     </message>
     <message>
       <source>Immediate</source>
-      <translation>即时的</translation>
+      <translation>Immediate</translation>
     </message>
     <message>
       <source>Compatibility setting for LSFG-VK 1.x installations.</source>
@@ -9451,7 +9451,7 @@ Enable Capture launch logs in launch settings, then press Play. Native and plain
     </message>
     <message>
       <source>Lossless Scaling DLL</source>
-      <translation>无损缩放 DLL</translation>
+      <translation>Lossless Scaling DLL</translation>
     </message>
     <message>
       <source>Selected configuration</source>
@@ -9993,7 +9993,7 @@ Waiting for the completed installer archive in your download locations. You can 
     </message>
     <message>
       <source>Amethyst Mod Manager</source>
-      <translation>Amethyst 模组管理器</translation>
+      <translation>Amethyst Mod Manager</translation>
     </message>
     <message>
       <source>Mods</source>
@@ -10247,7 +10247,7 @@ NTFS 与 exFAT 驱动器在 Linux 上的写入保障较弱：非正常卸载、�
     </message>
     <message>
       <source>Proton</source>
-      <translation>质子</translation>
+      <translation>Proton</translation>
     </message>
     <message>
       <source>Run winecfg</source>
@@ -10699,11 +10699,11 @@ The collection may not work correctly. You can still install it.</source>
     </message>
     <message>
       <source>beta</source>
-      <translation>β 语录</translation>
+      <translation>beta</translation>
     </message>
     <message>
       <source>stable</source>
-      <translation>稳定</translation>
+      <translation>stable</translation>
     </message>
     <message>
       <source>This will stop the install and delete the new profile '{0}'.</source>
@@ -11731,7 +11731,7 @@ Run Quick Update on all of them now?</source>
     </message>
     <message>
       <source>Thunderstore</source>
-      <translation>霹雳店</translation>
+      <translation>Thunderstore</translation>
     </message>
     <message>
       <source>Browse Thunderstore</source>
@@ -11965,7 +11965,7 @@ Run Quick Update on all of them now?</source>
     </message>
     <message>
       <source>Wabbajack</source>
-      <translation>瓦巴杰克</translation>
+      <translation>Wabbajack</translation>
     </message>
     <message>
       <source>Browse Wabbajack modlists…</source>
@@ -12621,7 +12621,7 @@ Press Deploy to apply your mods, then start the game from Steam, Heroic, Lutris,
     </message>
     <message>
       <source>Skyrim Together</source>
-      <translation>《天际》一起使用</translation>
+      <translation>Skyrim Together</translation>
     </message>
     <message>
       <source>Skyrim Together is no longer available.</source>
@@ -13215,7 +13215,7 @@ Restore now?</source>
     </message>
     <message>
       <source>Wiki</source>
-      <translation>维基</translation>
+      <translation>Wiki</translation>
     </message>
     <message>
       <source>Changelog</source>
@@ -13223,7 +13223,7 @@ Restore now?</source>
     </message>
     <message>
       <source>Github</source>
-      <translation>GitHub</translation>
+      <translation>Github</translation>
     </message>
     <message>
       <source>Ko-Fi</source>
@@ -15086,7 +15086,7 @@ or an encrypted file when no keyring is available).</source>
     </message>
     <message>
       <source>{0} Steam Downgrader</source>
-      <translation>{0} 蒸汽降级器</translation>
+      <translation>{0} Steam Downgrader</translation>
     </message>
     <message>
       <source>Step 2: Download Downgrader</source>
@@ -15118,7 +15118,7 @@ No modlist deploy is required.</source>
     </message>
     <message>
       <source>Creation Kit</source>
-      <translation>创建 Kit</translation>
+      <translation>Creation Kit</translation>
     </message>
     <message>
       <source>Next</source>
@@ -15126,7 +15126,7 @@ No modlist deploy is required.</source>
     </message>
     <message>
       <source>{0} Creation Kit Steam Downgrader</source>
-      <translation>{0} 创建工具包</translation>
+      <translation>{0} Creation Kit Steam Downgrader</translation>
     </message>
     <message>
       <source>Step 3: Choose Proton Version</source>
@@ -18078,7 +18078,7 @@ Re-scan to verify.</source>
     </message>
     <message>
       <source>P</source>
-      <translation>页:1</translation>
+      <translation>P</translation>
     </message>
     <message>
       <source>Index</source>
@@ -18420,7 +18420,7 @@ Drag a plugin from the left pane to add a rule.</source>
     </message>
     <message>
       <source>README</source>
-      <translation>重试</translation>
+      <translation>README</translation>
     </message>
     <message>
       <source>Download</source>
@@ -18749,7 +18749,7 @@ Drag a plugin from the left pane to add a rule.</source>
     </message>
     <message>
       <source>Proton prefix</source>
-      <translation>质子前缀</translation>
+      <translation>Proton prefix</translation>
     </message>
     <message>
       <source>Prefix structure</source>
@@ -18896,7 +18896,7 @@ Drag a plugin from the left pane to add a rule.</source>
     </message>
     <message>
       <source>{0} - {1}</source>
-      <translation>{0} - {1} </translation>
+      <translation>{0} - {1}</translation>
     </message>
     <message>
       <source>  (active)</source>
@@ -20459,7 +20459,7 @@ Choose Keep if this is an optional/alternative variant rather than a replacement
     </message>
     <message>
       <source>Prefix</source>
-      <translation>前缀</translation>
+      <translation>Prefix</translation>
     </message>
     <message>
       <source>Game</source>
@@ -20692,7 +20692,7 @@ Choose Keep if this is an optional/alternative variant rather than a replacement
     </message>
     <message>
       <source>{0}   ({1})</source>
-      <translation>{0} ({1}) </translation>
+      <translation>{0}   ({1})</translation>
     </message>
     <message>
       <source>File</source>
@@ -21273,7 +21273,7 @@ Please restart the wizard and install Script Merger first.</source>
     <name>SelectorButton</name>
     <message>
       <source>{0}{1}{2}</source>
-      <translation>{0}{1}{2} </translation>
+      <translation>{0}{1}{2}</translation>
     </message>
     <message>
       <source>{0}   ✓ deployed</source>
@@ -21541,7 +21541,7 @@ Please restart the wizard and install Script Merger first.</source>
     </message>
     <message>
       <source>{0} MB/s</source>
-      <translation>{0} 甲基溴/s</translation>
+      <translation>{0} MB/s</translation>
     </message>
     <message>
       <source>Extraction CPU threads</source>
@@ -21661,11 +21661,11 @@ Please restart the wizard and install Script Merger first.</source>
     </message>
     <message>
       <source>beta</source>
-      <translation>β 语录</translation>
+      <translation>beta</translation>
     </message>
     <message>
       <source>stable</source>
-      <translation>稳定</translation>
+      <translation>stable</translation>
     </message>
     <message>
       <source>Channel not available</source>
@@ -21745,7 +21745,7 @@ flatpak remote-add --user amethyst https://chrisdkn.github.io/Amethyst-Mod-Manag
     </message>
     <message>
       <source>Lutris AppImage</source>
-      <translation>Lutris 应用程序</translation>
+      <translation>Lutris AppImage</translation>
     </message>
     <message>
       <source>Path to the Lutris AppImage, so Play can launch it directly. Only needed for AppImage installs - leave blank for Flatpak or native Lutris.</source>
@@ -21765,11 +21765,11 @@ flatpak remote-add --user amethyst https://chrisdkn.github.io/Amethyst-Mod-Manag
     </message>
     <message>
       <source>Faugus AppImage</source>
-      <translation>Faugus 附录</translation>
+      <translation>Faugus AppImage</translation>
     </message>
     <message>
       <source>Steam libraryfolders.vdf</source>
-      <translation>Steam 游戏库文件夹.vdf</translation>
+      <translation>Steam libraryfolders.vdf</translation>
     </message>
     <message>
       <source>Path to libraryfolders.vdf (or its folder). Blank = auto-detect (standard, Flatpak and Snap locations).</source>
@@ -21869,7 +21869,7 @@ flatpak remote-add --user amethyst https://chrisdkn.github.io/Amethyst-Mod-Manag
     </message>
     <message>
       <source>Proton</source>
-      <translation>普罗顿</translation>
+      <translation>Proton</translation>
     </message>
     <message>
       <source>Wizard</source>
@@ -21889,7 +21889,7 @@ flatpak remote-add --user amethyst https://chrisdkn.github.io/Amethyst-Mod-Manag
     </message>
     <message>
       <source>Wabbajack</source>
-      <translation>瓦巴杰克</translation>
+      <translation>Wabbajack</translation>
     </message>
     <message>
       <source>Top bar</source>
@@ -22045,7 +22045,7 @@ flatpak remote-add --user amethyst https://chrisdkn.github.io/Amethyst-Mod-Manag
     </message>
     <message>
       <source>Bottles AppImage</source>
-      <translation>底部应用图像</translation>
+      <translation>Bottles AppImage</translation>
     </message>
     <message>
       <source>Path to the Bottles AppImage, so Play can launch it directly. Leave blank for Flatpak or Cpak.</source>
@@ -22117,11 +22117,11 @@ flatpak remote-add --user amethyst https://chrisdkn.github.io/Amethyst-Mod-Manag
     </message>
     <message>
       <source>Python</source>
-      <translation>Py</translation>
+      <translation>Python</translation>
     </message>
     <message>
       <source>Qt</source>
-      <translation>数量t</translation>
+      <translation>Qt</translation>
     </message>
     <message>
       <source>Run mode</source>
@@ -22141,7 +22141,7 @@ flatpak remote-add --user amethyst https://chrisdkn.github.io/Amethyst-Mod-Manag
     </message>
     <message>
       <source>OpenGL</source>
-      <translation>打开GL</translation>
+      <translation>OpenGL</translation>
     </message>
     <message>
       <source>Env overrides</source>
@@ -22637,7 +22637,7 @@ Make sure a profile is loaded and has an active load order.</source>
     </message>
     <message>
       <source>Base Object Swapper</source>
-      <translation>基础对象替换器</translation>
+      <translation>Base Object Swapper</translation>
     </message>
     <message>
       <source>SkyPatcher</source>
@@ -24751,7 +24751,7 @@ or use Browse to select it manually.</source>
     </message>
     <message>
       <source>Unofficial Patch</source>
-      <translation>非官方补丁</translation>
+      <translation>Unofficial Patch</translation>
     </message>
     <message>
       <source>Selected mod</source>
@@ -25030,7 +25030,7 @@ or use Browse to select it manually.</source>
     </message>
     <message>
       <source>NSFW</source>
-      <translation>NSFW </translation>
+      <translation>NSFW</translation>
     </message>
     <message>
       <source>Include prereleases</source>
@@ -25086,7 +25086,7 @@ or use Browse to select it manually.</source>
     </message>
     <message>
       <source>/ {0}</source>
-      <translation>/ {0} </translation>
+      <translation>/ {0}</translation>
     </message>
     <message>
       <source>Loading…</source>
@@ -26355,7 +26355,7 @@ Prefix：{1}</translation>
     </message>
     <message>
       <source>BSA Decompressor</source>
-      <translation>BSA 减压器</translation>
+      <translation>BSA Decompressor</translation>
     </message>
     <message>
       <source>Install Unofficial Fallout 3 ESM Patcher</source>
@@ -26815,7 +26815,7 @@ Prefix：{1}</translation>
     </message>
     <message>
       <source>DynDOLOD</source>
-      <translation>状态</translation>
+      <translation>DynDOLOD</translation>
     </message>
     <message>
       <source>RSuite (experimental)</source>
@@ -26827,7 +26827,7 @@ Prefix：{1}</translation>
     </message>
     <message>
       <source>xEdit</source>
-      <translation>x 编辑</translation>
+      <translation>xEdit</translation>
     </message>
     <message>
       <source>Load Order and Config</source>
@@ -27250,7 +27250,7 @@ Please restart the wizard and install {1} first.</source>
     </message>
     <message>
       <source>QAC All</source>
-      <translation>QAC 全数</translation>
+      <translation>QAC All</translation>
     </message>
     <message>
       <source>{0} is running - close it to continue.</source>
@@ -27411,7 +27411,7 @@ When you close it, your changes are restored automatically.</source>
     </message>
     <message>
       <source>{0} / {1}</source>
-      <translation>{0} / {1} </translation>
+      <translation>{0} / {1}</translation>
     </message>
     <message>
       <source>No staged plugins were found. xTranslator will open without a target; choose a file inside the application.</source>
@@ -27431,7 +27431,7 @@ When you close it, your changes are restored automatically.</source>
     </message>
     <message>
       <source>xTranslator</source>
-      <translation>x翻译器</translation>
+      <translation>xTranslator</translation>
     </message>
     <message>
       <source>{0} was not found.</source>
@@ -27647,7 +27647,7 @@ Follow the prompts in the terminal window. YeetPatch requires curl, jq, xxhsum, 
     <name>_OverridesModel</name>
     <message>
       <source>Pak</source>
-      <translation>阿标</translation>
+      <translation>Pak</translation>
     </message>
     <message>
       <source>Mod</source>
@@ -27774,7 +27774,7 @@ Follow the prompts in the terminal window. YeetPatch requires curl, jq, xxhsum, 
     </message>
     <message>
       <source>{0} / {1}</source>
-      <translation>{0} / {1} </translation>
+      <translation>{0} / {1}</translation>
     </message>
     <message>
       <source>Cancelling…</source>
@@ -27879,7 +27879,7 @@ Publishing makes this revision the one users install. It cannot be un-published,
     </message>
     <message>
       <source>Nexus Mods</source>
-      <translation>Nexus 模式</translation>
+      <translation>Nexus Mods</translation>
     </message>
     <message>
       <source>Download mod from Nexus</source>
@@ -27903,7 +27903,7 @@ Publishing makes this revision the one users install. It cannot be un-published,
     </message>
     <message>
       <source>Thunderstore</source>
-      <translation>霹雳店</translation>
+      <translation>Thunderstore</translation>
     </message>
     <message>
       <source>Download package from Thunderstore</source>
