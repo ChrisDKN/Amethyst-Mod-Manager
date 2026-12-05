@@ -3878,18 +3878,20 @@ Your unsaved location changes will be kept in this form. After Restore succeeds,
       <translation>Да</translation>
     </message>
     <message>
-      <source>Remove the instance configuration for {0}?
+      <source>Remove {0} from Amethyst? The game will be restored and its instance configuration removed.
 
-Deleted: game config + generated caches; the game is restored to vanilla.
-Kept: your mods, profiles, and overwrite folders.
+The checkbox also deletes staged mods, profiles (including profile saves), overwrite files, and installed tools. Downloaded archives and deployment recovery backups are kept.
 
 This cannot be undone.</source>
-      <translation>Удалить конфигурацию экземпляра для {0}?
+      <translation>Удалить {0} из Amethyst? Игра будет восстановлена и конфигурация экземпляра удалена.
 
-Удален: конфигурация игры + сгенерированные кэши; игра восстановлена в ваниль.
-Kept: ваши моды, профили и папки перезаписи.
+Флажок также удаляет сборочные модели, профили (включая сохранения профиля), перезаписывать файлы и установленные инструменты. Загруженные архивы и резервные копии для развертывания сохранены.
 
-Это нельзя отменить.</translation>
+Это не может быть отменено.</translation>
+    </message>
+    <message>
+      <source>Also delete mods and instance data</source>
+      <translation>Также удалить моды и данные экземпляра</translation>
     </message>
     <message>
       <source>Remove Instance - {0}</source>
@@ -12990,6 +12992,10 @@ Run the Downgrade wizard to patch the game back to a version FOSE supports. Your
       <translation>В списке модов нет ни одного плагина.</translation>
     </message>
     <message>
+      <source>Failed to sync plugin load order: {0}</source>
+      <translation>Не удалось синхронизировать порядок загрузки плагинов: {0}</translation>
+    </message>
+    <message>
       <source>Locked plugin positions prevent syncing with the modlist.</source>
       <translation>Блокированные позиции плагина предотвращают синхронизацию с списком модификаций.</translation>
     </message>
@@ -18471,6 +18477,10 @@ Drag a plugin from the left pane to add a rule.</source>
     <message>
       <source>Version unknown</source>
       <translation>Версия неизвестна</translation>
+    </message>
+    <message>
+      <source>Update available</source>
+      <translation>Доступно обновление</translation>
     </message>
     <message>
       <source>Not installed</source>
