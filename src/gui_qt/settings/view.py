@@ -1786,6 +1786,7 @@ class SettingsView(ConnectionsSettingsMixin, OverlayBase):
             "Kernel": self.tr("Kernel"),
             "Python": self.tr("Python"),
             "Qt": self.tr("Qt"),
+            "libloot": self.tr("libloot"),
             "Run mode": self.tr("Run mode"),
             "Package": self.tr("Package"),
             "Desktop": self.tr("Desktop"),

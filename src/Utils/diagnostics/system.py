@@ -196,6 +196,19 @@ def qt_version() -> str:
         return _UNKNOWN
 
 
+def libloot_details() -> str:
+    from LOOT.loot_sorter import _libloot_version_str, loot
+
+    if loot is None:
+        return "Unavailable"
+    version = _libloot_version_str()
+    try:
+        revision = loot.libloot_revision()
+    except Exception:
+        return version
+    return f"{version} ({revision})" if revision and revision != "unknown" else version
+
+
 def desktop() -> str:
     """Desktop environment name (KDE, GNOME, …) from XDG_CURRENT_DESKTOP."""
     val = (os.environ.get("XDG_CURRENT_DESKTOP")
@@ -281,6 +294,7 @@ def collect() -> list[tuple[str, str]]:
         ("Python", _safe(platform.python_version)),
         ("Locale", _safe(locale_details)),
         ("Qt", qt_version()),
+        ("libloot", _safe(libloot_details)),
         ("Run mode", run_mode()),
         ("Package", _safe(package_details, "-")),
         ("Desktop", desktop()),
