@@ -24,6 +24,7 @@
 - Fixed .NET Framework setup failing when Proton links Wine builtins that the installer needs to replace. (#843)
 - Fixed Restore and redeploy leaving root mod files behind in profiles without a `Root_Folder` directory. (#844)
 - Fixed Steam Runtime errors and warnings being misclassified in the Log tab. (#847)
+- Fixed Steam games configured for Proton 11 launching with a previously used Proton version. (#856)
 - Fixed games launched through VFS closing prematurely when the launch worker exits.
 - Fixed Vortex Collection patches failing to find files inside staging subfolders such as `Data`. (#867)
 - Fixed plugins discovered on refresh being left out of the saved load order. (#868)

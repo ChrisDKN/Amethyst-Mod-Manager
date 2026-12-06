@@ -1540,10 +1540,13 @@ def find_proton_for_game(steam_id: str) -> Path | None:
         if tool_name is None:
             continue
 
-        # Map internal short names to steamapps/common directory names
-        versioned = _re.fullmatch(r"proton_(\d+)", tool_name)
-        dir_name = _COMPAT_TOOL_NAMES.get(
-            tool_name, f"Proton {versioned[1]}.0" if versioned else tool_name)
+        mapped_dir = _COMPAT_TOOL_NAMES.get(tool_name)
+        dir_name = mapped_dir or tool_name
+        dir_lower = dir_name.lower()
+        versioned = _re.fullmatch(r"proton_(\d+)", tool_name) if mapped_dir is None else None
+        inferred_dir = f"Proton {versioned[1]}.0" if versioned else None
+        inferred_dir_lower = inferred_dir.lower() if inferred_dir else None
+        inferred_candidate = None
 
         # Search steamapps/common/ and compatibilitytools.d/ (GE-Proton, etc.)
         # across every Steam root AND secondary library - Proton tools live
@@ -1555,22 +1558,25 @@ def find_proton_for_game(steam_id: str) -> Path | None:
             search_dirs.append(root / "compatibilitytools.d")
 
         for search_dir in search_dirs:
-            # Exact match first
             candidate = search_dir / dir_name / "proton"
             if candidate.is_file():
                 return candidate
 
-            # Case-insensitive match (handles minor name variations)
+            if inferred_dir is not None and inferred_candidate is None:
+                candidate = search_dir / inferred_dir / "proton"
+                if candidate.is_file():
+                    inferred_candidate = candidate
+
             if search_dir.is_dir():
-                dir_lower = dir_name.lower()
                 for entry in search_dir.iterdir():
-                    if entry.name.lower() == dir_lower:
-                        p = entry / "proton"
-                        if p.is_file():
-                            return p
                     p = entry / "proton"
                     if not p.is_file():
                         continue
+                    entry_name = entry.name.lower()
+                    if entry_name == dir_lower:
+                        return p
+                    if inferred_candidate is None and entry_name == inferred_dir_lower:
+                        inferred_candidate = p
                     try:
                         manifest = (entry / "compatibilitytool.vdf").read_text(
                             encoding="utf-8", errors="replace")
@@ -1578,6 +1584,9 @@ def find_proton_for_game(steam_id: str) -> Path | None:
                         continue
                     if re.search(r'"' + re.escape(tool_name) + r'"\s*\{', manifest):
                         return p
+
+        if inferred_candidate is not None:
+            return inferred_candidate
 
     # --- Fallback: read compatdata/<steam_id>/config_info ----------------
     # When Steam uses the default Proton for a game it may not write an
