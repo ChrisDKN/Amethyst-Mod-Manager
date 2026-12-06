@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -12,19 +13,22 @@ from gui_qt.runtime.safe_emit import safe_emit
 from wizards_qt._view_base import GREEN, RED, WizardViewBase
 from Utils.bethesda.eslifier import (
     EXE_NAME, NEXUS_DOMAIN, NEXUS_MOD_ID, NEXUS_URL, OUTPUT_NAME,
-    find_browser_archive, find_eslifier_exe, latest_main_file,
+    find_browser_archive, find_eslifier_exe, github_release_archive,
+    install_eslifier_archive, latest_main_file,
 )
 
 if TYPE_CHECKING:
     from Games.base_game import BaseGame
 
-_PG_DOWNLOAD, _PG_INSTALL, _PG_PROTON, _PG_RUN = range(4)
+_PG_GITHUB, _PG_NEXUS, _PG_INSTALL, _PG_PROTON, _PG_RUN = range(5)
 
 
 class ESLifierView(WizardViewBase):
     """Install and run ESLifier in MO2 mode."""
 
     _installed_sig = Signal(object)
+    _github_status_sig = Signal(str)
+    _github_failed_sig = Signal()
 
     def __init__(self, game: "BaseGame", log_fn=None, on_close=None, ctx=None,
                  **_extra):
@@ -35,10 +39,18 @@ class ESLifierView(WizardViewBase):
         self._prefix_mode = ""
 
         self._installed_sig.connect(self._guard(self._on_installed))
+        self._github_status_sig.connect(self._guard(
+            lambda message: self._set_status(self._github_status, message)))
+        self._github_failed_sig.connect(self._guard(self._start_nexus_fetch))
+        page, lay = self._step_page(self.tr("Step 1: Download ESLifier"))
+        self._github_status = self._make_status(lay)
+        lay.addStretch(1)
+        self._stack.addWidget(page)
         self._locate_pick_title = self.tr("Select the ESLifier Main archive")
         self._stack.addWidget(self._build_manual_download_page(
             self.tr("Step 1: Download ESLifier"),
-            self.tr("Nexus Premium accounts download the latest Main file automatically. "
+            self.tr("The GitHub download could not be installed. "
+                    "Nexus Premium accounts download the latest Main file automatically. "
                     "With a free account, open the Nexus files page and download the "
                     "latest file under Main files. The wizard installs it when the "
                     "download finishes."),
@@ -49,7 +61,7 @@ class ESLifierView(WizardViewBase):
         self._extract_status = self._make_status(lay)
         lay.addStretch(1)
         self._retry_btn = self._accent_btn(self.tr("Back to Download"))
-        self._retry_btn.clicked.connect(self._start_auto_fetch)
+        self._retry_btn.clicked.connect(self._start_nexus_fetch)
         lay.addWidget(self._retry_btn, 0, Qt.AlignHCenter)
         self._stack.addWidget(page)
         self._stack.addWidget(self._build_proton_holder())
@@ -67,11 +79,11 @@ class ESLifierView(WizardViewBase):
         lay.addWidget(self._done_btn, 0, Qt.AlignHCenter)
         self._stack.addWidget(page)
 
-        self._offer_tool_upgrade(_PG_PROTON, self._start_auto_fetch)
+        self._offer_tool_upgrade(_PG_PROTON, self._start_github_fetch)
         if self._exe is not None:
             self._goto_step(_PG_PROTON)
         else:
-            self._start_auto_fetch()
+            self._start_github_fetch()
 
     def _goto_step(self, idx: int):
         self._stack.setCurrentIndex(idx)
@@ -83,12 +95,55 @@ class ESLifierView(WizardViewBase):
             self._set_status(self._run_status, self.tr("Launching ESLifier…"))
             self._start_run()
 
-    def _start_auto_fetch(self):
+    def _start_github_fetch(self):
         self._auto_fetch_cancel.set()
         cancel = self._auto_fetch_cancel = threading.Event()
-        self._auto_fetch_pages = (_PG_DOWNLOAD,)
+        self._stack.setCurrentIndex(_PG_GITHUB)
+        self._set_status(self._github_status, self.tr("Checking GitHub for ESLifier…"))
+
+        def checkpoint():
+            if cancel.is_set():
+                raise RuntimeError("ESLifier download or installation cancelled.")
+
+        def worker():
+            from Utils.ca_bundle import download_file
+
+            try:
+                tag, url = github_release_archive()
+                checkpoint()
+                self._log(f"ESLifier Wizard: downloading {tag} from {url}")
+                safe_emit(self._github_status_sig,
+                          self.tr("Downloading ESLifier {0} from GitHub…").format(tag))
+
+                def progress(blocks, block_size, total):
+                    checkpoint()
+                    if total > 0:
+                        percent = min(100, blocks * block_size * 100 // total)
+                        safe_emit(self._github_status_sig,
+                                  self.tr("Downloading ESLifier from GitHub… {0}%").format(percent))
+
+                with tempfile.TemporaryDirectory(prefix="eslifier-github-") as temporary:
+                    archive = Path(temporary) / "ESLifier-SSE.zip"
+                    download_file(url, archive, reporthook=progress)
+                    checkpoint()
+                    safe_emit(self._github_status_sig, self.tr("Installing ESLifier…"))
+                    exe = install_eslifier_archive(self._game, archive,
+                                                   log_fn=self._log, checkpoint=checkpoint)
+            except Exception as exc:
+                if not cancel.is_set():
+                    self._log(f"ESLifier Wizard: GitHub install failed: {exc}. Trying Nexus Mods.")
+                    safe_emit(self._github_failed_sig)
+            else:
+                safe_emit(self._installed_sig, exe)
+
+        threading.Thread(target=worker, daemon=True, name="eslifier-github").start()
+
+    def _start_nexus_fetch(self):
+        self._auto_fetch_cancel.set()
+        cancel = self._auto_fetch_cancel = threading.Event()
+        self._auto_fetch_pages = (_PG_NEXUS,)
         self._auto_fetch_on_archive = self._install_archive
-        self._stack.setCurrentIndex(_PG_DOWNLOAD)
+        self._stack.setCurrentIndex(_PG_NEXUS)
         self._dl_next_btn.setEnabled(False)
         self._set_status(self._dl_status, self.tr("Checking for the latest Main file…"))
         api_fn = getattr(self._ctx, "nexus_api", None)
@@ -136,7 +191,7 @@ class ESLifierView(WizardViewBase):
         threading.Thread(target=worker, daemon=True, name="eslifier-main-file").start()
 
     def _on_picked(self, path):
-        if self._stack.currentIndex() == _PG_DOWNLOAD and path and Path(path).is_file():
+        if self._stack.currentIndex() == _PG_NEXUS and path and Path(path).is_file():
             self._install_archive(Path(path))
 
     def _install_archive(self, archive: Path):
@@ -146,8 +201,6 @@ class ESLifierView(WizardViewBase):
         self._set_status(self._extract_status, self.tr("Installing {0}…").format(archive.name))
 
         def worker():
-            from Utils.bethesda.eslifier import install_eslifier_archive
-
             try:
                 exe = install_eslifier_archive(self._game, archive, log_fn=self._log)
             except Exception as exc:

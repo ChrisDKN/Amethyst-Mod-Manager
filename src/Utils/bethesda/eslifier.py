@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from Games.base_game import BaseGame
     from Nexus.nexus_api import NexusAPI, NexusModFile
 
+GITHUB_RELEASES_URL = "https://api.github.com/repos/MaskPlague/ESLifier/releases"
 NEXUS_DOMAIN = "skyrimspecialedition"
 NEXUS_MOD_ID = 145168
 NEXUS_URL = f"https://www.nexusmods.com/{NEXUS_DOMAIN}/mods/{NEXUS_MOD_ID}?tab=files"
@@ -33,6 +34,13 @@ _BROWSER_ARCHIVE = re.compile(rf"^eslifier[ _-]+{NEXUS_MOD_ID}[ _-]", re.IGNOREC
 
 def _noop(_msg: str) -> None:
     pass
+
+
+def github_release_archive() -> tuple[str, str]:
+    from Utils.wizards.archives import fetch_newest_github_asset
+
+    return fetch_newest_github_asset(
+        GITHUB_RELEASES_URL, ["eslifier-sse.zip"], extensions={".zip"})
 
 
 def find_eslifier_exe(game: "BaseGame") -> Path | None:
@@ -74,17 +82,20 @@ def find_browser_archive(*, since: float) -> Path | None:
 
 
 def install_eslifier_archive(game: BaseGame, archive: Path,
-                            log_fn: Callable[[str], None] = _noop) -> Path:
+                            log_fn: Callable[[str], None] = _noop, *,
+                            checkpoint: Callable[[], None] = lambda: None) -> Path:
     from Utils.wizards.applications import (
         install_application_payload, prepare_application_payload,
     )
 
     choice = {"app_dir": APP_DIR, "exe_name": EXE_NAME, "label": "ESLifier"}
-    with prepare_application_payload(archive, choice, log_fn=log_fn) as payload:
+    with prepare_application_payload(archive, choice, log_fn=log_fn,
+                                     checkpoint=checkpoint) as payload:
         if Path("bsarch/BSArch.exe") not in payload.files:
             raise RuntimeError("The ESLifier archive is missing bsarch/BSArch.exe.")
         target, _ = install_application_payload(game, payload, choice,
-                                                log_fn=log_fn, family="eslifier")
+                                                log_fn=log_fn, family="eslifier",
+                                                checkpoint=checkpoint)
     return target / EXE_NAME
 
 
