@@ -274,14 +274,13 @@ def sync_languages(on_changed: Optional[Callable[[], None]] = None,
     all errors, only fires ``on_changed`` (on the worker thread - marshal it
     yourself) when at least one .qm was written.
 
-    ``force=True`` (a manual "Sync language files" press) bypasses the dev-mode
-    skip and the fetch cache interval so it always hits the network. The
-    automatic startup sync leaves force=False (skips in dev, throttled by cache).
+    Manual sync (``force=True``) bypasses the startup sync guards and fetch
+    cache interval.
 
     NB: .qm files are binary, so they are fetched with fetch() (raw bytes) and
     written with _write_bytes_if_changed, unlike the text handlers/plugins.
     """
-    if load_dev_mode() and not force:
+    if not force and (os.environ.get("AMM_NO_LANG_SYNC") == "1" or load_dev_mode()):
         return
 
     def _do():

@@ -414,6 +414,16 @@ KNOWN_VARS: list[dict] = [
             "amethyst.ini, and it wins over it."),
     },
     {
+        "name": "AMM_NO_LANG_SYNC",
+        "group": "Development",
+        "values": _ONOFF,
+        "default": "1",
+        "summary": (
+            "Set to 1 to skip automatic language file downloads at startup "
+            "and preserve local translations. The Sync language files button "
+            "still works."),
+    },
+    {
         "name": "AMM_FORCE_MANUAL_INSTALL",
         "group": "Development",
         "values": _ONOFF,
