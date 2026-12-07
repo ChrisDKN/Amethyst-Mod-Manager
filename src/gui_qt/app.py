@@ -6546,6 +6546,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
         game = self._gs.game
         if game is None:
             return False
+        if getattr(game, "supports_local_wabbajack", False):
+            return True
         from Utils.wabbajack.games import bundled_gallery_games, matches_game
         names = getattr(self, "_wabbajack_games", None)
         if names is None:

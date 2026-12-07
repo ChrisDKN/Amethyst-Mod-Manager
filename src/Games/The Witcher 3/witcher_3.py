@@ -108,6 +108,7 @@ def _route_path(staged_rel: str) -> tuple[str, str]:
 class Witcher3(ProfileVFSGameMixin, BaseGame):
     filegraph_routing_revision = 1
     post_deploy_failure_is_fatal = True
+    supports_local_wabbajack = True
     profile_overridable_paths_extras = (*BaseGame.profile_overridable_paths_extras, "profile_ini_files")
 
     profile_overridable_settings = (
