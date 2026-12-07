@@ -442,12 +442,18 @@ class GameCandidateAdapter:
     def _rules_payload(self) -> dict:
         game = self.game
         from Utils.filegraph.native import ENGINE_REVISION, RULES_REVISION
+        revision_fn = getattr(game, "archive_member_revision", None)
+        try:
+            member_revision = str(revision_fn()) if callable(revision_fn) else ""
+        except Exception:
+            member_revision = ""
         return {
             "engine_revision": ENGINE_REVISION,
             "rules_revision": RULES_REVISION,
             "game_id": getattr(game, "game_id", getattr(game, "name", "")),
             **({"handler_routing_revision": game.filegraph_routing_revision}
                if getattr(game, "filegraph_routing_revision", 0) else {}),
+            **({"archive_member_revision": member_revision} if member_revision else {}),
             "default_domain": self._default_route_domain,
             **({"root_domain": self._root_route_domain}
                if getattr(self, "_root_route_domain", None) else {}),
@@ -547,7 +553,8 @@ class GameCandidateAdapter:
                                     lower in excluded_dirs or is_macos_junk(display_name)
                                     or display_name.startswith("prefix_")
                                     or display_name == ".mm_bundle")
-                            archive_child = archive_visible and recursive_archives and lower != "fomod"
+                            archive_child = (archive_visible and recursive_archives
+                                             and lower not in ("fomod", ".mm_bundle"))
                             metadata_child = metadata_visible and not display_name.startswith(".")
                             if raw_child or archive_child or metadata_child:
                                 pending.append((prefix + name + b"/", bytes(entry.path),
@@ -1421,6 +1428,8 @@ class GameCandidateAdapter:
                 member = str(member).replace("\\", "/").lstrip("/")
                 member_path = getattr(self.game, "archive_member_path", None)
                 mapped = member_path(archive_lower, member) if callable(member_path) else member
+                if mapped is None:
+                    continue
                 full = self._join(data_prefix, mapped)
                 candidates.append({
                     "source_rel": raw.relative,
@@ -1509,6 +1518,8 @@ class GameCandidateAdapter:
                 continue
             member_path = getattr(self.game, "archive_member_path", None)
             mapped = member_path(archive_lower, member) if callable(member_path) else member
+            if mapped is None:
+                continue
             full = self._join(data_prefix, mapped)
             candidates.append({
                 "source_rel": source_rel,

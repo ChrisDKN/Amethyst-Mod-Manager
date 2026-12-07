@@ -117,6 +117,11 @@ def _re_pak_restore(game, log_fn=None, on_close=None, ctx=None, **extra):
     return RePakRestoreView(game, log_fn=log_fn, on_close=on_close, **extra)
 
 
+def _re_pak_method(game, log_fn=None, on_close=None, ctx=None, **extra):
+    from wizards_qt.re_pak_method_view import RePakMethodView
+    return RePakMethodView(game, log_fn=log_fn, on_close=on_close, ctx=ctx)
+
+
 def _pandora(game, log_fn=None, on_close=None, ctx=None, **extra):
     from wizards_qt.pandora_view import PandoraView
     return PandoraView(game, log_fn=log_fn, on_close=on_close, ctx=ctx)
@@ -195,6 +200,7 @@ def _param(module: str, cls: str, **fixed):
 # every game that registers the tool.
 REGISTRY: dict[str, QtWizardSpec] = {
     "wizards.re_pak_restore.RePakRestoreWizard": QtWizardSpec(_re_pak_restore),
+    "wizards.re_pak_method.RePakMethodWizard": QtWizardSpec(_re_pak_method, panel="modlist"),
     "wizards.pandora.PandoraWizard": QtWizardSpec(_pandora),
     "wizards.reshade.ReShadeWizard": QtWizardSpec(_reshade),
     "wizards.script_extender.ScriptExtenderWizard": QtWizardSpec(_script_extender),
