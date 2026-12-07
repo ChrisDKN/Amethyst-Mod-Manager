@@ -14817,12 +14817,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
                                  "finishes.").format(self._tool_busy_label()),
                          "warning")
             return
+        from Utils.deployment.pipeline import missing_restore_paths
+        if missing_restore_paths(game):
+            self._open_configure_game_tab(game)
+            return
         if not game.is_configured():
-            from Utils.deployment.pipeline import missing_restore_game_path
-            if missing_restore_game_path(game) is not None:
-                self._open_configure_game_tab(game)
-            else:
-                self._notify(self.tr("No configured game selected."), "warning")
+            self._notify(self.tr("No configured game selected."), "warning")
             return
         # Defer behind a detached-wizard staging job (shared game mutation) - it
         # re-runs once the staged queue drains (_on_wizard_finish_done). Coalesce

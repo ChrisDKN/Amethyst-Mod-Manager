@@ -75,7 +75,7 @@ class _DeployTimeline:
             pass
 
 
-def check_paths_mounted(game, *, check_game=True) -> "str | None":
+def check_paths_mounted(game, *, check_game=True, allow_empty_game=False) -> "str | None":
     """Return an error message if the game or staging drive looks unmounted.
 
     Guards against deploying into (or restoring under) a dead mountpoint:
@@ -91,7 +91,7 @@ def check_paths_mounted(game, *, check_game=True) -> "str | None":
             return (f"game folder not found: {p} - is the drive mounted?")
         try:
             with os.scandir(p) as it:
-                if next(it, None) is None:
+                if next(it, None) is None and not allow_empty_game:
                     return (f"game folder is empty: {p} - is the drive mounted?")
         except OSError as exc:
             return f"game folder not accessible: {p} ({exc})"
@@ -113,7 +113,7 @@ def check_paths_mounted(game, *, check_game=True) -> "str | None":
     return None
 
 
-def _recover_restore_profile(profile_dir, context, staging, log_fn, *, missing_game_path=None):
+def _recover_restore_profile(profile_dir, context, staging, log_fn, *, missing_paths=()):
     from Utils.atomic_write import write_atomic_text
     from Utils.deployment.custom_rules import _root_identity_matches
     from Utils.profiles.state import (
@@ -138,9 +138,7 @@ def _recover_restore_profile(profile_dir, context, staging, log_fn, *, missing_g
         root = Path(record["path"]) if isinstance(record, dict) and record.get("path") else None
         if key == "staging_root":
             root = staging
-        elif (missing_game_path is not None
-              and (key == "prefix_root" or root == missing_game_path)
-              and path_is_missing(root)):
+        elif root in missing_paths and path_is_missing(root):
             continue
         if root is None or not root.is_dir() or not _root_identity_matches(record, root):
             raise RestoreIncompleteError(
@@ -262,27 +260,32 @@ def repair_deleted_profile(game, repair: dict, *, log_fn: LogFn) -> int:
         return removed
 
 
-def missing_restore_game_path(game) -> Path | None:
+def missing_restore_paths(game) -> tuple[Path, ...]:
     if not callable(getattr(game, "restore", None)) or not game.get_deploy_active():
-        return None
+        return ()
     from copy import copy
 
     try:
         context = game.get_deployment_context()
         if context:
-            path = Path(context["game_root"]["path"])
+            game_root = Path(context["game_root"]["path"])
+            prefix = context.get("prefix_root")
+            prefix_root = Path(prefix["path"]) if prefix else None
         else:
             game = copy(game)
             game.set_active_profile_dir(game.get_profile_root() / "profiles"
                                         / game.get_last_deployed_profile())
             game.load_paths(read_only=True, prefix_fallback=False)
-            path = game.get_game_path()
-        return path if path_is_missing(path) else None
+            game_root = game.get_game_path()
+            if not path_is_missing(game_root):
+                return ()
+            prefix_root = game.get_prefix_path()
+        return tuple(path for path in (game_root, prefix_root) if path_is_missing(path))
     except (KeyError, TypeError, ValueError, OSError):
-        return None
+        return ()
 
 
-def _apply_recorded_restore_paths(game, *, missing_game_path=None):
+def _apply_recorded_restore_paths(game, *, missing_paths=()):
     from Utils.deployment.custom_rules import _root_identity_matches
 
     context = game.get_deployment_context()
@@ -299,9 +302,7 @@ def _apply_recorded_restore_paths(game, *, missing_game_path=None):
             continue
         raw = record.get("path") if isinstance(record, dict) else None
         root = Path(raw) if isinstance(raw, str) and raw else None
-        if (missing_game_path is not None
-                and (key == "prefix_root" or (key == "game_root" and root == missing_game_path))
-                and path_is_missing(root)):
+        if key != "staging_root" and root in missing_paths and path_is_missing(root):
             roots[attr] = root
             continue
         if root is None or not root.is_absolute() or not root.is_dir():
@@ -322,14 +323,14 @@ def _apply_recorded_restore_paths(game, *, missing_game_path=None):
 
 def prepare_restore_profile(game, *, profile_dir=None, log_fn: LogFn,
                             path_load_options=None, fallback_profile="default",
-                            use_recorded_paths=False, missing_game_path=None) -> Path:
+                            use_recorded_paths=False, missing_paths=()) -> Path:
     from Utils.deployment.custom_rules import _root_identity_matches
     from Utils.profiles.state import read_profile_settings
 
     get_context = getattr(game, "get_deployment_context", None)
     context = get_context() if callable(get_context) else {}
     if use_recorded_paths:
-        _apply_recorded_restore_paths(game, missing_game_path=missing_game_path)
+        _apply_recorded_restore_paths(game, missing_paths=missing_paths)
     staging = game.get_profile_root()
 
     def matches(record, current):
@@ -366,7 +367,7 @@ def prepare_restore_profile(game, *, profile_dir=None, log_fn: LogFn,
     profile_dir = Path(profile_dir)
     if context and not profile_dir.is_dir():
         _recover_restore_profile(profile_dir, context, staging, log_fn,
-                                 missing_game_path=missing_game_path)
+                                 missing_paths=missing_paths)
     if (context or game.get_deploy_active()) and not profile_dir.is_dir():
         raise RestoreIncompleteError(
             f"Restore needs the deployed profile folder: {profile_dir}. "
@@ -378,7 +379,7 @@ def prepare_restore_profile(game, *, profile_dir=None, log_fn: LogFn,
     game.set_active_profile_dir(profile_dir)
     game.load_paths(**(path_load_options or {}))
     if use_recorded_paths:
-        _apply_recorded_restore_paths(game, missing_game_path=missing_game_path)
+        _apply_recorded_restore_paths(game, missing_paths=missing_paths)
     if context:
         expected_filemap = staging / Path(context["filemap_path"]).relative_to(saved_staging)
         settings = read_profile_settings(profile_dir, read_only=True)
@@ -388,15 +389,15 @@ def prepare_restore_profile(game, *, profile_dir=None, log_fn: LogFn,
                 or not matches(context.get("game_root"), game.get_game_path())
                 or not matches(context.get("prefix_root"), game.get_prefix_path())):
             _recover_restore_profile(profile_dir, context, staging, log_fn,
-                                     missing_game_path=missing_game_path)
+                                     missing_paths=missing_paths)
             game.load_paths(**(path_load_options or {}))
             if use_recorded_paths:
-                _apply_recorded_restore_paths(game, missing_game_path=missing_game_path)
+                _apply_recorded_restore_paths(game, missing_paths=missing_paths)
         require_root("game folder", context.get("game_root"), game.get_game_path())
         require_root("prefix", context.get("prefix_root"), game.get_prefix_path())
         prefix = game.get_prefix_path()
         if (prefix is not None and not prefix.is_dir()
-                and not (missing_game_path is not None and path_is_missing(prefix))):
+                and prefix not in missing_paths):
             raise RestoreIncompleteError(
                 f"Restore prefix not found: {prefix}. Check that its drive is mounted."
             )
@@ -405,14 +406,19 @@ def prepare_restore_profile(game, *, profile_dir=None, log_fn: LogFn,
                 f"Restore needs the original mod storage at {expected_filemap.parent}. "
                 "Restore the profile's original mod-storage setting and try again."
             )
-    if missing_game_path is not None and (
-            game.get_game_path() != missing_game_path or not path_is_missing(missing_game_path)):
-        raise RestoreIncompleteError("The missing game location changed. Run Restore again.")
-    error = check_paths_mounted(game, check_game=missing_game_path is None)
+    game_root = game.get_game_path()
+    allow_empty_game = False
+    if missing_paths:
+        roots = (game_root, game.get_prefix_path())
+        if tuple(root for root in roots if path_is_missing(root)) != missing_paths:
+            raise RestoreIncompleteError("The missing deployment locations changed. Run Restore again.")
+        allow_empty_game = _root_identity_matches(context.get("game_root"), game_root)
+    error = check_paths_mounted(game, check_game=game_root not in missing_paths,
+                                allow_empty_game=allow_empty_game)
     if error:
         raise RestoreIncompleteError(f"Restore aborted: {error}")
     from Utils.deployment.vortex_deploy import validate_restore
-    if missing_game_path is None:
+    if not missing_paths:
         validate_restore(game, log_fn)
     log_fn(f"  Game path: {game.get_game_path()}")
     log_fn(f"  Prefix: {game.get_prefix_path() or '(not configured)'}")
@@ -1441,7 +1447,7 @@ def _run_restore_pipeline(
     recovery_profile_dir: Path | None = None,
     path_load_options=None,
     use_recorded_paths: bool = False,
-    missing_game_path: Path | None = None,
+    missing_paths: tuple[Path, ...] = (),
 ) -> bool:
     started = time.perf_counter()
     ok = False
@@ -1454,11 +1460,11 @@ def _run_restore_pipeline(
         recovery_profile_dir = prepare_restore_profile(
             game, profile_dir=recovery_profile_dir, log_fn=log_fn,
             path_load_options=path_load_options, fallback_profile=profile,
-            use_recorded_paths=use_recorded_paths, missing_game_path=missing_game_path)
+            use_recorded_paths=use_recorded_paths, missing_paths=missing_paths)
         game_root = game.get_game_path()
         missing_installation = (
-            MissingInstallation(game, missing_game_path, log_fn)
-            if missing_game_path is not None else None)
+            MissingInstallation(game, missing_paths, log_fn)
+            if missing_paths else None)
         with missing_installation.activate() if missing_installation is not None else nullcontext():
             options = {"progress_fn": progress_fn} if progress_fn is not None else {}
             if restore(log_fn=log_fn, **options) is False:
@@ -1515,21 +1521,21 @@ def run_restore_pipeline(
     operation_owner: "str | None" = None,
     raise_busy: bool = False,
     use_recorded_paths: bool = False,
-    missing_game_path: Path | None = None,
+    missing_paths: tuple[Path, ...] = (),
 ) -> bool:
     """Run the standard restore under the shared operation lock."""
     from Utils.operations import OperationBusy, acquire_game_operation
 
-    if missing_game_path is not None:
-        if missing_restore_game_path(game) != missing_game_path:
-            log_fn("Restore aborted: the missing game location changed. Run Restore again.")
+    if missing_paths:
+        if missing_restore_paths(game) != missing_paths:
+            log_fn("Restore aborted: the missing deployment locations changed. Run Restore again.")
             return False
         use_recorded_paths = True
     try:
         if use_recorded_paths:
             from copy import copy
             game = copy(game)
-            _apply_recorded_restore_paths(game, missing_game_path=missing_game_path)
+            _apply_recorded_restore_paths(game, missing_paths=missing_paths)
         lease = acquire_game_operation(
             game, "restore", owner=operation_owner or "restore")
         lease.acquire()
@@ -1551,7 +1557,7 @@ def run_restore_pipeline(
             game, profile, log_fn=log_fn, progress_fn=progress_fn,
             recovery_profile_dir=recovery_profile_dir,
             use_recorded_paths=use_recorded_paths,
-            missing_game_path=missing_game_path,
+            missing_paths=missing_paths,
             path_load_options={"read_only": True, "prefix_fallback": False}
             if use_recorded_paths else None)
     finally:

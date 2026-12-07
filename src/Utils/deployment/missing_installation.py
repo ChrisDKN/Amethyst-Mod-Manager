@@ -33,10 +33,11 @@ def path_is_missing(path: Path | None) -> bool:
 
 
 class MissingInstallation:
-    def __init__(self, game, game_root: Path, log_fn):
+    def __init__(self, game, missing_paths: tuple[Path, ...], log_fn):
         from Utils.deployment.shared import RestoreIncompleteError
 
-        self.roots = [game_root]
+        self.roots = list(missing_paths)
+        game_root = game.get_game_path()
         context = game.get_deployment_context()
         targets = context.get("instance_write_targets", ())
         mod_data = dict(targets).get("mod data")
@@ -45,12 +46,9 @@ class MissingInstallation:
         settings = profile.get("profile_settings") or {}
         configured = context.get("configured_game_path") or settings.get("game_path")
         outer = Path(configured) if configured else game.get_global_game_path()
-        if (outer is not None and outer != game_root
+        if (game_root in missing_paths and outer is not None and outer != game_root
                 and game_root.is_relative_to(outer) and path_is_missing(outer)):
             self.roots.append(outer)
-        prefix = game.get_prefix_path()
-        if path_is_missing(prefix):
-            self.roots.append(prefix)
         for label, raw in targets or game.get_instance_write_targets():
             if label == "separator deployment" and raw:
                 destination = Path(raw)
