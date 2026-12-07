@@ -233,7 +233,8 @@ def fetch_filters(community: str, source="thunderstore") -> ThunderstoreFilters 
     )
 
 
-def fetch_versions(namespace: str, name: str, source="thunderstore", community="") -> list:
+def fetch_versions(namespace: str, name: str, source="thunderstore", community="",
+                   *, strict=False) -> list:
     """Every published version of a package, newest-first order NOT guaranteed.
 
     The single place that knows this endpoint - the version picker and anything
@@ -246,6 +247,10 @@ def fetch_versions(namespace: str, name: str, source="thunderstore", community="
         return versions(namespace, name, community)
     data = fetch_json(f"{BASE}/api/cyberstorm/package/"
                       f"{quote(namespace)}/{quote(name)}/versions/")
+    if strict and (not isinstance(data, list) or any(
+            not isinstance(row, dict) or not isinstance(row.get("version_number"), str)
+            for row in data)):
+        raise ValueError("Thunderstore version list is unavailable")
     return data if isinstance(data, list) else []
 
 

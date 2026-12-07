@@ -230,23 +230,30 @@ class NexusAdapter:
                 return ("metadata", version)
             return ("none", version)
 
-        if meta.installation_file and game is not None and api is not None:
+        if exact_file and meta.installation_file and game is not None and api is not None:
             from Nexus.archive_lookup import find_archive_pages
             from Utils.downloads.core import scan_download_dirs
 
-            domains = tuple(getattr(game, "nexus_game_domains", ()) or ()) or (domain,)
+            mismatch = False
             try:
                 for entry in scan_download_dirs(getattr(game, "name", None)):
                     archive = getattr(entry, "path", None)
                     if archive is None or archive.name != meta.installation_file:
                         continue
-                    for page in find_archive_pages(archive, domains, api):
-                        if (page.get("mod_id") == mod_id
-                                and normalise_game_domain(page.get("domain", ""))
-                                == normalise_game_domain(domain)):
+                    try:
+                        pages = find_archive_pages(archive, (domain,), api)
+                    except (OSError, ValueError):
+                        continue
+                    for page in pages:
+                        if page["mod_id"] != mod_id:
+                            continue
+                        if exact_file in page["file_ids"]:
                             return ("archive-hash", version)
+                        mismatch |= bool(page["file_ids"])
             except Exception:
                 pass  # best-effort: a missing/unreadable archive is not a match
+            if mismatch:
+                return ("mismatch", version)
         return ("none", version)
 
     def followup(self, game, profile: Path, mod_name: str,

@@ -240,6 +240,9 @@ def read_meta_for_entries(entries: list[ModEntry], staging_dir: Path,
                     updates.add(e.name)
                 if _mid > 0:
                     sources.add("modio")
+                    version = _modio_value("version", "modioVersion", "")
+                    if version:
+                        versions.setdefault(e.name, version)
             except Exception:
                 pass
         # Thunderstore update (its own meta.ini section, so no game gate -
@@ -274,6 +277,9 @@ def read_meta_for_entries(entries: list[ModEntry], staging_dir: Path,
             if provider is not None:
                 sources.add("plugin")
                 sources.add(source_key(provider))
+                version = provider["metadata"].get("version")
+                if version:
+                    versions.setdefault(e.name, version)
                 if update_state(meta_path).get("has_update"):
                     bits |= FLAG_PROVIDER_UPDATE
                     updates.add(e.name)

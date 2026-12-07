@@ -6034,7 +6034,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if result.message:
             self._append_log(f"[source_link] {result.message}")
             self._notify(result.message, "warning")
-        self._refresh_modlist_flags([result.mod])
+        self._refresh_modlist_flags([result.mod], refresh_versions=True)
 
         if result.missing_thunderstore:
             # The linked mod is already on disk; only its missing dependencies
@@ -6286,7 +6286,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     f"[source-link] '{row.mod}' skipped "
                     f"({row.provider or 'unknown'}): {row.reason}")
         if matched:
-            self._refresh_modlist_flags()
+            self._refresh_modlist_flags([row.mod for row in matched], refresh_versions=True)
         text = self.tr("Identified {0} mod(s); skipped {1}.").format(
             len(matched), len(skipped))
         _finish(text, "success" if matched else "info")
@@ -20890,7 +20890,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             if game is not None and profile is not None and staging is not None else {}
         model.set_mod_links(links)
 
-    def _refresh_modlist_flags(self, names=None):
+    def _refresh_modlist_flags(self, names=None, *, refresh_versions=False):
         """Re-read the meta/profile-derived flags and push them into the model
         WITHOUT the full modlist reset (keeps selection + scroll). Call after any
         action that changes a flag (endorse, root toggle, note edit). When
@@ -20918,7 +20918,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                    and not e.is_group_header
                    and (subset is None or e.name in subset)]
         try:
-            (_v, _i, flags, categories, updates, fomod, bain,
+            (versions, _i, flags, categories, updates, fomod, bain,
              missing_reqs, _desc, authors, source_locations,
              nexus_mod_ids, nexus_file_ids, _updated) = read_meta_for_entries(
                 entries, staging, self._ignored_missing_reqs,
@@ -20977,6 +20977,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._modlist_model._resort_if_key("category")
         self._modlist_model.set_nexus_ids(
             self._mod_nexus_mod_ids, self._mod_nexus_file_ids)
+        if refresh_versions and names:
+            for name in names:
+                self._modlist_model.set_version(name, versions.get(name, ""))
         self._modlist_model.set_notes(self._read_mod_notes())
         # This light path just mutated the meta-derived sets (updates / fomod /
         # bain / missing-reqs) in place. An active token search or panel filter

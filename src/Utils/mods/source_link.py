@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
-from Thunderstore.thunderstore_identify import identify_all
+from Thunderstore.thunderstore_identify import identify_mod, stamp_identified
 from Thunderstore.thunderstore_meta import read_meta as read_thunderstore_meta
 from Utils.atomic_write import atomic_writer
 from Utils.bg3.modio_loader import load_modio_module
@@ -207,7 +207,7 @@ def verify_choice(game, mod_dir: Path, resolved: ResolvedLink, choice_id: str,
 
 def apply_link(game, profile: Path, mod_dir: Path, resolved: ResolvedLink,
                choice_id: str, *, api=None, confirm_replace: bool = False,
-               log=None) -> LinkResult:
+               confirm_mismatch: bool = False, log=None) -> LinkResult:
     """Stamp the selected source identity into ``meta.ini`` and link the mod.
 
     Post-link dependency work runs outside the metadata lock and is best effort:
@@ -228,6 +228,10 @@ def apply_link(game, profile: Path, mod_dir: Path, resolved: ResolvedLink,
     choice = _choice_by_id(resolved, choice_id)
     verification, _local_version = verify_choice(
         game, mod_dir, resolved, choice_id, api=api)
+    if verification == "mismatch" and not confirm_mismatch:
+        raise SourceLinkError(
+            "source_link_mismatch",
+            "The original archive matches a different Nexus file.")
 
     with meta_file_lock(meta_path):
         current = meta_file_identity(meta_path) if meta_path.exists() else None
@@ -290,17 +294,9 @@ _PATH_SEPARATORS = tuple(s for s in (os.sep, os.altsep, "/", "\\") if s)
 def identify_installed_sources(
         game, profile: Path, *, progress=None,
         cancel=None) -> list[BatchIdentification]:
-    """Stamp only sources already carried by installed files.
-
-    Manifest-bearing Thunderstore/Hexium mods are adopted by the existing
-    ``identify_all``; BG3 mod.io mods are resolved from the PublishHandle embedded
-    in their pak. Steam Workshop metadata is reported but never invented, and
-    Nexus/plugin mods are left for a manual link. Post-link followups are never
-    run - this is a metadata-only pass.
-    """
+    """Identify installed mods from their manifests or embedded mod.io metadata."""
     staging = Path(resolve_target_staging(game, Path(profile)))
     rows: list[BatchIdentification] = []
-    handled: set[str] = set()
 
     def _note(message: str) -> None:
         if progress is not None:
@@ -309,28 +305,11 @@ def identify_installed_sources(
     def _cancelled() -> bool:
         return cancel is not None and bool(cancel())
 
-    # One manifest scan per configured community. identify_all owns the parsing
-    # and the stamping; we only translate its results into report rows. An empty
-    # community means the source is unconfigured - skip it entirely rather than
-    # letting manifest/folder-name heuristics stamp an unconfigured source.
     from Utils.mods.modlist import _RESERVED_STAGING_NAMES
 
-    for source in ("thunderstore", "hexium"):
-        community = getattr(game, f"{source}_community", "") or ""
-        if not community:
-            continue
-        if _cancelled():
-            break
-        _note(f"identifying {source} mods")
-        for result in identify_all(
-                staging, community, source=source, save=True,
-                progress_cb=_note):
-            rows.append(BatchIdentification(
-                mod=result.mod_name,
-                provider=getattr(result, "source", "") or source,
-                matched=bool(result.matched),
-                reason=getattr(result, "reason", "") or ""))
-            handled.add(result.mod_name)
+    repositories = [(source, community)
+                    for source in ("thunderstore", "hexium")
+                    if (community := getattr(game, f"{source}_community", ""))]
 
     # mod.io resolution needs both a BG3 game and configured credentials.
     modio = None
@@ -351,21 +330,52 @@ def identify_installed_sources(
             continue
         if name.lower() in _RESERVED_STAGING_NAMES or name.lower().endswith("_separator"):
             continue
-        if name in handled:
-            continue
         if _cancelled():
             break
         _note(f"checking {name}")
         meta_path = folder / "meta.ini"
+        if meta_path.is_symlink():
+            continue
 
-        # A previously stamped Thunderstore/Hexium mod may no longer have its
-        # manifest, so identify_all would skip it; its native meta is still proof.
         ts_meta = read_thunderstore_meta(meta_path)
         if ts_meta.package_id:
             rows.append(BatchIdentification(
                 mod=name, provider=ts_meta.source or "thunderstore",
                 matched=True, reason=""))
             continue
+
+        if repositories:
+            try:
+                matches = []
+                for source, community in repositories:
+                    if _cancelled():
+                        break
+                    result = identify_mod(folder, community, source=source, require_exact=True)
+                    if result.matched or result.ambiguous:
+                        matches.append(result)
+                    if result.manifest is None:
+                        break
+                if _cancelled():
+                    break
+                if len(matches) > 1 or any(result.ambiguous for result in matches):
+                    rows.append(BatchIdentification(
+                        name, "", False, "multiple repository matches; link manually"))
+                    continue
+                if matches:
+                    result = matches[0]
+                    with meta_file_lock(meta_path):
+                        if not folder.is_dir() or folder.is_symlink() or meta_path.is_symlink():
+                            continue
+                        stamped = stamp_identified(folder, result)
+                        current = read_thunderstore_meta(meta_path)
+                    rows.append(BatchIdentification(
+                        name, current.source if current.package_id else result.source,
+                        stamped or bool(current.package_id), ""))
+                    continue
+            except (OSError, ValueError) as exc:
+                rows.append(BatchIdentification(
+                    name, "", False, f"could not verify repository match: {exc}"))
+                continue
 
         parser = configparser.ConfigParser(interpolation=None)
         try:

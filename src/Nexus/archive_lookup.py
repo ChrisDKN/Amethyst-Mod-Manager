@@ -65,10 +65,19 @@ def find_archive_pages(archive, domains, api, cancel=None):
             if reported_domain and (not isinstance(reported_domain, str)
                                     or normalise_game_domain(reported_domain) != key):
                 continue
-            pages[key, mod_id] = {
+            page = pages.setdefault((key, mod_id), {
                 "name": str(mod["name"]), "domain": domain, "mod_id": mod_id,
                 "url": f"https://www.nexusmods.com/{domain}/mods/{mod_id}",
-            }
+                "file_ids": set(),
+            })
+            file_details = hit.get("file_details")
+            if isinstance(file_details, dict):
+                try:
+                    file_id = int(file_details.get("file_id") or 0)
+                except (TypeError, ValueError):
+                    continue
+                if file_id > 0:
+                    page["file_ids"].add(file_id)
     _check_cancel(cancel)
     if _md5_file_stamp(archive) != stamp:
         raise OSError("Archive changed during Nexus lookup")

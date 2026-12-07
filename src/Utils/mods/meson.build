@@ -21,7 +21,6 @@ py.install_sources(
   'source_link.py',
   'source_link_stores.py',
   'source_link_plugin.py',
-  '_source_link_selftest.py',
   'staging.py',
   'state.py',
   'versions.py',

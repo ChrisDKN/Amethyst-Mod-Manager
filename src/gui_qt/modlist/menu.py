@@ -480,6 +480,11 @@ def _build_mod_menu(view, model, row, entry, sel_mods, multi, act, stub, divider
         if comments_url:
             _nexus_items.append(
                 (_mt("View Comments"), lambda: _open_nexus_urls([comments_url])))
+    if _staging_ok and getattr(view, "on_link_source", None) is not None:
+        _nexus_items.append(
+            (_mt("Edit source link…") if _source_link_url(view, name)
+             else _mt("Link to source…"),
+             lambda: _link_source(view, name)))
     if _nexus_items:
         submenu(_mt("Nexus Actions"), _nexus_items)
     # Thunderstore mods get their own submenu, mirroring "Nexus Actions".
@@ -503,10 +508,6 @@ def _build_mod_menu(view, model, row, entry, sel_mods, multi, act, stub, divider
     if workshop_url:
         from Utils.environment.xdg import open_url
         act(_mt("Open on Steam Workshop"), lambda: open_url(workshop_url))
-    if not multi and getattr(view, "on_link_source", None) is not None:
-        act(_mt("Edit source link…") if _source_link_url(view, name)
-            else _mt("Link to source…"),
-            lambda: _link_source(view, name))
     updates = _update_menu_items(view, [name])
     if updates:
         submenu(_mt("Updates"), updates)

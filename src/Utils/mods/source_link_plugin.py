@@ -221,9 +221,11 @@ class PluginProviderAdapter:
             return ("none", "")
         identity = candidate.identity
         keys = ("plugin_id", "provider_id", "identity")
-        if tuple(record[key] for key in keys) == tuple(identity[key] for key in keys):
-            return ("metadata", str((record.get("metadata") or {}).get("version", "") or ""))
-        return ("none", "")
+        version = record["metadata"].get("version", "")
+        if (choice.payload["source"] == identity["source"]
+                and all(record[key] == identity[key] for key in keys)):
+            return ("metadata", version)
+        return ("none", version)
 
     def followup(self, game, profile: Path, mod_name: str,
                  candidate: LinkCandidate, choice: VersionChoice, *, api=None, log=None):
@@ -231,10 +233,10 @@ class PluginProviderAdapter:
                             "Manager-plugin dependency lookup failed.",
                             {"plugin_id": candidate.identity["plugin_id"],
                              "provider_id": candidate.identity["provider_id"],
-                             "source": candidate.identity["source"]}):
+                             "source": choice.payload["source"]}):
             absent = missing(game, profile, [{
                 "plugin_id": candidate.identity["plugin_id"],
                 "provider_id": candidate.identity["provider_id"],
-                "source": candidate.identity["source"],
+                "source": choice.payload["source"],
             }], log or app_log)
         return ((), tuple(absent))

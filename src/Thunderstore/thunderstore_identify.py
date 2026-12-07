@@ -27,7 +27,7 @@ for a mod the user installed by hand.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -113,12 +113,12 @@ def read_manifest(mod_dir: Path) -> Optional[ManifestInfo]:
     return None
 
 
-def _package_has_version(namespace: str, name: str, version: str) -> bool:
+def _package_has_version(namespace: str, name: str, version: str, *, strict=False) -> bool:
     """Whether *namespace* published exactly this version of *name*."""
     if not version:
         return False
     from Thunderstore.thunderstore_api import fetch_versions
-    for v in fetch_versions(namespace, name):
+    for v in fetch_versions(namespace, name, strict=strict):
         if isinstance(v, dict) and (v.get("version_number") or "") == version:
             return True
     return False
@@ -155,7 +155,8 @@ def resolve_namespace(community: str, name: str, version: str = "",
     return best.namespace, candidates
 
 
-def identify_mod(mod_dir: Path, community: str, source="thunderstore") -> IdentifyResult:
+def identify_mod(mod_dir: Path, community: str, source="thunderstore",
+                 *, require_exact=False) -> IdentifyResult:
     """Identify one installed mod folder from its manifest + the API."""
     mod_dir = Path(mod_dir)
     res = IdentifyResult(mod_name=mod_dir.name, community=community, source=source)
@@ -165,6 +166,9 @@ def identify_mod(mod_dir: Path, community: str, source="thunderstore") -> Identi
         res.reason = "no manifest.json"
         return res
     res.manifest = manifest
+    if require_exact and not manifest.version:
+        res.reason = "no manifest version"
+        return res
     if source == "hexium":
         from Thunderstore.repositories import catalogue
         matches = [p for p in catalogue(community).values()
@@ -176,6 +180,28 @@ def identify_mod(mod_dir: Path, community: str, source="thunderstore") -> Identi
             res.namespace, res.matched = res.candidates[0], True
         else:
             res.reason = "Choose an author" if matches else "No matching Hexium version"
+        return res
+
+    if require_exact:
+        from Thunderstore.thunderstore_api import fetch_listing, total_pages
+
+        listing = dict(query=manifest.name, strict=True, deprecated=True, nsfw=True)
+        rows, count = fetch_listing(community, **listing)
+        for page in range(1, total_pages(count)):
+            page_rows, _ = fetch_listing(community, page=page, **listing)
+            rows.extend(page_rows)
+        packages = {r.namespace: r.name for r in rows
+                    if r.namespace and r.name.casefold() == manifest.name.casefold()}
+        res.candidates = [
+            namespace for namespace, name in sorted(packages.items())
+            if _package_has_version(namespace, name, manifest.version, strict=True)
+        ]
+        res.ambiguous = len(res.candidates) > 1
+        if len(res.candidates) == 1:
+            res.namespace, res.matched = res.candidates[0], True
+            res.manifest = replace(manifest, name=packages[res.namespace])
+        else:
+            res.reason = "Choose an author" if res.ambiguous else "No matching Thunderstore version"
         return res
 
     # The folder is often still named "{namespace}-{name}-{version}" (the
