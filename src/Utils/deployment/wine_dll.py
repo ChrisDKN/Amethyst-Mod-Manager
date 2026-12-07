@@ -211,6 +211,9 @@ def clean_game_folder(game, target: Path, log_fn=None, *,
             if (path.is_absolute() or ".." in path.parts
                     or not (game_root / path).parent.resolve().is_relative_to(game_root.resolve())):
                 raise RuntimeError(f"Cleanup recovery path escapes the game folder: {relative}")
+        before_cleanup = getattr(game, "pre_clean_game_folder", None)
+        if callable(before_cleanup):
+            before_cleanup(log_fn=_log)
         removed = restore_filemap_from_root(
             filemap, game_root, log_fn=_log, move_runtime_files=False)
         aliases = getattr(game, "case_alias_dirs", ())

@@ -1,11 +1,14 @@
 from pathlib import Path
 
 from Games.base_game import WizardTool
-from Games.Bethesda.bethesda_base import BethesdaBase
+from Games.Bethesda.bethesda_base import DirectScriptExtenderGame
 from Games.Bethesda.bethesda_ini import _read_ini_key, _set_ini_key
+from Utils.games.frameworks import resolve_file_ci
 
 
-class Starfield(BethesdaBase):
+class Starfield(DirectScriptExtenderGame):
+    _script_extender_name = "SFSE"
+    direct_play_requires_direct = True
     case_alias_links_default = False
     plugins_use_star_prefix = True
     plugins_include_vanilla = False
@@ -172,6 +175,19 @@ class Starfield(BethesdaBase):
     def _script_extender_exe(self) -> str:
         return "sfse_loader.exe"
 
+    @property
+    def _script_extender_runtime_ini(self) -> Path:
+        return Path("Data/SFSE/sfse.ini")
+
+    @property
+    def direct_play_exe(self) -> str:
+        root = self.get_game_path()
+        loader = resolve_file_ci(root, Path(self._script_extender_exe)) if root else None
+        return loader.name if loader else ""
+
+    def _vfs_post_view_build(self, *, view_root: Path, log_fn, **kwargs) -> None:
+        self._clear_orphaned_runtime_override(view_root, log_fn)
+
     def _plugins_txt_target(self) -> Path | None:
         if self._prefix_path is None:
             return None
@@ -226,28 +242,3 @@ class Starfield(BethesdaBase):
         if target is None:
             return
         remove_plugins_copy(target.parent, target.name, _log)
-
-    def swap_launcher(self, log_fn) -> None:
-        super().swap_launcher(log_fn)
-        _log = log_fn
-        if self._game_path is None:
-            return
-        backup_name = Path(self.exe_name).stem + ".bak"
-        backup = self._game_path / backup_name
-        if not backup.is_file():
-            return
-        sfse_ini = self._game_path / "Data" / "SFSE" / "sfse.ini"
-        sfse_ini.parent.mkdir(parents=True, exist_ok=True)
-        sfse_ini.write_text(f"[Loader]\nRuntimeName={backup_name}\n", encoding="utf-8")
-        _log(f"  Wrote Data/SFSE/sfse.ini (RuntimeName={backup_name}).")
-
-    def _restore_launcher(self, log_fn) -> None:
-        """Reverse the launcher swap and remove Data/SFSE/sfse.ini."""
-        super()._restore_launcher(log_fn)
-        _log = log_fn
-        if self._game_path is None:
-            return
-        sfse_ini = self._game_path / "Data" / "SFSE" / "sfse.ini"
-        if sfse_ini.is_file():
-            sfse_ini.unlink()
-            _log("  Removed Data/SFSE/sfse.ini.")
