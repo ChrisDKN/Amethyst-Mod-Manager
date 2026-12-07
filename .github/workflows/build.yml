@@ -140,6 +140,8 @@ jobs:
   libloot-arch:
     name: libloot (Arch / cp314)
     if: ${{ inputs.build_appimage }}
+    env:
+      LIBLOOT_TAG: "0.29.8"
     strategy:
       fail-fast: false
       matrix:
@@ -159,14 +161,12 @@ jobs:
           pacman -Syu --noconfirm \
               python python-pip base-devel rust git unzip
 
-      - name: Resolve libloot revision and Python ABI
+      - name: Detect Python ABI
         id: detect
         run: |
           ARCH=$(uname -m)
-          LIBLOOT_REV=$(git ls-remote https://github.com/loot/libloot.git HEAD | awk '{print substr($1,1,12)}')
           PY_TAG=$(python3 -c 'import sys; print(f"cp{sys.version_info.major}{sys.version_info.minor}")')
           SO_NAME="loot.cpython-${PY_TAG#cp}-${ARCH}-linux-gnu.so"
-          echo "libloot-rev=$LIBLOOT_REV"  >> "$GITHUB_OUTPUT"
           echo "py-tag=$PY_TAG"            >> "$GITHUB_OUTPUT"
           echo "so-name=$SO_NAME"          >> "$GITHUB_OUTPUT"
 
@@ -175,11 +175,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: src/${{ steps.detect.outputs.so-name }}
-          key: libloot-v1-${{ matrix.arch }}-${{ steps.detect.outputs.libloot-rev }}-${{ steps.detect.outputs.py-tag }}-${{ hashFiles('src/LOOT/rebuild_libloot.sh') }}
+          key: libloot-v1-${{ matrix.arch }}-${{ env.LIBLOOT_TAG }}-${{ steps.detect.outputs.py-tag }}-${{ hashFiles('src/LOOT/rebuild_libloot.sh') }}
 
       - name: Build extension
         if: steps.cache.outputs.cache-hit != 'true'
-        run: bash src/LOOT/rebuild_libloot.sh
+        run: bash src/LOOT/rebuild_libloot.sh "$LIBLOOT_TAG"
 
       - uses: actions/upload-artifact@v4
         if: ${{ !inputs.warm_only }}
