@@ -1,4 +1,4 @@
-- 2.6.5
+- v2.6.5
 ## Game Support
 - Added Pathfinder: Kingmaker, Pathfinder: Wrath of the Righteous and Warhammer 40,000: Rogue Trader
 - Added Cult of the Lamb
@@ -8,9 +8,11 @@
 - Added an option to use the primary display's resolution by default for new Wabbajack installations. (#848)
 - Added a Unity Mod Manager wizard for Pathfinder: Kingmaker and Pathfinder: Wrath of the Righteous. It can install into the game folder or as a managed mod. (#861)
 - Added shortcuts to Nexus Mods comments from the mod list and Nexus Browser.
+- Added AMM_NO_LANG_SYNC=1 to preserve local translations at startup while keeping manual language sync available.
 ## Changes
 - The Plugin Store now highlights available updates.
 - Nightreign Seamless Co-op now loads earlier when launched through me3. (#830)
+- Updated Libloot to 0.29.8
 ## Bug Fixes
 - Fixed Nexus mod lookups failing when a response omits the mod name or ID.
 - Fixed Baldur's Gate 3 load-order imports enabling a disabled variant that shares a UUID with an enabled mod.
@@ -25,6 +27,7 @@
 - Fixed Restore and redeploy leaving root mod files behind in profiles without a `Root_Folder` directory. (#844)
 - Fixed Steam Runtime errors and warnings being misclassified in the Log tab. (#847)
 - Fixed Steam games configured for Proton 11 launching with a previously used Proton version. (#856)
+- Fixed Steam Linux Runtime launches being unable to access a game's existing shader cache on a secondary drive. (#857)
 - Fixed games launched through VFS closing prematurely when the launch worker exits.
 - Fixed Vortex Collection patches failing to find files inside staging subfolders such as `Data`. (#867)
 - Fixed plugins discovered on refresh being left out of the saved load order. (#868)
@@ -37,6 +40,7 @@
 - Fixed Dragon Age: Origins Wabbajack lists installing override files to the wrong folder.
 - Fixed Wabbajack treating incomplete browser downloads as cached archives.
 - Fixed Wabbajack failing to rebuild BSA archives with Unicode filenames.
+- Fixed the Eslifer wizard after the exe location changed
 
 ---
 
