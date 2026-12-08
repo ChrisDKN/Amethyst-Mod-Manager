@@ -77,5 +77,6 @@ py.install_sources(
   'v_rising.png',
   'cult_of_the_lamb.png',
   'coral_island.png',
+  'dressmaker.png',
   subdir: 'icons' / 'games',
 )
