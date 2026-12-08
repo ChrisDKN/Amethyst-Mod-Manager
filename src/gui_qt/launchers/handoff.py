@@ -25,7 +25,7 @@ class LaunchHandoffOverlay(OverlayBase):
     MIN_H = 340
     CLICK_OUTSIDE_CANCELS = True
 
-    def __init__(self, host: QWidget, game_name: str, handoff, on_done=None):
+    def __init__(self, host: QWidget, game_name: str, handoff, on_done=None, *, manual=False):
         super().__init__(host, on_done=on_done)
         self._handoff = handoff
         self._areas: list[tuple[object, QPlainTextEdit, QPushButton]] = []
@@ -38,11 +38,14 @@ class LaunchHandoffOverlay(OverlayBase):
             f"color:{_c(p,'TEXT_MAIN')}; font-weight:600; font-size:16px;")
         v.addWidget(title)
 
-        sub = QLabel(self.tr(
-            "This game uses an external loader or virtual filesystem. Press "
-            "Play in Amethyst, or configure {0} to launch the deployed setup "
-            "as follows:\n\n{1}"
-        ).format(handoff.launcher_name, handoff.instructions))
+        instructions = handoff.instructions
+        if not manual:
+            instructions = self.tr(
+                "This game uses an external loader or virtual filesystem. Press "
+                "Play in Amethyst, or configure {0} to launch the deployed setup "
+                "as follows:\n\n{1}"
+            ).format(handoff.launcher_name, instructions)
+        sub = QLabel(instructions)
         sub.setStyleSheet(f"color:{_c(p,'TEXT_DIM')}; font-size:13px;")
         sub.setWordWrap(True)
         v.addWidget(sub)
@@ -79,10 +82,12 @@ class LaunchHandoffOverlay(OverlayBase):
         note.setWordWrap(True)
         v.addWidget(note)
 
-        self._hide_chk = QCheckBox(self.tr("Don't show this again for {0}").format(
-            handoff.launcher_name))
-        self._hide_chk.setStyleSheet(f"color:{_c(p,'TEXT_DIM')}; font-size:11px;")
-        v.addWidget(self._hide_chk)
+        self._hide_chk = None
+        if not manual:
+            self._hide_chk = QCheckBox(self.tr("Don't show this again for {0}").format(
+                handoff.launcher_name))
+            self._hide_chk.setStyleSheet(f"color:{_c(p,'TEXT_DIM')}; font-size:11px;")
+            v.addWidget(self._hide_chk)
 
         bar = QHBoxLayout()
         bar.addStretch(1)
@@ -107,4 +112,4 @@ class LaunchHandoffOverlay(OverlayBase):
             button.setText(self.tr("Copy failed"))
 
     def _close(self) -> None:
-        self._finish(bool(self._hide_chk.isChecked()))
+        self._finish(bool(self._hide_chk and self._hide_chk.isChecked()))

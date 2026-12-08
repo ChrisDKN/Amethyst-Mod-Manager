@@ -14300,12 +14300,15 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._append_log(f"[play] {which}: no game selected")
             return
         label = self._play_exe_selector.current()
-        if self._is_nvforever_entry(label) and which in ("settings", "display", "nvforever_folder", "logs"):
+        if self._is_nvforever_entry(label) and which in (
+                "settings", "display", "nvforever_folder", "logs", "steam"):
             from Utils.bethesda import nvforever
             if which == "settings":
                 self._open_wizard_tool_by_id(nvforever.WIZARD_ID)
             elif which == "display":
                 self._open_nvforever_display(game)
+            elif which == "steam":
+                self._open_nvforever_steam_shortcut(game)
             else:
                 from Utils.environment.xdg import xdg_open
                 profile_dir = self._gs.profile_dir()
@@ -14373,6 +14376,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                  lambda: self._on_play_action("settings"), {"enabled": not running}),
                 (self.tr("NVForever display settings…"),
                  lambda: self._on_play_action("display"), {"enabled": not running}),
+                (self.tr("Steam launch command…"), lambda: self._on_play_action("steam")),
                 (self.tr("Open NVForever folder"),
                  lambda: self._on_play_action("nvforever_folder")),
                 (self.tr("Open NVForever logs"), lambda: self._on_play_action("logs")),
@@ -14384,6 +14388,29 @@ class MainWindow(QMainWindow, PluginPanelControls):
         ))
         btn.set_actions(actions)
         btn.setEnabled(True)
+
+    def _open_nvforever_steam_shortcut(self, game):
+        from Utils.launchers.handoff import LaunchHandoff, LaunchHandoffField, nvforever_steam_shortcut
+        from gui_qt.launchers.handoff import LaunchHandoffOverlay
+
+        profile = self._gs.profile_dir()
+        if profile is None:
+            self._notify(self.tr("Select a New Vegas profile."), "warning")
+            return
+        try:
+            script = nvforever_steam_shortcut(game, profile.name)
+        except OSError as error:
+            self._notify(self.tr("Could not create the Steam shortcut. {0}").format(error), "error")
+            return
+        handoff = LaunchHandoff(
+            "steam", "Steam",
+            self.tr("In Steam, choose Games → Add a Non-Steam Game to My Library → Browse, "
+                    "then select this script. Leave forced compatibility off."),
+            (LaunchHandoffField(self.tr("Shortcut file"), str(script)),),
+            self.tr("This shortcut always launches the {0} profile with NVForever "
+                    "and picks up its current mods and load order.").format(profile.name),
+        )
+        LaunchHandoffOverlay(self.window(), self.tr("NVForever"), handoff, manual=True)
 
     def _open_nvforever_display(self, game):
         from gui_qt.launchers.nvforever_display import NVForeverDisplayOverlay

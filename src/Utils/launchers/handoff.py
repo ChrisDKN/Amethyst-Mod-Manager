@@ -356,6 +356,35 @@ def launch_handoff_script_path(game, profile: str | None = None) -> Path:
     return get_default_staging_root() / "launchers" / f"{slug}.sh"
 
 
+def nvforever_steam_shortcut(game, profile: str) -> Path:
+    from Utils.atomic_write import write_atomic_text
+    from Utils.config_paths import cli_invocation, get_config_dir, get_default_staging_root
+
+    config_root = get_config_dir(create=False).absolute().parent
+    identity = f"{config_root}\0{game.instance_id}\0{profile}"
+    digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:12]
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", profile).strip("._-")[:48] or "profile"
+    path = get_default_staging_root() / "launchers" / f"NVForever-{slug}-{digest}.sh"
+    cli = cli_invocation()
+    if cli[0] != "/usr/bin/env":
+        cli = ["/usr/bin/env", "-u", "LD_LIBRARY_PATH", "-u", "LD_PRELOAD", "-u", "LD_AUDIT",
+               f"XDG_CONFIG_HOME={config_root}", *cli]
+    command = shlex.join([*cli, "launch", game.instance_id, f"--profile={profile}", "--target=nvforever"])
+    script = (
+        "#!/bin/sh\n"
+        f"set -- {command}\n"
+        'if [ "${FLATPAK_ID-}" = com.valvesoftware.Steam ]; then\n'
+        '    exec /usr/bin/flatpak-spawn --host --watch-bus '
+        '--env=SteamAppId="${SteamAppId-}" --env=SteamGameId="${SteamGameId-}" '
+        '--env=SteamOverlayGameId="${SteamOverlayGameId-}" "$@"\n'
+        "fi\n"
+        'exec "$@"\n'
+    )
+    write_atomic_text(path, script)
+    path.chmod(0o755)
+    return path
+
+
 def _handoff_native_target(game) -> tuple[bool, Path | None]:
     """Return whether the generated handoff ultimately starts a native path."""
     command = None

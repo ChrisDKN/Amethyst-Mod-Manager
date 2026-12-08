@@ -470,15 +470,31 @@ def _archive_owner(name: str, stems: set[str]) -> str | None:
                key=len, default=None)
 
 
+def _profile_deployment_plan(game, profile_dir, view, *, log_fn, checkpoint):
+    from Utils.filegraph.models import FileGraphBusy
+    from Utils.filegraph.service import FileGraphService
+    from Utils.profiles.state import read_only_profile_state
+
+    def build(library):
+        profile = library.open_profile(profile_dir)
+        profile.ensure_reconciled()
+        return profile.build_deployment_plan(profile.snapshot().generation)
+
+    try:
+        library = FileGraphService.open_library(game, profile_dir, log_fn=log_fn)
+    except FileGraphBusy:
+        log_fn("NVForever: Amethyst has the mod catalog open. Reading a private snapshot for this launch.")
+        with tempfile.TemporaryDirectory(prefix="catalog-", dir=view) as temp, read_only_profile_state():
+            return build(FileGraphService.open_library_snapshot(
+                game, profile_dir, Path(temp), log_fn=log_fn, checkpoint=checkpoint))
+    library.ensure_ready(profile_dir)
+    return build(library)
+
+
 def _export_profile(game, profile_dir, view, base_files, *, log_fn, checkpoint):
     from Utils.filegraph.deploy import entry_relative_to
-    from Utils.filegraph.service import FileGraphService
 
-    library = FileGraphService.open_library(game, profile_dir, log_fn=log_fn)
-    library.ensure_ready(profile_dir)
-    profile = library.open_profile(profile_dir)
-    profile.ensure_reconciled()
-    plan = profile.build_deployment_plan(profile.snapshot().generation)
+    plan = _profile_deployment_plan(game, profile_dir, view, log_fn=log_fn, checkpoint=checkpoint)
     data_root = game.get_mod_data_path()
     roots = {}
     files = {}
@@ -649,7 +665,8 @@ def launch(game, profile_dir: Path, session, *, log_fn, launch_id=None):
                    "--mo2", str(view), "--profile", "Amethyst"]
         if in_flatpak():
             overrides = [f"--env={key}={value}" for key, value in env.items()
-                         if key.startswith("NVF_") or key in ("NVFOREVER_HOME", "RUST_LOG")]
+                         if key.startswith("NVF_") or key in (
+                             "NVFOREVER_HOME", "RUST_LOG", "SteamAppId", "SteamGameId", "SteamOverlayGameId")]
             command = ["flatpak-spawn", "--host", f"--directory={engine}", *overrides, *command]
         log_fn(f"NVForever: launching {profile_dir.name} using {base_data}. Logs: {home / 'logs'}")
         checkpoint()

@@ -6056,6 +6056,21 @@ When `TaleOfTwoWastelands.esm` is active, Amethyst fills in the TTW New Game
 quest and intro settings in that profile's `NVForever.ini`. Explicit overrides
 in `NVForever.ini` take precedence.
 
+For a Steam shortcut, select NVForever beside **Play**, then choose **Steam
+launch command** in its menu. In Steam, browse to the generated script when
+adding a non-Steam game and leave forced compatibility off. The script pins
+the selected game instance and profile and uses its current mod list and load
+order. Amethyst's CLI stays open for the game session without opening the
+manager window. If another Amethyst process has the catalog open, NVForever
+prepares the launch from a private catalog snapshot. The equivalent CLI arguments are
+`launch FalloutNV --profile default --target nvforever`.
+
+If Steam itself is installed as a Flatpak, it needs read access to the generated
+shortcut folder and permission to run the host CLI through `flatpak-spawn`.
+With the default shortcut location, those permissions can be granted with
+`flatpak override --user --filesystem="$HOME/Games/Amethyst/launchers:ro" --talk-name=org.freedesktop.Flatpak com.valvesoftware.Steam`.
+Restart Steam after changing its permissions.
+
 ### Monitoring and stopping a launch
 
 `launch.start` returns both its normal job snapshot and a separate `launch`

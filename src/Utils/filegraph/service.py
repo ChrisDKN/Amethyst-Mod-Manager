@@ -11,7 +11,7 @@ import threading
 import time
 import uuid
 import weakref
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from contextvars import copy_context
 from pathlib import Path
 from queue import Empty, Full, Queue
@@ -1055,13 +1055,14 @@ class ProfileSession:
 
 class LibrarySession:
     __slots__ = (
-        "game", "root", "log", "_native", "_profiles", "_refresh_lock",
+        "game", "root", "log", "_catalog_root", "_native", "_profiles", "_refresh_lock",
         "_profiles_lock", "_variant_keys_cache", "__weakref__",
     )
 
-    def __init__(self, game, root: Path, *, log_fn=None):
+    def __init__(self, game, root: Path, *, catalog_root: Path | None = None, log_fn=None):
         self.game = game
         self.root = Path(root)
+        self._catalog_root = Path(catalog_root) if catalog_root is not None else self.root
         self.log = log_fn or (lambda _message: None)
         from Utils.environment.sandbox import document_portal_path_hint
         problem = document_portal_path_hint(self.root)
@@ -1069,7 +1070,7 @@ class LibrarySession:
             raise RuntimeError(problem)
         native = require_native()
         try:
-            self._native = native.LibrarySession.open(self.root)
+            self._native = native.LibrarySession.open(self._catalog_root)
         except BaseException as exc:
             if "corrupt" not in str(exc).lower() and "malformed" not in str(exc).lower():
                 raise _native_error(exc) from exc
@@ -1077,7 +1078,7 @@ class LibrarySession:
             self.log(
                 f"Filegraph catalog was corrupt and has been quarantined at "
                 f"{quarantined}. A raw manifest rebuild is required.")
-            self._native = native.LibrarySession.open(self.root)
+            self._native = native.LibrarySession.open(self._catalog_root)
             self._native.set_ready(False)
         self._profiles: "weakref.WeakValueDictionary[str, ProfileSession]" = (
             weakref.WeakValueDictionary())
@@ -1113,9 +1114,9 @@ class LibrarySession:
                 profile._rebind_game(game, self.log)
 
     def _quarantine_corrupt_database(self) -> Path:
-        database = self.root / "filegraph.sqlite3"
+        database = self._catalog_root / "filegraph.sqlite3"
         stamp = time.strftime("%Y%m%d-%H%M%S")
-        target = self.root / f"filegraph.corrupt-{stamp}-{os.getpid()}.sqlite3"
+        target = self._catalog_root / f"filegraph.corrupt-{stamp}-{os.getpid()}.sqlite3"
         if database.exists():
             os.replace(database, target)
         for suffix in ("-wal", "-shm"):
@@ -1124,7 +1125,7 @@ class LibrarySession:
                 os.replace(companion, Path(str(target) + suffix))
         for name in ("filegraph.cache", ".filegraph.cache.tmp"):
             try:
-                (self.root / name).unlink()
+                (self._catalog_root / name).unlink()
             except OSError:
                 pass
         return target
@@ -1474,6 +1475,8 @@ class LibrarySession:
                 profile._invalidate_resolution_cache()
 
     def _invalidate_shared_catalogs(self, shared_batch=frozenset()):
+        if self._catalog_root != self.root:
+            return
         from Utils.mods.links import invalidate_linked_catalogs
         invalidate_linked_catalogs(self)
         if (self.root / "mods").is_symlink() or (self.root / "profile_state.json").is_file():
@@ -1579,6 +1582,37 @@ class FileGraphService:
                 return session
         existing.rebind_game(game, log_fn=log_fn)
         return existing
+
+    @staticmethod
+    def open_library_snapshot(
+        game, profile_dir: Path, catalog_root: Path, *, log_fn, checkpoint,
+    ) -> LibrarySession:
+        root = FileGraphService.library_root(game, profile_dir)
+        database = root / "filegraph.sqlite3"
+        target = catalog_root / database.name
+        if target.exists() or target.is_symlink():
+            raise FileExistsError(f"A catalog already exists at {target}.")
+        deadline = time.monotonic() + 5
+
+        def progress(status, _remaining, _total):
+            nonlocal deadline
+            checkpoint()
+            if status not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                deadline = time.monotonic() + 5
+            elif time.monotonic() >= deadline:
+                raise FileGraphBusy("Amethyst is updating the mod catalog. Retry when Refresh finishes.")
+
+        try:
+            uri = database.resolve().as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True, timeout=0.25)) as source, \
+                    closing(sqlite3.connect(target)) as destination:
+                source.backup(destination, pages=512, progress=progress, sleep=0.05)
+        except sqlite3.Error as exc:
+            raise FileGraphBusy(f"Could not read the live mod catalog for this launch. {exc}") from exc
+        library = LibrarySession(game, root, catalog_root=catalog_root, log_fn=log_fn)
+        if not library.status().ready:
+            raise FileGraphBusy("Amethyst is preparing the mod catalog. Retry when Refresh finishes.")
+        return library
 
 
 def open_profile(game, profile_dir: Path, *, log_fn=None) -> ProfileSession:

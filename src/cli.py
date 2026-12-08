@@ -9,6 +9,7 @@ Usage:
     python cli.py list-profiles <game>
     python cli.py deploy <game> <profile_name>
     python cli.py launch <game> [--profile <name>] [--no-deploy]
+    python cli.py launch <game> --profile <name> --target nvforever
     python cli.py restore <game>
     python cli.py clear-credentials
     python cli.py export-filemap <game> <profile_name> [--output-dir DIR] [--refresh]
@@ -100,6 +101,63 @@ def cmd_deploy(games: dict, key: str, profile: str):
         sys.exit(1)
 
     _log(f"Deploy complete: {game.name} / {profile}")
+
+
+def cmd_launch_nvforever(games: dict, key: str, profile: str) -> int:
+    import signal
+    import time
+
+    from amethyst_backend import AmethystService, ServiceError
+
+    stop_signal = None
+
+    def request_stop(signum, _frame):
+        nonlocal stop_signal
+        stop_signal = signum
+
+    signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    previous = {sig: signal.signal(sig, request_stop) for sig in signals}
+    try:
+        service = AmethystService(games)
+        try:
+            started = service.call("launch.start", {"game": key, "profile": profile, "target": "nvforever"})
+            launch_args = {"launch_id": started["launch"]["id"]}
+            job_args = {"job_id": started["job"]["id"]}
+            sequence = 0
+            job_finished = False
+            while True:
+                launch = service.call("launch.get", launch_args)["launch"]
+                for entry in launch["logs"]:
+                    if entry["sequence"] > sequence:
+                        _log(entry["message"])
+                        sequence = entry["sequence"]
+                if stop_signal and launch["stop_supported"]:
+                    try:
+                        service.call("launch.stop", {**launch_args, "confirm": True})
+                    except ServiceError as exc:
+                        if exc.name != "launch_not_stoppable":
+                            raise
+                if not job_finished:
+                    job = service.call("jobs.get", job_args)["job"]
+                    state = job["state"]
+                    if not stop_signal and state in {"failed", "cancelled"}:
+                        message = (job["error"] or {}).get("message", "NVForever launch cancelled.")
+                        raise SystemExit(f"Error: {message}")
+                    job_finished = state in {"succeeded", "failed", "cancelled"}
+                if job_finished and not launch["active"]:
+                    if stop_signal:
+                        return 128 + stop_signal
+                    if launch["error"]:
+                        raise SystemExit(f"Error: {launch['error']['message']}")
+                    return 0
+                time.sleep(0.2)
+        finally:
+            service.close()
+    except ServiceError as exc:
+        raise SystemExit(f"Error: {exc}") from exc
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
 def cmd_launch(games: dict, key: str, profile: "str | None" = None,
@@ -447,6 +505,8 @@ def main():
     gp.add_argument("game", help="instance ID or display name (case-insensitive)")
     gp.add_argument("--profile", default=None,
                     help="Profile to deploy and launch (default: last active)")
+    gp.add_argument("--target", choices=("game", "nvforever"), default="game",
+                    help="Launch a selected New Vegas profile natively with NVForever")
     gp.add_argument("--no-deploy", action="store_true",
                     help="Launch the existing mod list without deploying first")
     gp.add_argument(
@@ -486,6 +546,11 @@ def main():
         vanilla_command = argv[separator + 1:]
         argv = argv[:separator]
     args = parser.parse_args(argv)
+    if args.command == "launch" and args.target == "nvforever":
+        if not args.profile:
+            gp.error("--target nvforever requires --profile")
+        if args.sandbox_bridge or vanilla_command:
+            gp.error("--target nvforever takes no launcher command after --")
 
     if args.command == "plugin-validate":
         from amethyst_plugins.diagnostics import validate_path
@@ -523,6 +588,8 @@ def main():
     elif args.command == "deploy":
         cmd_deploy(games, args.game, args.profile)
     elif args.command == "launch":
+        if args.target == "nvforever":
+            raise SystemExit(cmd_launch_nvforever(games, args.game, args.profile))
         cmd_launch(games, args.game, args.profile, deploy=not args.no_deploy,
                    vanilla_command=vanilla_command,
                    sandbox_bridge=args.sandbox_bridge)
