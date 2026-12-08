@@ -6046,6 +6046,10 @@ with a regular New Vegas deployment. New NVForever saves remain in the selected
 profile's NVForever home. In Flatpak, the engine runs on the host and needs access
 to the configured game, staging, and linked mod paths.
 
+When `TaleOfTwoWastelands.esm` is active, Amethyst fills in the TTW New Game
+quest and intro settings in that profile's `NVForever.ini`. Explicit overrides
+in `NVForever.ini` take precedence.
+
 ### Monitoring and stopping a launch
 
 `launch.start` returns both its normal job snapshot and a separate `launch`
