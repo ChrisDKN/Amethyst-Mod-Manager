@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from Utils.archives.budget import ArchiveProbe, probe_archive
-from Utils.archives.identify import TAR_TYPES, identify_archive, may_be_zip
+from Utils.archives.identify import ArchiveType, TAR_TYPES, identify_archive, may_be_zip
 from Utils.downloads.resources import current_work, time_phase
 from Utils.archives.process import (
     extract_zip_member, failure_kind, run_extractor as _run_extractor_cancellable,
@@ -1267,20 +1267,23 @@ def _extract_archive(archive_path: str, dest_dir: str, log_fn: LogFn,
             return False
         return True
 
+    def _extract_tar(source) -> bool:
+        if _low_prio:
+            code, error, killed = run_python_extractor(
+                "tar", source, dest_dir, cancel, low_priority=True)
+            if killed:
+                log_fn("Extraction cancelled (tarfile worker terminated).")
+                return False
+            if code:
+                raise RuntimeError(error)
+        else:
+            with tarfile.open(source, "r:*") as tf:
+                tf.extractall(dest_dir, filter="data")
+        return not _cancelled()
+
     if archive_type in TAR_TYPES:
         try:
-            if _low_prio:
-                code, error, killed = run_python_extractor(
-                    "tar", archive_path, dest_dir, cancel, low_priority=True)
-                if killed:
-                    log_fn("Extraction cancelled (tarfile worker terminated).")
-                    return False
-                if code:
-                    raise RuntimeError(error)
-            else:
-                with tarfile.open(archive_path, "r:*") as tf:
-                    tf.extractall(dest_dir, filter="data")
-            if _cancelled():
+            if not _extract_tar(archive_path):
                 return False
             log_fn("Extracted with tarfile.")
             return _ok()
@@ -1345,12 +1348,29 @@ def _extract_archive(archive_path: str, dest_dir: str, log_fn: LogFn,
             log_fn("Extraction cancelled (7z terminated).")
             return False
         if rc == 0:
-            log_fn("Extracted with 7z.")
-            return _ok()
-        _note(err)
-        log_fn(f"7z failed ({err.strip()}).")
-        if not _retry(err, rc, _7z):
-            return False
+            try:
+                if archive_type in TAR_TYPES and archive_type != ArchiveType.TAR:
+                    entries = list(destination.iterdir())
+                    if (len(entries) == 1 and not entries[0].is_symlink() and entries[0].is_file()
+                            and identify_archive(entries[0]) == ArchiveType.TAR):
+                        with tempfile.TemporaryDirectory(prefix="amethyst-inner-tar-", dir=destination.parent) as temp:
+                            inner = entries[0].rename(Path(temp) / entries[0].name)
+                            if not _extract_tar(inner):
+                                return False
+                        log_fn("Unpacked the inner tar after 7z decompression.")
+            except (OSError, RuntimeError, tarfile.TarError) as exc:
+                _note(exc)
+                log_fn(f"7z output could not be fully extracted ({exc}).")
+                if not _retry(exc):
+                    return False
+            else:
+                log_fn("Extracted with 7z.")
+                return _ok()
+        else:
+            _note(err)
+            log_fn(f"7z failed ({err.strip()}).")
+            if not _retry(err, rc, _7z):
+                return False
     if _cancelled():
         return False
     unrar = shutil.which("unrar") if archive_type.value == "rar" else None

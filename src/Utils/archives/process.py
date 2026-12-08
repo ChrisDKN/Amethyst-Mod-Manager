@@ -118,7 +118,7 @@ def failure_message(tool, code, output) -> str:
 
 
 def run_extractor(cmd, cancel=None, progress_cb=None, low_priority=False,
-                  priority_path=None):
+                  priority_path=None, *, env=None):
     """Return exit code, bounded diagnostics, and whether cancellation killed the process."""
     if cancel is not None and cancel.is_set():
         return 255, "Extraction cancelled", True
@@ -132,7 +132,7 @@ def run_extractor(cmd, cancel=None, progress_cb=None, low_priority=False,
         cmd = ["ionice", "-c3", *cmd]
     try:
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
     except OSError as exc:
         return 127, f"{tool}: {type(exc).__name__}: {exc}", False
     cpu_priority_applied = False
@@ -271,10 +271,18 @@ def extract_zip_member(archive, member, target):
 
 
 def run_python_extractor(kind, archive, target, cancel=None, *, low_priority=False):
+    app_root = Path(__file__).resolve().parents[2]
+    vendor = app_root / "_vendor"
+    env = os.environ.copy()
+    import_paths = [str(app_root)]
+    if vendor.is_dir():
+        import_paths.insert(0, str(vendor))
+    import_paths.extend(path for path in env.get("PYTHONPATH", "").split(os.pathsep) if path)
+    env["PYTHONPATH"] = os.pathsep.join(import_paths)
     return run_extractor(
-        [sys.executable, "-m", "Utils.archives.process", "--extract", kind,
+        [sys.executable, "-P", "-m", "Utils.archives.process", "--extract", kind,
          os.fspath(archive), os.fspath(target)],
-        cancel, low_priority=low_priority, priority_path=target)
+        cancel, low_priority=low_priority, priority_path=target, env=env)
 
 
 def _python_extract(kind, archive, target):
