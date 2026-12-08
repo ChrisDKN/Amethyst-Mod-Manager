@@ -6048,7 +6048,8 @@ to the configured game, staging, and linked mod paths.
 
 The export uses `plugins.txt` to select active plugins and includes present vanilla
 masters and DLC. It uses `archives.txt` or the enabled profile INIs' `SArchiveList`
-for explicit BSA ordering. NVForever still discovers archives attached to active
+for explicit BSA ordering and adds any missing base-game archives before the
+configured entries. NVForever still discovers archives attached to active
 plugins. Amethyst copies the enabled profile INIs into the temporary view so mod
 scripts can read them. Engine display and controls use `NVForever.ini`.
 

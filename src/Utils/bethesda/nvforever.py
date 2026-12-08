@@ -519,8 +519,12 @@ def _export_profile(game, profile_dir, view, base_files, *, log_fn, checkpoint):
     configured_archives = _profile_archive_list(profile_dir, mo2_profile)
     available_archives = {}
     standalone_archives = []
+    base_archive_names = {name.lower() for name in (*_BASE_ARCHIVES, "Update.bsa")}
     for name, path in sorted((base_files | top_level).items()):
         if path.suffix.lower() != ".bsa":
+            continue
+        if name in base_archive_names:
+            available_archives[name] = path.name
             continue
         owner = _archive_owner(name, stems)
         if owner in disabled_stems:
@@ -528,13 +532,14 @@ def _export_profile(game, profile_dir, view, base_files, *, log_fn, checkpoint):
                 del files[top_level[name]]
             continue
         available_archives[name] = path.name
-        if owner is None and name in top_level and name != "update.bsa":
+        if owner is None and name in top_level:
             standalone_archives.append(path.name)
-    archive_order = configured_archives or (*_BASE_ARCHIVES, *standalone_archives)
+    selected_archives = configured_archives or standalone_archives
+    selected_names = {name.lower() for name in selected_archives}
+    missing_base = [name for name in _BASE_ARCHIVES if name.lower() not in selected_names]
+    archive_order = (*missing_base, *selected_archives)
     archives = dict.fromkeys(available_archives[key] for name in archive_order
                              if (key := name.lower()) in available_archives)
-    if not archives:
-        archives = dict.fromkeys(_BASE_ARCHIVES)
 
     for relative, source in files.items():
         checkpoint()
