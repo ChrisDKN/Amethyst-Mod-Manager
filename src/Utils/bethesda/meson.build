@@ -18,6 +18,7 @@ py.install_sources(
   'lod_run.py',
   'mo2_patcher.py',
   'new_california.py',
+  'nvforever.py',
   'oblivion4gb.py',
   'patch4gb.py',
   'oblivion_archives.py',

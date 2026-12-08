@@ -961,6 +961,8 @@ class AmethystService:
                     "survives_disconnect": True,
                     "active_inventory": "launch.active.list",
                     "requires_deployed_profile": True,
+                    "targets": {"game": {"requires_deployed_profile": True},
+                                "nvforever": {"game": "FalloutNV", "requires_deployed_profile": False}},
                     "deploy_automatically": False,
                     "lifecycle_polling": True,
                     "stop": True,
@@ -1407,6 +1409,85 @@ class AmethystService:
                                 {"action": request["action"], "mods": request["mods"]} if request else {},
                                 runner=runner, cancel=control.cancel)
         return {"job": job}
+
+    def _nvforever_game(self, params):
+        from Utils.bethesda.nvforever import supports_game
+
+        game = self._resolve_game(self._required_text(params, "game"))
+        if not supports_game(game):
+            self._unsupported_operation(game, "NVForever on Linux x86-64")
+        return game
+
+    def _nvforever_profile(self, game, params):
+        profile = self._resolve_profile(game, self._required_text(params, "profile"))
+        if profile.is_symlink():
+            raise ServiceError(-32002, "profile_not_found", "The selected New Vegas profile is unavailable or unsafe.")
+        return profile
+
+    def _get_nvforever(self, params, *, display=False):
+        from . import nvforever
+
+        fields = {"game", "profile"}
+        self._check_params(params, fields, fields)
+        game = self._nvforever_game(params)
+        profile = self._nvforever_profile(game, params)
+        try:
+            key = "display" if display else "nvforever"
+            value = nvforever.display(game, profile) if display else nvforever.status(game, profile)
+        except (OSError, ValueError) as exc:
+            raise ServiceError(-32027, "nvforever_settings_unavailable", str(exc)) from exc
+        return {"game": self._canonical_game(game), "profile": profile.name, key: value}
+
+    def _start_nvforever_release_job(self, params, *, install):
+        from threading import Event
+        from . import nvforever
+
+        self._require_idle_state()
+        required = {"game", "profile", "confirm"} if install else {"game"}
+        optional = {"include_prereleases", "archive_path", "tag"} if install else {"include_prereleases"}
+        self._check_params(params, required | optional, required)
+        game = self._nvforever_game(params)
+        include_prereleases = params.get("include_prereleases", True)
+        if not isinstance(include_prereleases, bool):
+            raise ServiceError(-32602, "invalid_params", "'include_prereleases' must be boolean.")
+        cancel = Event()
+        profile = None
+        options = {"include_prereleases": include_prereleases}
+        if install:
+            if params["confirm"] is not True:
+                raise ServiceError(-32602, "invalid_params", "Supply confirm:true to install NVForever.")
+            archive = self._required_text(params, "archive_path") if "archive_path" in params else None
+            tag = self._required_text(params, "tag") if "tag" in params else None
+            if archive is not None and (not Path(archive).expanduser().is_absolute() or
+                                        "tag" in params or "include_prereleases" in params):
+                raise ServiceError(-32602, "invalid_params", "Choose an absolute archive path or an official release.")
+            self._require_no_managed_launch(game)
+            profile = self._nvforever_profile(game, params)
+            runner = nvforever.install(game, profile, archive=archive, tag=tag,
+                                       include_prereleases=include_prereleases, cancel=cancel)
+            options.update(archive_path=archive, tag=tag)
+        else:
+            runner = nvforever.list_releases(game, include_prereleases, cancel)
+        kind = "tools.nvforever.install" if install else "tools.nvforever.releases"
+        job = self._jobs.submit(kind, game, self._canonical_game(game), profile.name if profile else None,
+                                options, runner=runner, cancel=cancel.set)
+        return {"job": job}
+
+    def _start_nvforever_display(self, params):
+        from .nvforever import write_display
+
+        self._require_idle_state()
+        fields = {"game", "profile", "revision", "changes"}
+        self._check_params(params, fields, fields)
+        game = self._nvforever_game(params)
+        profile = self._nvforever_profile(game, params)
+        revision = self._required_text(params, "revision")
+        changes = params["changes"]
+        if not isinstance(changes, dict) or not changes:
+            raise ServiceError(-32602, "invalid_params", "'changes' must be a non-empty object.")
+        return {"job": self._jobs.submit(
+            "tools.nvforever.display.set", game, self._canonical_game(game), profile.name,
+            {"fields": sorted(changes)}, runner=write_display(game, profile, revision, changes))}
 
     def _xedit_choice(self, params):
         return self._application_choice(params, "xedit")
@@ -8070,16 +8151,22 @@ class AmethystService:
 
     def _start_launch(self, params: dict[str, Any]) -> dict[str, Any]:
         self._require_idle_state()
-        self._check_params(params, {"game", "profile"}, {"game", "profile"})
-        game = self._resolve_game(self._required_text(params, "game"))
-        self._require_configured(game)
-        profile_dir = self._resolve_profile(
-            game, self._required_text(params, "profile"))
+        self._check_params(params, {"game", "profile", "target"}, {"game", "profile"})
+        target = params.get("target", "game")
+        if target not in ("game", "nvforever"):
+            raise ServiceError(-32602, "invalid_params", "Choose launch target game or nvforever.")
+        if target == "nvforever":
+            game = self._nvforever_game(params)
+            profile_dir = self._nvforever_profile(game, params)
+        else:
+            game = self._resolve_game(self._required_text(params, "game"))
+            self._require_configured(game)
+            profile_dir = self._resolve_profile(game, self._required_text(params, "profile"))
 
         from .launch import LaunchInProgress, launch_runner
         try:
             launch = self._launches.reserve(
-                self._canonical_game(game), profile_dir.name)
+                self._canonical_game(game), profile_dir.name, target=target)
         except LaunchInProgress as exc:
             raise ServiceError(
                 -32007,
@@ -8097,10 +8184,11 @@ class AmethystService:
                 profile_dir.name,
                 {
                     "launch_id": launch_id,
-                    "requires_deployed_profile": True,
+                    "requires_deployed_profile": target == "game",
+                    "target": target,
                 },
                 runner=launch_runner(
-                    game, profile_dir, launch_id, self._launches),
+                    game, profile_dir, launch_id, self._launches, target=target),
             )
         except Exception as exc:
             self._launches.fail(

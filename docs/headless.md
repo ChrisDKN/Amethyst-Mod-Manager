@@ -989,7 +989,7 @@ Result schemas allow additional properties for compatible additions.
 | `wine.prefix.repair.start` | `game`, `profile`, `revision`, and either `checks` array or `all:true`; optional boolean `check_proton` | Repair selected failing health checks and verify the live prefix afterward. |
 | `wine.dependencies.list.start` | `game`, `profile` | List shared Wine dependency choices and their state, including components the game does not declare. |
 | `wine.dependencies.install.start` | `game`, `profile`, `revision`, non-empty `dependencies` array, `confirm:true` | Install selected optional dependencies into the selected profile's idle prefix and verify each outcome. |
-| `launch.start` | `game` string, `profile` string | Launch the currently deployed profile through Amethyst's configured router. |
+| `launch.start` | `game` string, `profile` string, optional `target` (`game` or `nvforever`) | Launch the currently deployed profile through Amethyst's configured router, or launch the selected New Vegas profile natively through NVForever. |
 | `launch.stop` | `launch_id` string, `confirm` boolean | Stop a process tree started by the managed launch. |
 | `jobs.get` | `job_id` string | Get the latest job snapshot. |
 | `jobs.list` | `active_only` boolean (optional) | List jobs, newest first. |
@@ -6019,6 +6019,35 @@ with `launch_requires_deployment` when the game is restored, or
 deploys implicitly; this keeps a launch request from unexpectedly performing a
 large filesystem mutation.
 
+### NVForever on Linux
+
+`tools.list` advertises the NVForever workflow for Fallout New Vegas on Linux x86-64.
+Use the game ID returned by `games.list` and the profile name returned by `profiles.list`.
+
+| Method | Parameters | Result |
+| --- | --- | --- |
+| `tools.nvforever.get` | `game`, `profile` | Installed version and paths to the engine application folder, profile home, INI, saves, and logs. |
+| `tools.nvforever.releases.start` | `game`, optional `include_prereleases` (default `true`) | A job returning the installed version and compatible GitHub release tags, newest first. |
+| `tools.nvforever.install.start` | `game`, `profile`, `confirm:true`, optional `tag` or absolute `archive_path`, optional `include_prereleases` for GitHub | A cancellable install or update job. GitHub installs default to the newest matching release and verify its published SHA-256. A local archive uses the same Linux bundle checks and recoverable installer. |
+| `tools.nvforever.display.get` | `game`, `profile` | Effective INI values, shared values, supported choices, defaults, and the revision for this profile. |
+| `tools.nvforever.display.set.start` | `game`, `profile`, `revision`, `changes` | Save the supplied INI keys as defaults shared by this New Vegas instance. The values apply to the selected profile's INI at launch. |
+
+Display values are strings in NVForever's INI format, for example
+`{"borderless":"0","resolution":"1280x800;desktop","display-sync":"vsync","frame-cap":"60"}`.
+Pass the revision from `tools.nvforever.display.get` for the same profile.
+
+```json
+{"jsonrpc":"2.0","id":"launch-nvforever","method":"launch.start","params":{"game":"FalloutNV","profile":"default","target":"nvforever"}}
+```
+
+The NVForever target stages a private, read-only view using the selected profile's
+mod files and load order. It can start directly from a restored game and coexists
+with a regular New Vegas deployment. New NVForever saves remain in the selected
+profile's NVForever home. In Flatpak, the engine runs on the host and needs access
+to the configured game, staging, and linked mod paths.
+
+### Monitoring and stopping a launch
+
 `launch.start` returns both its normal job snapshot and a separate `launch`
 snapshot with an opaque `id`. A successful job means the existing router
 dispatched a process or launcher hand-off. The game lifecycle continues after
@@ -6030,7 +6059,8 @@ that job completes, so poll it separately:
 
 Launch states are `starting`, `running`, `stopping`, `stopped`, `finished`, and
 `failed`. `active` covers the first three. `stop_supported` becomes true once
-Amethyst has a scoped process identity it can stop. The snapshot also includes
+Amethyst can cancel NVForever preparation or has a scoped process identity it
+can stop. The snapshot also includes
 timestamps, a monotonic `sequence`, a structured `error`, and the newest 200
 launch log records. A launcher fallback or an immediately exiting game can
 change the launch to `failed` after the dispatch job has succeeded, so continue

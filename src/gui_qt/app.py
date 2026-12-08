@@ -13693,9 +13693,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._refresh_exe_settings_actions()
             return
         from Utils.executables.launch import detect_framework_exes, load_custom_exes
+        from Utils.bethesda import nvforever
         self._play_exe_paths = {}
         self._play_auto_exe_names = set()
         items = [game.name]
+        if nvforever.supports_game(game):
+            items.append(nvforever.LABEL)
         # The on-disk pass makes installed loaders available immediately. The
         # cached framework state also exposes an enabled-but-not-yet-deployed
         # loader: pressing Run deploys it before resolving the final path.
@@ -13703,12 +13706,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
         cached = getattr(self, "_framework_states", None)
         states = cached[1] if cached is not None and cached[0] == key else None
         for p in detect_framework_exes(game, states):
-            if p.name not in self._play_exe_paths and p.name != game.name:
+            if p.name not in items:
                 self._play_exe_paths[p.name] = p
                 self._play_auto_exe_names.add(p.name)
                 items.append(p.name)
         for p in load_custom_exes(game):
-            if p.name not in self._play_exe_paths and p.name != game.name:
+            if p.name not in items:
                 self._play_exe_paths[p.name] = p
                 items.append(p.name)
         current = game.name
@@ -13716,7 +13719,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if pdir is not None:
             from Utils.profiles.state import read_selected_exe
             saved = read_selected_exe(pdir)
-            if saved in self._play_exe_paths:
+            if saved in items:
                 current = saved
         self._play_exe_selector.set_items(
             items, current=current, item_icons=self._build_exe_icon_map(game))
@@ -13759,7 +13762,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._play_btn.setText(self.tr("■  Stop"))
             return
         game = self._gs.game
-        is_game = game is not None and label == game.name
+        is_game = game is not None and (label == game.name or self._is_nvforever_entry(label))
         self._play_btn.setText(self.tr("▶  Play") if is_game else self.tr("▶  Run"))
 
     def _on_play_exe_selected(self, label):
@@ -13771,6 +13774,11 @@ class MainWindow(QMainWindow, PluginPanelControls):
             write_selected_exe(pdir, None if is_game else label)
         self._update_play_btn_label(label)
         self._sync_play_deploy_suffix(label)
+        self._refresh_exe_settings_actions()
+
+    def _is_nvforever_entry(self, label):
+        from Utils.bethesda import nvforever
+        return label == nvforever.LABEL and nvforever.supports_game(self._gs.game)
 
     def _on_add_custom_exe(self):
         if self._gs.game is None:
@@ -14031,6 +14039,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         import threading
         from Utils.executables import launch as exe_launch
         label = self._play_exe_selector.current()
+        if self._is_nvforever_entry(label):
+            self._play_nvforever(game)
+            return
         exe_path = self._play_exe_paths.get(label)
         log_executable = exe_path
         from Utils.bethesda import skyrim_together
@@ -14240,10 +14251,73 @@ class MainWindow(QMainWindow, PluginPanelControls):
         else:
             _launch()
 
+    def _play_nvforever(self, game):
+        import threading
+        from Utils.bethesda import nvforever
+        from Utils.processes import game as game_process
+        from Utils.processes import report as launch_report
+
+        if not nvforever.installed_version(game):
+            self._open_wizard_tool_by_id(nvforever.WIZARD_ID)
+            return
+        profile_dir = self._gs.profile_dir()
+        if profile_dir is None:
+            self._notify(self.tr("Select a New Vegas profile."), "warning")
+            return
+
+        label = nvforever.LABEL
+        self._start_play_toast(self.tr("Preparing {0}…").format(label))
+        session = self._new_play_session(label)
+        session.begin_preparation()
+
+        def failed(detail):
+            session.cancel()
+            self._play_failed(launch_report.actionable(launch_report.strip_marker(detail)), entry=label)
+
+        def run():
+            with game_process.bind(session), launch_report.report(failed) as report:
+                session.attach_launch_report(report)
+                try:
+                    nvforever.launch(game, profile_dir, session, log_fn=self._play_log)
+                except Exception as exc:
+                    self._play_log(f"NVForever: {exc}")
+                    if not session.stopping:
+                        report.mark_failed(str(exc))
+                finally:
+                    if session.end_preparation():
+                        report.finish()
+                        if report.spawned and not session.finished:
+                            self._play_toast_done.emit(self.tr("{0} started").format(label), "success")
+                    elif session.stopping:
+                        self._play_toast_done.emit("", "info")
+                    session.finish_dispatch()
+
+        threading.Thread(target=run, daemon=True, name="nvforever-play").start()
+
     def _on_play_action(self, which):
         game = self._gs.game
         if game is None:
             self._append_log(f"[play] {which}: no game selected")
+            return
+        label = self._play_exe_selector.current()
+        if self._is_nvforever_entry(label) and which in ("settings", "display", "nvforever_folder", "logs"):
+            from Utils.bethesda import nvforever
+            if which == "settings":
+                self._open_wizard_tool_by_id(nvforever.WIZARD_ID)
+            elif which == "display":
+                self._open_nvforever_display(game)
+            else:
+                from Utils.environment.xdg import xdg_open
+                profile_dir = self._gs.profile_dir()
+                folder = nvforever.profile_home(profile_dir) if profile_dir else None
+                if folder is not None and which == "logs":
+                    folder /= "logs"
+                if folder is not None and folder.is_dir():
+                    xdg_open(folder, log_fn=self._append_log)
+                elif which == "logs":
+                    self._notify(self.tr("This profile has no NVForever logs yet."), "info")
+                else:
+                    self._notify(self.tr("Launch NVForever to create this profile’s NVForever folder."), "info")
             return
         if which == "folder":
             if not hasattr(game, "get_mod_staging_path"):
@@ -14293,6 +14367,16 @@ class MainWindow(QMainWindow, PluginPanelControls):
             (self.tr("MangoHud controls"), self._open_mangohud_controls),
             (self.tr("Logs"), lambda: self._on_play_action("logs")),
         ]
+        if self._is_nvforever_entry(self._play_exe_selector.current()):
+            actions = [
+                (self.tr("Install or Update NVForever"),
+                 lambda: self._on_play_action("settings"), {"enabled": not running}),
+                (self.tr("NVForever display settings…"),
+                 lambda: self._on_play_action("display"), {"enabled": not running}),
+                (self.tr("Open NVForever folder"),
+                 lambda: self._on_play_action("nvforever_folder")),
+                (self.tr("Open NVForever logs"), lambda: self._on_play_action("logs")),
+            ]
         actions.append((
             self.tr("Open application folder"),
             lambda: self._on_play_action("folder"),
@@ -14300,6 +14384,23 @@ class MainWindow(QMainWindow, PluginPanelControls):
         ))
         btn.set_actions(actions)
         btn.setEnabled(True)
+
+    def _open_nvforever_display(self, game):
+        from gui_qt.launchers.nvforever_display import NVForeverDisplayOverlay
+        from Utils.bethesda import nvforever
+
+        profile = self._gs.profile_dir()
+        if profile is None:
+            self._notify(self.tr("Select a New Vegas profile."), "warning")
+            return
+        try:
+            display = nvforever.display_state(game, profile)
+        except (OSError, ValueError) as error:
+            self._notify(self.tr("Could not read NVForever display settings. {0}").format(error), "error")
+            return
+        NVForeverDisplayOverlay(self.window(), display["settings"],
+                                lambda settings: nvforever.save_display_settings(
+                                    game, settings, profile_dir=profile, revision=display["revision"]))
 
     def _open_lsfg_controls(self):
         game = self._gs.game

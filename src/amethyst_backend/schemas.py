@@ -41,6 +41,14 @@ _ERROR = {
 
 
 def _parameter(method, name):
+    if method == 'launch.start' and name == 'target':
+        return {'enum': ['game', 'nvforever'], 'default': 'game'}
+    if method.startswith('tools.nvforever.') and name == 'include_prereleases':
+        return {'type': 'boolean', 'default': True}
+    if method == 'tools.nvforever.display.set.start' and name == 'changes':
+        from Utils.bethesda.nvforever import DISPLAY_DEFAULTS
+        return {'type': 'object', 'minProperties': 1, 'additionalProperties': False,
+                'properties': {key: {'type': 'string'} for key in DISPLAY_DEFAULTS}}
     if name == 'interactive':
         return {'type': 'boolean', 'default': False}
     if method == 'games.install_rules.set.start':
@@ -228,6 +236,9 @@ def _result(method):
         if method == 'nexus.download.manual.start':
             schema['required'].append('browser_url')
             schema['properties']['browser_url'] = {'type': 'string', 'format': 'uri'}
+        if method == 'launch.start':
+            schema['required'].append('launch')
+            schema['properties']['launch'] = {'type': 'object'}
     elif method == 'jobs.list':
         schema.update(required=['jobs'], properties={'jobs': {'type': 'array', 'items': {'$ref': '#/$defs/job'}}},
                       **{'$defs': {'job': deepcopy(_JOB)}})
@@ -281,6 +292,8 @@ def _result(method):
             'manager_plugins.metadata.get': {'game': 'object', 'profile': 'string', 'plugin_id': 'string',
                                              'revision': 'string', 'metadata': ['object', 'null'], 'mods': 'object'},
             'launch.active.list': {'launches': 'array'},
+            'tools.nvforever.get': {'game': 'object', 'profile': 'string', 'nvforever': 'object'},
+            'tools.nvforever.display.get': {'game': 'object', 'profile': 'string', 'display': 'object'},
         }.get(method, {})
         if roots:
             schema.update(required=list(roots), properties={key: {'type': value} for key, value in roots.items()})

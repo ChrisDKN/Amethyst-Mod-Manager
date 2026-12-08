@@ -101,15 +101,15 @@ def tree_identity(root, checkpoint=lambda: None):
 
 @contextmanager
 def prepare_payload(archive, *, log_fn=lambda _m: None, checkpoint=lambda: None,
-                    strip_top_dir=True):
+                    strip_top_dir=True, cancel=None, work_dir=None):
     from Utils.wizards.archives import _strip_single_top_dir, extract_to_dir
 
     archive = Path(archive)
     identity = archive_token(archive)
     checkpoint()
-    with tempfile.TemporaryDirectory(prefix="amethyst-tool-payload-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="amethyst-tool-payload-", dir=work_dir) as temporary:
         directory = Path(temporary)
-        extract_to_dir(archive, directory, log_fn=log_fn)
+        extract_to_dir(archive, directory, log_fn=log_fn, cancel=cancel)
         checkpoint()
         files = []
         for current, directories, names in os.walk(directory, followlinks=False):

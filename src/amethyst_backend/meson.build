@@ -49,6 +49,7 @@ py.install_sources(
   'nexus.py',
   'nexus_manual.py',
   'nexus_actions.py',
+  'nvforever.py',
   'patch4gb.py',
   'plugin_userlist.py',
   'plugin_downloads.py',

@@ -35,6 +35,7 @@ py.install_sources(
   'new_california_view.py',
   'nif_viewer_view.py',
   'npc_viewer_view.py',
+  'nvforever_view.py',
   'oblivion_4gb_view.py',
   'pandora_view.py',
   'pgpatcher_view.py',

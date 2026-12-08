@@ -107,7 +107,7 @@ class LaunchManager:
         self._session: Any = None
 
     def reserve(
-        self, game: dict[str, str], profile: str,
+        self, game: dict[str, str], profile: str, *, target: str = "game",
     ) -> dict[str, Any]:
         with self._lock:
             if (self._launch is not None
@@ -116,7 +116,7 @@ class LaunchManager:
             launch_id = uuid.uuid4().hex
             from Utils.processes.game import LaunchSession
             session = LaunchSession(
-                game.get("name") or game.get("id") or "game",
+                "NVForever" if target == "nvforever" else game.get("name") or game.get("id") or "game",
                 log_fn=lambda message: self.log(launch_id, message),
             )
             session.set_state_callback(
@@ -126,6 +126,7 @@ class LaunchManager:
                 "state": "starting",
                 "game": dict(game),
                 "profile": profile,
+                "target": target,
                 "created_at": _utc_now(),
                 "started_at": None,
                 "dispatched_at": None,
@@ -207,8 +208,7 @@ class LaunchManager:
         with self._lock:
             launch = self._require_locked(launch_id)
             session = self._session
-            if (launch["state"] != "running" or session is None
-                    or not session.active):
+            if not self._can_stop_locked(launch):
                 raise LaunchNotStoppable(launch_id)
             launch["state"] = "stopping"
             launch["sequence"] += 1
@@ -227,7 +227,8 @@ class LaunchManager:
     def close(self) -> None:
         with self._lock:
             session, self._session = self._session, None
-        if session is not None:
+            native = self._launch is not None and self._launch["target"] == "nvforever"
+        if session is not None and not (native and session.active):
             session.cancel()
 
     def _state_changed(self, launch_id: str, active: bool) -> None:
@@ -236,7 +237,9 @@ class LaunchManager:
                 return
             state = self._launch["state"]
             if active:
-                if state == "starting":
+                native_preparation = (self._launch["target"] == "nvforever"
+                                      and self._session is not None and self._session.preparing)
+                if state == "starting" and not native_preparation:
                     self._launch["state"] = "running"
                     self._launch["started_at"] = _utc_now()
                     self._launch["sequence"] += 1
@@ -253,6 +256,12 @@ class LaunchManager:
             raise LaunchNotFound(launch_id)
         return self._launch
 
+    def _can_stop_locked(self, launch):
+        session = self._session
+        return bool(session is not None and session.active and (
+            launch["state"] == "running" or (launch["target"] == "nvforever"
+                                              and launch["state"] == "starting" and session.preparing)))
+
     def _snapshot_locked(self) -> dict[str, Any]:
         assert self._launch is not None
         state = self._launch["state"]
@@ -261,6 +270,7 @@ class LaunchManager:
             "state": state,
             "game": dict(self._launch["game"]),
             "profile": self._launch["profile"],
+            "target": self._launch["target"],
             "created_at": self._launch["created_at"],
             "started_at": self._launch["started_at"],
             "dispatched_at": self._launch["dispatched_at"],
@@ -269,9 +279,7 @@ class LaunchManager:
                 dict(self._launch["error"])
                 if self._launch["error"] is not None else None),
             "active": state in _ACTIVE_STATES,
-            "stop_supported": bool(
-                state == "running" and self._session is not None
-                and self._session.active),
+            "stop_supported": self._can_stop_locked(self._launch),
             "sequence": self._launch["sequence"],
             "logs": [dict(item) for item in self._launch["logs"]],
         }
@@ -284,6 +292,7 @@ def launch_runner(
     manager: LaunchManager,
     *,
     check_cancelled: Callable = lambda: None,
+    target: str = "game",
 ) -> Callable:
     def run(log: Callable, progress: Callable) -> dict[str, Any]:
         session = manager.session(launch_id)
@@ -303,44 +312,44 @@ def launch_runner(
         previous_profile = getattr(game, "_active_profile_dir", None)
         try:
             check_cancelled()
-            from Utils.operations import acquire_game_operation
-            lease = acquire_game_operation(
-                game, "launch", owner=f"headless:{launch_id}")
-            lease.acquire()
-            from Utils.operations import _lock_dir
-            from Utils.processes.leases import save_launch
-            directory = _lock_dir()
-            record = directory / f"launch-{launch_id}.json"
-            session.set_identity_callback(lambda identity: save_launch(
-                directory, launch_id, game, lease.resources, identity))
+            if target == "game":
+                from Utils.operations import _lock_dir, acquire_game_operation
+                from Utils.processes.leases import save_launch
+                lease = acquire_game_operation(
+                    game, "launch", owner=f"headless:{launch_id}")
+                lease.acquire()
+                directory = _lock_dir()
+                record = directory / f"launch-{launch_id}.json"
+                session.set_identity_callback(lambda identity: save_launch(
+                    directory, launch_id, game, lease.resources, identity))
 
-            game.set_active_profile_dir(profile_dir)
-            profile_changed = True
-            loaded = game.load_paths()
-            if not loaded or not game.is_configured():
-                raise JobError(
-                    "launch_failed",
-                    "The selected profile does not have a usable game path.",
-                    {"launch_id": launch_id, "profile": profile_dir.name},
-                )
-            if not bool(game.get_deploy_active()):
-                raise JobError(
-                    "launch_requires_deployment",
-                    "Deploy the selected profile before launching it.",
-                    {"launch_id": launch_id, "profile": profile_dir.name},
-                )
-            deployed = str(game.get_last_deployed_profile() or "default")
-            if deployed != profile_dir.name:
-                raise JobError(
-                    "launch_profile_mismatch",
-                    f"Profile '{deployed}' is deployed, not "
-                    f"'{profile_dir.name}'.",
-                    {
-                        "launch_id": launch_id,
-                        "profile": profile_dir.name,
-                        "deployed_profile": deployed,
-                    },
-                )
+                game.set_active_profile_dir(profile_dir)
+                profile_changed = True
+                loaded = game.load_paths()
+                if not loaded or not game.is_configured():
+                    raise JobError(
+                        "launch_failed",
+                        "The selected profile does not have a usable game path.",
+                        {"launch_id": launch_id, "profile": profile_dir.name},
+                    )
+                if not bool(game.get_deploy_active()):
+                    raise JobError(
+                        "launch_requires_deployment",
+                        "Deploy the selected profile before launching it.",
+                        {"launch_id": launch_id, "profile": profile_dir.name},
+                    )
+                deployed = str(game.get_last_deployed_profile() or "default")
+                if deployed != profile_dir.name:
+                    raise JobError(
+                        "launch_profile_mismatch",
+                        f"Profile '{deployed}' is deployed, not "
+                        f"'{profile_dir.name}'.",
+                        {
+                            "launch_id": launch_id,
+                            "profile": profile_dir.name,
+                            "deployed_profile": deployed,
+                        },
+                    )
 
             progress(1, 2, "dispatch_launch")
             failures: list[str] = []
@@ -359,10 +368,24 @@ def launch_runner(
             from Utils.processes import game as game_process
             from Utils.processes import report as launch_report
             with game_process.bind(session), capture(
-                    game, label=game.name, log_fn=launch_log) as log:
+                    game, label=session.label, log_fn=launch_log) as captured_log:
                 with launch_report.report(failed) as report:
                     check_cancelled()
-                    launch_game(game, log_fn=log)
+                    if target == "nvforever":
+                        from Utils.bethesda import nvforever
+                        from Utils.operations import OperationCancelled
+                        session.attach_launch_report(report)
+                        session.begin_preparation()
+                        try:
+                            nvforever.launch(game, profile_dir, session, launch_id=launch_id, log_fn=captured_log)
+                        except OperationCancelled as exc:
+                            raise JobCancelled(str(exc)) from exc
+                        finally:
+                            prepared = session.end_preparation()
+                        if not prepared and manager.get(launch_id)["state"] in {"stopping", "stopped"}:
+                            raise JobCancelled("NVForever launch cancelled.")
+                    else:
+                        launch_game(game, log_fn=captured_log)
                     report.finish()
 
             if failures:
@@ -389,6 +412,8 @@ def launch_runner(
         except Exception as exc:
             from Utils.operations import OperationBusy
             if isinstance(exc, JobCancelled):
+                if target == "nvforever" and manager.get(launch_id)["state"] in {"stopping", "stopped"}:
+                    raise
                 session.cancel()
                 manager.fail(launch_id, "launch_cancelled", str(exc))
                 raise
@@ -407,7 +432,8 @@ def launch_runner(
             )
             raise JobError(
                 "launch_failed",
-                "The game could not be launched.",
+                (str(exc) or "NVForever could not be launched.") if target == "nvforever"
+                else "The game could not be launched.",
                 {"launch_id": launch_id, "exception": type(exc).__name__},
             ) from exc
         finally:

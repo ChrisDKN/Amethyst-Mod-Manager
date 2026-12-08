@@ -223,6 +223,8 @@ REGISTRY: dict[str, QtWizardSpec] = {
         QtWizardSpec(_simple("wizards_qt.modio_settings_view", "ModioSettingsView")),
     "wizards.fnv_4gb_patch.Fnv4GbPatchWizard":
         QtWizardSpec(_simple("wizards_qt.fnv_4gb_view", "Fnv4GbView")),
+    "wizards.nvforever.NVForeverWizard":
+        QtWizardSpec(_simple("wizards_qt.nvforever_view", "NVForeverView")),
     "wizards.oblivion_4gb_patch.Oblivion4GbPatchWizard":
         QtWizardSpec(_simple("wizards_qt.oblivion_4gb_view",
                              "Oblivion4GbView")),

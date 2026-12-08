@@ -7,6 +7,7 @@ py.install_sources(
   'lsfg.py',
   'logs.py',
   'mangohud.py',
+  'nvforever_display.py',
   'settings.py',
   'provider_settings.py',
   'staging_exe_picker.py',

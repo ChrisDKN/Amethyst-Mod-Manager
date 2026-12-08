@@ -30,6 +30,13 @@ class Fallout_NV(BethesdaBase):
     def wizard_tools(self) -> list[WizardTool]:
         return self._base_wizard_tools() + [
             WizardTool(
+                id="nvforever",
+                label="Install or Update NVForever",
+                description="Download or import the native NVForever engine for New Vegas.",
+                dialog_class_path="wizards.nvforever.NVForeverWizard",
+                category="Setup and Installers",
+            ),
+            WizardTool(
                 id="install_se_fonv",
                 label="Install Script Extender (xNVSE)",
                 description="Download and install xNVSE into the game folder.",

@@ -215,7 +215,7 @@ def find_archive(directory: Path, keywords: list[str]) -> Path | None:
 # Extract
 # ---------------------------------------------------------------------------
 
-def extract_to_dir(archive: Path, dest: Path, log_fn=None) -> None:
+def extract_to_dir(archive: Path, dest: Path, log_fn=None, *, cancel=None) -> None:
     """Extract into private staging before merging verified output into dest."""
     from Utils.mods.install import _extract_archive, _normalise_extracted_tree
     archive, dest = Path(archive), Path(dest)
@@ -231,7 +231,8 @@ def extract_to_dir(archive: Path, dest: Path, log_fn=None) -> None:
             _normalise_extracted_tree(stage, log)
         else:
             errors = []
-            if not _extract_archive(str(archive), str(stage), log, error_sink=errors):
+            if not _extract_archive(str(archive), str(stage), log, cancel=cancel,
+                                    error_sink=errors):
                 raise RuntimeError(f"Cannot extract {archive.name}: {'; '.join(errors)}")
         original_mode = dest.stat().st_mode & 0o7777 if dest.exists() else None
         try:

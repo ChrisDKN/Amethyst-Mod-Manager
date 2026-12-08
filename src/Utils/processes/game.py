@@ -233,9 +233,13 @@ class LaunchSession:
 
     def end_preparation(self) -> bool:
         with self._lock:
+            stop_spawned = (self._preparing and not self._finished
+                            and self._stop_started and bool(self._roots))
             self._preparing = False
             cancelled = self._finished or self._stop_started
-        if cancelled:
+        if stop_spawned:
+            self._start_stop_worker()
+        elif cancelled:
             self._finish(cancelled=True)
         return not cancelled
 
@@ -429,10 +433,13 @@ class LaunchSession:
                 pass
         if preparing:
             return True
+        self._start_stop_worker()
+        return True
+
+    def _start_stop_worker(self) -> None:
         threading.Thread(
             target=self._stop_worker, daemon=True,
             name=f"game-stop-{self.token[:8]}").start()
-        return True
 
     def _stop_worker(self) -> None:
         self._log(f"Stop: terminating {self.label} …")

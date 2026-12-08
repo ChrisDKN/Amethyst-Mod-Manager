@@ -11,6 +11,10 @@ from .jobs import JobError
 
 
 _RELATED_METHODS = {
+    "wizards.nvforever.NVForeverWizard": (
+        "tools.nvforever.get", "tools.nvforever.releases.start", "tools.nvforever.install.start",
+        "tools.nvforever.display.get", "tools.nvforever.display.set.start",
+        "launch.start", "launch.get", "launch.stop"),
     "wizards.bethesda_synthesis.SynthesisWizard": (
         "tools.synthesis.acquire.start", "tools.synthesis.inspect.start", "tools.synthesis.install.start",
         "tools.synthesis.prefix.plan.start", "tools.synthesis.prefix.setup.start"),
@@ -140,6 +144,9 @@ def _catalogue(game, profile):
         if tool.dialog_class_path == "wizards.sdv_smapi.SmapiWizard":
             from .smapi import source_choice
             row["smapi"] = {**source_choice(), "install_modes": ["game", "root", "mod"]}
+        if tool.dialog_class_path == "wizards.nvforever.NVForeverWizard":
+            from Utils.bethesda.nvforever import supports_game
+            row["headless"]["workflow_available"] = supports_game(selected)
         if tool.dialog_class_path == WRYE_CLASS:
             row["wrye_bash"] = wrye_options()
             row["headless"]["workflow_available"] = True
