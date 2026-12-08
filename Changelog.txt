@@ -1,8 +1,11 @@
 - v2.6.5
 ## Game Support
-- Added Pathfinder: Kingmaker, Pathfinder: Wrath of the Righteous and Warhammer 40,000: Rogue Trader
+- Added Pathfinder: Kingmaker (#831)
+- Added Pathfinder: Wrath of the Righteous (#831) 
+- Added Warhammer 40,000: Rogue Trader (#831)
 - Added Cult of the Lamb
 - Added Coral Island
+- Added Dressmaker
 ## Additions
 - Added an option to delete staged mods, profiles, and other instance data when removing a game instance.
 - Added an option to use the primary display's resolution by default for new Wabbajack installations. (#848)
