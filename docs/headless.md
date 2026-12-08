@@ -1468,12 +1468,25 @@ handlers. Read `games.custom.schema.get` for the field schema.
 Supply the full definition when saving. Preserve fields outside the requested
 edit. Only `name` and `exe_name` are required when creating; `game_id` is derived
 from the name if omitted. `deploy_type` is `standard`, `root`, or `ue5`.
-`mod_data_path` selects the target subdirectory. The schema describes every
-editor field, including optional arrays and dictionaries. Additional JSON
+`mod_data_path` selects the mods folder for standard deployment or the project
+subfolder for UE5. Root deployment targets the game root. The schema describes
+every editor field, including optional arrays and dictionaries. Additional JSON
 metadata is retained. Paths inside definitions are relative; absolute paths and
 parent traversal are rejected. Installation paths belong in
 `games.configure.start`, which can be called immediately after the definition
 job succeeds. Creating a definition does not configure or deploy the game.
+
+| Optional field | Meaning |
+| --- | --- |
+| `install_required_paths` | Array of files or directories relative to the installation selected during setup. All must exist for the installation to match. |
+| `default_launch_args` | Array of argument tokens, such as `["--mode", "Custom Game"]`. Keep an argument containing spaces in a single array entry. |
+| `preferred_launch_exe` | Game-relative alternate executable to prefer for Play when present. |
+| `framework_launch_exes` | Map of Run menu labels to game-relative executable paths. |
+| `mod_data_root` | With `deploy_type` set to `standard`, resolve `mod_data_path` from the installation (`game`, default) or the configured Wine/Proton prefix (`prefix`). Prefix deployments use physical deployment and require a subfolder inside the prefix. |
+| `mod_data_created_on_deploy` | Allow the mod folder to be absent at setup. Standard deployment creates it when needed. |
+
+See the [BaseGame property reference](manager-plugins.md#basegame-property-reference)
+for the settings available to Python game handlers.
 
 For edits, read `games.custom.get` and pass `game` to both save calls. Keep the
 existing `game_id`. Use the plan's normalized definition and revision in the

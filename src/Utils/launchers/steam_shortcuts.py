@@ -291,7 +291,7 @@ def build_installed_exe_index() -> "list[list[str]]":
 
 
 def find_shortcut_game_info_by_exe(
-    exe_name: str,
+    exe_name: str, *, accept_install=None,
 ) -> "tuple[Path, Path | None, str] | None":
     """Non-Steam-shortcut detection keyed by the handler's executable name.
 
@@ -311,7 +311,7 @@ def find_shortcut_game_info_by_exe(
         if not _stored_exe_matches(shortcut.exe, rel_parts):
             continue
         game_root = _game_root_from_exe(Path(shortcut.exe), exe_name)
-        if game_root is None:
+        if game_root is None or (accept_install is not None and not accept_install(game_root)):
             continue
         return (game_root, find_prefix(str(shortcut.appid)), str(shortcut.appid))
     return None

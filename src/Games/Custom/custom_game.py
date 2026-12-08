@@ -69,9 +69,8 @@ from Utils.deployment import (
     restore_filemap_from_root,
 )
 from Utils.mods.modlist import read_modlist
-from Utils.config_paths import get_profiles_dir, get_custom_game_images_dir
-
-_PROFILES_DIR = get_profiles_dir()
+from Utils.config_paths import get_custom_game_images_dir
+from Utils.games.custom_definitions import relative_path
 
 
 # ---------------------------------------------------------------------------
@@ -423,7 +422,44 @@ def _make_game_id(name: str) -> str:
 # Standard-deploy custom game
 # ---------------------------------------------------------------------------
 
-class StandardCustomGame(ProfileVFSGameMixin, BaseGame):
+class _CustomGameOptions:
+    @property
+    def default_launch_args(self) -> list[str]:
+        args = self._defn.get("default_launch_args", [])
+        if isinstance(args, list):
+            return [arg for arg in args if isinstance(arg, str) and "\x00" not in arg]
+        return []
+
+    @property
+    def preferred_launch_exe(self) -> str:
+        return self._relative_launch_path(self._defn.get("preferred_launch_exe", ""))
+
+    @property
+    def framework_launch_exes(self) -> dict[str, str]:
+        launchers = self._defn.get("framework_launch_exes", {})
+        if not isinstance(launchers, dict):
+            return {}
+        return {label: path for label, value in launchers.items()
+                if label and (path := self._relative_launch_path(value))}
+
+    @staticmethod
+    def _relative_launch_path(value) -> str:
+        try:
+            return relative_path(value) if isinstance(value, str) else ""
+        except ValueError:
+            return ""
+
+    @property
+    def install_required_paths(self) -> tuple[str, ...]:
+        paths = self._defn.get("install_required_paths", [])
+        return tuple(paths) if isinstance(paths, list) else ()
+
+    @property
+    def mod_data_created_on_deploy(self) -> bool:
+        return self._defn.get("mod_data_created_on_deploy") is True
+
+
+class StandardCustomGame(_CustomGameOptions, ProfileVFSGameMixin, BaseGame):
     """Custom game that deploys mods into a single subdirectory ('standard' mode)."""
 
     profile_overridable_settings = (
@@ -618,21 +654,33 @@ class StandardCustomGame(ProfileVFSGameMixin, BaseGame):
     # Paths
     # ------------------------------------------------------------------
 
-    def get_game_path(self) -> Path | None:
-        return self._game_path
+    @property
+    def mod_data_path(self) -> str:
+        path = self._defn.get("mod_data_path", "")
+        if self.mod_data_root == "prefix":
+            return path if isinstance(path, str) else ""
+        return path.strip("/\\").replace("\\", "/")
 
-    def get_mod_data_path(self) -> Path | None:
-        if self._game_path is None:
-            return None
-        rel = self._defn.get("mod_data_path", "").strip("/\\").replace("\\", "/")
-        if rel:
-            return self._game_path / rel
-        return self._game_path
+    @property
+    def mod_data_root(self) -> str:
+        return self._defn.get("mod_data_root", "game")
+
+    @property
+    def supports_profile_vfs(self) -> bool:
+        return self.mod_data_root != "prefix"
+
+    @property
+    def supports_vfs_deploy(self) -> bool:
+        return self.supports_profile_vfs
+
+    @property
+    def vfs_enabled(self) -> bool:
+        return self.supports_profile_vfs and super().vfs_enabled
 
     def runtime_snapshot_exclude_dirs(self) -> set[str] | None:
         # Exclude the configured deploy subfolder. No subfolder = deploy target
         # is the game root, so there is nothing to snapshot around - None.
-        rel = self._defn.get("mod_data_path", "").strip("/\\").replace("\\", "/")
+        rel = self.mod_data_path if self.mod_data_root == "game" else ""
         if not rel:
             return None
         top = rel.split("/")[0]
@@ -645,11 +693,6 @@ class StandardCustomGame(ProfileVFSGameMixin, BaseGame):
         from Utils.executables.launch import resolve_game_exe
         executable = resolve_game_exe(self) or Path(self.exe_name)
         return executable.suffix.lower() not in (".exe", ".bat")
-
-    def get_mod_staging_path(self) -> Path:
-        if self._staging_path is not None:
-            return self._staging_path / "mods"
-        return _PROFILES_DIR / self.name / "mods"
 
     # ------------------------------------------------------------------
     # Persistence
@@ -679,18 +722,25 @@ class StandardCustomGame(ProfileVFSGameMixin, BaseGame):
     # Deployment
     # ------------------------------------------------------------------
 
+    def _deploy_data_directory(self) -> Path:
+        data_dir = self.get_mod_data_path()
+        if data_dir is None:
+            raise RuntimeError("Mod data path could not be resolved.")
+        if (self.mod_data_root == "prefix"
+                and data_dir.with_name(data_dir.name + "_Core").is_symlink()):
+            raise RuntimeError(f"The mod data backup directory is a symbolic link: {data_dir}_Core")
+        return data_dir
+
     def deploy(self, log_fn=None, mode: LinkMode = LinkMode.HARDLINK,
                profile: str = "default", progress_fn=None) -> None:
         _log = log_fn or (lambda _: None)
         if self._game_path is None:
             raise RuntimeError("Game path is not configured.")
 
-        data_dir = self.get_mod_data_path()
+        data_dir = self._deploy_data_directory()
         filemap  = self.get_effective_filemap_path()
         staging  = self.get_effective_mod_staging_path()
 
-        if data_dir is None:
-            raise RuntimeError("Mod data path could not be resolved.")
         from Utils.filegraph.deploy import input_ready
         if not input_ready():
             raise RuntimeError(f"filemap.txt not found: {filemap}\nRun 'Build Filemap' before deploying.")
@@ -719,6 +769,8 @@ class StandardCustomGame(ProfileVFSGameMixin, BaseGame):
 
         custom_rules = self.effective_custom_routing_rules
         custom_exclude: set[str] = set()
+        if self.mod_data_root == "prefix":
+            move_to_core(data_dir, log_fn=_log)
         if custom_rules:
             _log("Step 1: Routing files via custom rules ...")
             custom_exclude = deploy_custom_rules(
@@ -733,10 +785,9 @@ class StandardCustomGame(ProfileVFSGameMixin, BaseGame):
                 prefix_root=self.get_prefix_path(),
             )
 
-            _log(f"Step 2: Moving {data_dir.name}/ → {data_dir.name}_Core/ ...")
-        else:
-            _log(f"Step 1: Moving {data_dir.name}/ → {data_dir.name}_Core/ ...")
-        move_to_core(data_dir, log_fn=_log)
+        if self.mod_data_root != "prefix":
+            _log(f"Step {2 if custom_rules else 1}: Moving {data_dir.name}/ → {data_dir.name}_Core/ ...")
+            move_to_core(data_dir, log_fn=_log)
         _log(f"  Backed up existing files → {data_dir.name}_Core/.")
 
         _log(f"{'Step 3' if custom_rules else 'Step 2'}: Transferring mod files into {data_dir.name}/ ({mode.name}) ...")
@@ -767,9 +818,7 @@ class StandardCustomGame(ProfileVFSGameMixin, BaseGame):
         _log = log_fn or (lambda _: None)
         if self._game_path is None:
             raise RuntimeError("Game path is not configured.")
-        data_dir = self.get_mod_data_path()
-        if data_dir is None:
-            raise RuntimeError("Mod data path could not be resolved.")
+        data_dir = self._deploy_data_directory()
         _profile_dir = self._active_profile_dir
         _entries = read_modlist(_profile_dir / "modlist.txt") if _profile_dir else []
         cleanup_custom_deploy_dirs(_profile_dir, _entries, log_fn=_log, game=self)
@@ -794,8 +843,8 @@ class StandardCustomGame(ProfileVFSGameMixin, BaseGame):
             _log("Restore: a physical deployment also remains; restoring it now ...")
 
         _log(f"Restore: clearing {data_dir.name}/ and moving {data_dir.name}_Core/ back ...")
-        _data_rel = self._defn.get("mod_data_path", "").strip("/\\")
-        _prefix = _data_rel.replace("\\", "/").lower() + "/" if _data_rel else ""
+        _data_rel = self.mod_data_path.replace("\\", "/").strip("/")
+        _prefix = _data_rel.lower() + "/" if _data_rel else ""
         restored = restore_data_core(
             data_dir,
             overwrite_dir=self.get_effective_overwrite_path(),
@@ -819,6 +868,8 @@ class StandardCustomGame(ProfileVFSGameMixin, BaseGame):
 
 class RootCustomGame(StandardCustomGame):
     """Custom game that deploys mods directly to the game root ('root' mode)."""
+
+    mod_data_root = "game"
 
     def get_mod_data_path(self) -> Path | None:
         """Root deploy: the 'data' path is the game root itself."""
@@ -933,7 +984,7 @@ class RootCustomGame(StandardCustomGame):
 # UE5-deploy custom game
 # ---------------------------------------------------------------------------
 
-class Ue5CustomGame(UE5Game):
+class Ue5CustomGame(_CustomGameOptions, UE5Game):
     """Custom game that uses the UE5 manifest deploy ('ue5' mode).
 
     No routing rules are defined, so every file goes to the game root and is

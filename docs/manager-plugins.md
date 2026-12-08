@@ -2604,6 +2604,9 @@ Disabling or removing a plugin removes its games from discovery after restart;
 saved paths, profiles and mods are retained. JSON `games.custom.*` APIs remain
 available for definitions that do not need Python behaviour.
 
+See the [BaseGame property reference](#basegame-property-reference) for the
+options available to Python game handlers.
+
 Handlers can override `BaseGame.conflict_detection_ignore_filenames` with a set
 of case-insensitive filename globs, or set the same JSON field to an array in a
 custom definition. Matching destination filenames still deploy with normal
@@ -2634,6 +2637,118 @@ These handler classes use Amethyst's Python game API, which may change between
 manager versions. Set `min_manager_version` and validate the packaged plugin
 against the manager versions you support. Modules execute as trusted Python with
 the manager's privileges, like other executable plugin contributions.
+
+### BaseGame property reference
+
+The [BaseGame implementation](../src/Games/base_game.py) gives the complete
+defaults and types. Set a class attribute for a fixed handler value or use a
+property when the value depends on the installation or profile. `name`,
+`game_id`, and `exe_name` are required. Start with `StandardCustomGame`,
+`RootCustomGame`, `UE5Game`, or a framework-specific base to reuse its deploy
+and restore methods.
+
+#### Identity and install detection
+
+| Property | Meaning |
+| --- | --- |
+| `name`, `game_id` | Display and configuration name, and stable filesystem-safe ID. |
+| `exe_name`, `exe_name_alts` | Primary executable and alternate executable paths relative to the installation. |
+| `install_required_paths` | Additional relative files or directories that must all exist in the selected installation folder. Matches are case-insensitive. |
+| `auto_drive_scan` | Fall back to scanning mounted drives after launcher detection fails. |
+| `steam_id`, `alt_steam_ids` | Primary Steam App ID and additional IDs for other editions. Use strings. |
+| `heroic_app_names` | Heroic library identifiers. An empty list falls back to executable matching. Built-in IDs are stored in `Games/heroic_appnames.py`. |
+| `nexus_game_domain`, `additional_nexus_domains` | Primary Nexus Mods domain and other compatible domains. |
+| `nexus_game_domains` | Combined Nexus Mods domains. Derived from the two properties above. |
+| `thunderstore_community`, `hexium_community` | Community slugs for their respective providers. |
+| `collections_disabled` | Hide Collections and decline incoming collection links for this handler. |
+| `instance_id`, `handler_name`, `is_instance` | Instance identifier, handler name and instance state managed by Amethyst. |
+| `supports_game_instances` | Advertise support for separate installations and profiles under this handler. Plugin handlers must also implement `get_instance_write_targets()`. |
+
+#### Paths and deployment
+
+`get_game_path()` returns the configured installation by default.
+`get_mod_staging_path()` returns `mods/` under the configured staging root or
+the legacy default for that game. `get_mod_data_path()` resolves `mod_data_path`
+against `mod_data_root`. Override these methods for layouts that need custom
+resolution.
+
+| Property | Meaning |
+| --- | --- |
+| `mod_data_path` | Primary mod directory relative to `mod_data_root`. Use `""` for the game root or `None` when there is no primary directory. |
+| `mod_data_root` | Base for `mod_data_path`. Use `"game"` (default) or `"prefix"` for an existing Wine/Proton prefix. Prefix deployment requires a subfolder, such as `drive_c/users/steamuser/AppData/Roaming/MyGame/Mods`. |
+| `mod_data_created_on_deploy` | Allow the primary mod directory to be absent during setup. The deployment method creates it when needed. |
+| `game_data_subpath_override` | Filemap subpath to recognise for root mods when the actual mod directory is outside the game. |
+| `root_folder_deploy_enabled` | Enable installation-root deployment from the profile's `Root_Folder`. |
+| `default_deploy_mode` | Recommended method shown in configuration, such as `"symlink"` or `"hardlink"`. |
+| `deploy_mode_supports_copy`, `deploy_mode_fallback` | Enable copy mode and choose the `LinkMode` used when a saved mode needs a fallback. |
+| `supports_incremental_deploy` | Opt into incremental redeployment for handlers with a compatible standard deployment sequence. |
+| `supports_vfs_deploy`, `vfs_deploy_label` | Advertise a virtual filesystem deployment mode and set its label. |
+| `supports_profile_vfs`, `vfs_launch_enabled`, `virtualizes_game_root` | Profile VFS support and active launch state. Usually supplied by `ProfileVFSGameMixin`. |
+| `vfs_bind_launch_at_game_root` | Bind the VFS view over the real install path for launch when the game needs that exact path. |
+| `vfs_deploy_active` | Whether the supported VFS deployment mode is enabled. |
+| `restore_before_deploy`, `restore_on_close_eligible` | Restore an active deployment before redeploying, and participate in the restore-on-close setting. |
+| `deploy_launch_pending` | Runtime flag set when deployment will immediately be followed by launch. |
+| `probe_stub_dirs` | Empty game-relative directories to create for engine lookups. |
+| `case_alias_dirs`, `case_alias_links_default`, `case_alias_links` | Directories that need case-variant aliases, their default setting and the user's saved setting. |
+| `auto_deploy`, `archive_invalidation` | Saved settings for automatic deployment after a filemap rebuild and Bethesda archive invalidation. |
+
+#### Mod installation, routing, and conflicts
+
+| Property | Meaning |
+| --- | --- |
+| `mod_folder_strip_prefixes`, `mod_folder_strip_prefixes_post` | Leading folders to unwrap before and after installer root validation. |
+| `mod_required_top_level_folders`, `mod_required_file_types` | Folder and file-type signals that identify a valid mod layout. |
+| `mod_auto_strip_until_required`, `mod_install_as_is_if_no_match` | Strip wrapper folders until a recognised layout appears, and optionally keep the original layout if no match is found. |
+| `mod_install_prefix`, `mod_install_extensions` | Path to prepend on install and an optional extension filter for that prefix. |
+| `mod_staging_requires_subdir` | Stage flat mod contents inside a named subfolder. |
+| `mod_staging_wrap_signals`, `mod_staging_wrap_dir_names`, `mod_staging_already_structured_markers` | Filenames, extensions, and folders that trigger wrapping, and markers that recognise already-structured mods. |
+| `mod_supports_bundles`, `supports_bain` | Enable detection of bundled mods or Wrye Bash BAIN installer layouts. |
+| `additional_install_logic` | Callables that run game-specific steps after installation. |
+| `custom_install_rules`, `custom_routing_rules` | Handler defaults for staging and deployment rules. |
+| `effective_custom_install_rules`, `effective_custom_routing_rules` | Rules after applying user overrides. Deployment and installation should consume these. |
+| `vortex_mod_types` | Map supported Vortex installer mod types to Amethyst destinations. |
+| `mod_root_deploy_folders` | Legacy root-deploy folder list. Use `custom_routing_rules` for new handlers. |
+| `mod_deploy_path_remap` | Replace destination prefixes while keeping the staged source path. |
+| `restore_whitelist` | Runtime files or directories to preserve in place during restore. |
+| `conflict_ignore_filenames`, `conflict_ignore_foldernames` | Exclude matching files or folders from deployment. |
+| `conflict_detection_ignore_filenames`, `conflict_detection_ignore_foldernames` | Deploy matching paths and hide their conflicts. |
+| `excluded_loose_filenames` | Exclude matching files only at the root of a staged mod. |
+| `filemap_exclude_dirs`, `filemap_exclude_unknown_top_level` | Exclude named staging directories or restrict top-level paths to the recognised layout. |
+| `normalize_folder_case`, `filemap_casing`, `filemap_casing_pins` | Merge case variants, select a casing strategy, and give paths an exact spelling where needed. |
+| `archive_extensions`, `archive_plugin_ordering` | Recognised archive extensions and whether plugin order affects archive priority. |
+| `filemap_conflict_key_fn`, `pak_uuid_conflicts`, `pak_hash_extension_remap` | Supply a custom conflict key, match PAKs by internal UUID, or remap extensions for PAK hashing. |
+
+#### Launch, frameworks, and Wine
+
+| Property | Meaning |
+| --- | --- |
+| `preferred_launch_exe`, `preferred_launch_requires_direct` | Prefer an alternate executable for Play when present, with optional direct launch. |
+| `direct_play_exe`, `direct_play_requires_direct`, `direct_launch_exes` | Specify a direct Play executable, require direct launch, or recognise additional executables that start the game. |
+| `default_launch_args` | Default argument tokens for launch routes that can pass arguments. Override `default_launch_args_for_exe()` for per-executable behaviour. |
+| `frameworks` | Framework display names mapped to detection files relative to the game root. A list of alternative files can satisfy one framework. |
+| `framework_launch_exes` | Framework labels and game-relative executable paths for the Run menu. |
+| `launch_toggles`, `play_button_callback` | Game-specific checkboxes in Launch settings and an optional custom Play action. |
+| `native_launch_required` | Require a game-specific launch command from `get_launch_command()`. |
+| `native_steam_client_required`, `native_steam_runtime_appid` | Native Steam client requirement and the App ID used for the Steam Linux Runtime. |
+| `wine_dll_overrides`, `winetricks_components` | Wine DLL load order and legacy Winetricks setup verbs. |
+| `auto_install_deps`, `prefix_health_extras` | Prefix dependencies to install during setup and additional components to show in Prefix Health Check. |
+
+#### Plugins, profiles, and tools
+
+| Property | Meaning |
+| --- | --- |
+| `plugin_extensions`, `groundcover_plugin_extensions` | File types tracked as load-order plugins and types that can be registered as groundcover. |
+| `has_override_pak_tab` | Show the Overrides PAK tab. |
+| `plugins_use_star_prefix`, `plugins_include_vanilla` | Prefix enabled plugins with `*` and include vanilla entries when writing `plugins.txt`. |
+| `plugins_master_block`, `plugins_have_blueprints` | Enforce the engine's master grouping or recognise Starfield Blueprint plugins. |
+| `vanilla_plugins`, `vanilla_dlc_plugins`, `vanilla_ccc_filename`, `primary_plugin_order` | Supply base-game and DLC plugin names, the Creation Club manifest name, and any fixed engine load order. |
+| `supports_esl_flag`, `supports_esl_conversion` | Recognise light plugins and enable the ESL conversion UI. |
+| `loot_sort_enabled`, `loot_game_type`, `loot_masterlist_repo`, `loot_masterlist_url` | Enable LOOT, choose its game type, and identify the masterlist source. The URL is a legacy option. |
+| `profile_groups_supported` | Enable mod groups within a profile. |
+| `profile_overridable_settings`, `profile_overridable_paths_extras` | Settings and handler-specific saved path keys that individual profiles can override. |
+| `launcher_id_keys` | Recognised launcher identity keys managed by the base configuration. |
+| `extra_open_locations` | Additional **Open** menu entries as label and path-template pairs. |
+| `wizard_tools`, `reshade_dll`, `reshade_arch` | Game-specific Wizard actions, plus the suggested ReShade DLL and architecture. |
 
 ### Independent instances
 

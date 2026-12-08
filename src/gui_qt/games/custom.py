@@ -14,6 +14,7 @@ prepopulate + show a Delete button.
 from __future__ import annotations
 
 import io
+import shlex
 import threading
 
 from PySide6.QtCore import Qt, Signal, QObject, QT_TRANSLATE_NOOP, QCoreApplication
@@ -42,6 +43,7 @@ from Games.Custom.custom_game import (
     save_custom_game_definition,
 )
 from Utils.config_paths import get_custom_game_images_dir
+from Utils.games.custom_definitions import validate_definition
 from Utils.wine.proton import DOTNET_VERSIONS
 
 
@@ -500,6 +502,20 @@ class CustomGameView(QWidget):
             self.tr("Comma-separated alternate executable paths relative to the "
                     "game root. Use these for native Linux builds or store-specific "
                     "executables."))
+        self._install_paths_edit = QPlainTextEdit()
+        self._install_paths_edit.setMaximumHeight(70)
+        self._field_row(
+            g, self.tr("Required Install Paths"), self._install_paths_edit,
+            self.tr("Files or folders that identify the installation. Enter one path "
+                    "relative to the selected installation folder per line."))
+        self._preferred_launch_edit = self._mono_edit(self.tr("e.g. skse64_loader.exe"))
+        self._field_row(
+            g, self.tr("Preferred Launch Executable"), self._preferred_launch_edit,
+            self.tr("An executable relative to the game root to prefer for Play when present."))
+        self._default_args_edit = self._mono_edit(self.tr('e.g. -modded --mode "Custom Game"'))
+        self._field_row(
+            g, self.tr("Default Launch Arguments"), self._default_args_edit,
+            self.tr("Arguments to pass when launching the game. Quote arguments that include spaces."))
 
         # --- Deployment ---
         g = self._section(self.tr("Deployment"))
@@ -535,6 +551,17 @@ class CustomGameView(QWidget):
             self.tr("Path relative to the game root where mod files are installed. "
             "e.g. 'Data' for Bethesda games, 'BepInEx/plugins' for BepInEx. "
             "Leave empty to target the game root directly."))
+        self._data_root_combo = QComboBox()
+        self._data_root_combo.addItem(self.tr("Game installation"), "game")
+        self._data_root_combo.addItem(self.tr("Wine or Proton prefix"), "prefix")
+        no_wheel(self._data_root_combo)
+        self._data_root_label, self._data_root_mark = self._field_row(
+            g, self.tr("Mod Folder Base"), self._data_root_combo,
+            self.tr("Choose where the mod sub-folder is located. Prefix destinations use physical deployment."))
+        self._data_root_combo.currentIndexChanged.connect(self._update_data_path_visibility)
+        self._create_mod_folder_check = QCheckBox(self.tr("Create Mod Folder on Deploy"))
+        self._check_row(g, self._create_mod_folder_check,
+                        self.tr("Allow the mod folder to be missing during game setup."))
 
         # --- Windows Prefix ---
         g = self._section(self.tr("Windows Prefix"))
@@ -766,12 +793,11 @@ class CustomGameView(QWidget):
         v.addWidget(self._whitelist_header)
         v.addWidget(self._whitelist_container)
 
-        # --- Framework Detection (collapsed) ---
+        # --- Frameworks (collapsed) ---
         self._sec_frameworks = self._collapsible(
-            self.tr("Framework Detection"),
-            self.tr("Display a status banner in the Plugins tab when a framework is "
-            "installed. Enter the framework name on the left and its file path "
-            "relative to the game root on the right."))
+            self.tr("Frameworks"),
+            self.tr("Set a detection file for the Plugins tab or an executable for "
+                    "the Run menu. Both paths are relative to the game root."))
         v = QVBoxLayout(self._sec_frameworks.body)
         v.setContentsMargins(0, 2, 0, 2)
         v.setSpacing(6)
@@ -820,10 +846,15 @@ class CustomGameView(QWidget):
     def _update_data_path_visibility(self, *_):
         # The deploy radios' toggled signal can fire during _build() before the
         # sub-folder widgets exist; ignore until they're created.
-        if not hasattr(self, "_dp_label"):
+        if not hasattr(self, "_create_mod_folder_check"):
             return
         deploy = self._current_deploy_type()
         enabled = deploy != "root"
+        standard = deploy == "standard"
+        self._data_root_label.setEnabled(standard)
+        self._data_root_mark.setEnabled(standard)
+        self._data_root_combo.setEnabled(standard)
+        self._create_mod_folder_check.setEnabled(standard)
         self._dp_label.setEnabled(enabled)
         self._dp_mark.setEnabled(enabled)
         self._data_path_edit.setEnabled(enabled)
@@ -832,6 +863,11 @@ class CustomGameView(QWidget):
             t = self.tr("Location of the folder from root where deployed mods are sent "
                 "to. e.g. Phoenix for Hogwarts Legacy.")
             self._data_path_edit.setPlaceholderText(self.tr("e.g. OblivionRemastered"))
+        elif standard and self._data_root_combo.currentData() == "prefix":
+            self._dp_label.setText(self.tr("Mod Sub-folder"))
+            t = self.tr("Path to the mod folder relative to the Wine or Proton prefix.")
+            self._data_path_edit.setPlaceholderText(
+                self.tr("e.g. drive_c/users/steamuser/AppData/Roaming/MyGame/Mods"))
         else:
             self._dp_label.setText(self.tr("Mod Sub-folder"))
             t = self.tr("Path relative to the game root where mod files are installed. "
@@ -971,22 +1007,25 @@ class CustomGameView(QWidget):
         return rules
 
     # ---- framework rows ---------------------------------------------------
-    def _add_framework(self, name="", path=""):
+    def _add_framework(self, name="", path="", launcher=""):
         row = QFrame(); row.setObjectName("FwRow")
         row.setFrameShape(QFrame.StyledPanel)
         hb = QHBoxLayout(row); hb.setContentsMargins(4, 4, 4, 4); hb.setSpacing(4)
         name_edit = self._mono_edit(self.tr("e.g. Script Extender"))
-        path_edit = self._mono_edit(self.tr("e.g. skse64_loader.exe"))
+        path_edit = self._mono_edit(self.tr("Detection file"))
+        launcher_edit = self._mono_edit(self.tr("Run executable"))
         name_edit.setText(name); path_edit.setText(path)
+        launcher_edit.setText(launcher)
         remove = QPushButton(); remove.setObjectName("DangerButton")
         remove.setIcon(icon("close_white.png", 12))
         remove.setToolTip(self.tr("Remove framework"))
         remove.setFixedWidth(28)
         hb.addWidget(name_edit, 1)
         hb.addWidget(path_edit, 2)
+        hb.addWidget(launcher_edit, 2)
         hb.addWidget(remove)
 
-        rd = {"frame": row, "name": name_edit, "path": path_edit}
+        rd = {"frame": row, "name": name_edit, "path": path_edit, "launcher": launcher_edit}
         self._framework_rows.append(rd)
         self._framework_vbox.addWidget(row)
         remove.clicked.connect(lambda: self._remove_framework(rd))
@@ -997,11 +1036,11 @@ class CustomGameView(QWidget):
             self._framework_vbox.removeWidget(rd["frame"])
             rd["frame"].deleteLater()
 
-    def _collect_frameworks(self) -> dict[str, str]:
+    def _collect_frameworks(self, field: str) -> dict[str, str]:
         result: dict[str, str] = {}
         for rd in self._framework_rows:
             name = rd["name"].text().strip()
-            path = rd["path"].text().strip()
+            path = rd[field].text().strip()
             if name and path:
                 result[name] = path
         return result
@@ -1031,7 +1070,11 @@ class CustomGameView(QWidget):
             return
         self._validation.setText("")
         from gui_qt.games.share_code import CustomGameExportOverlay
-        defn = self._collect_definition()
+        try:
+            defn = validate_definition(self._collect_definition())
+        except ValueError as exc:
+            self._validation.setText(str(exc))
+            return
         code = encode_custom_game_definition(defn)
         CustomGameExportOverlay(self.window(), code, game_name=defn.get("name", ""))
 
@@ -1066,10 +1109,16 @@ class CustomGameView(QWidget):
             self._name_edit.setText(e.get("name", ""))
         self._exe_edit.setText(e.get("exe_name", ""))
         self._exe_alts_edit.setText(_set_to_str(e.get("exe_name_alts", [])))
+        self._install_paths_edit.setPlainText("\n".join(e.get("install_required_paths", [])))
+        self._preferred_launch_edit.setText(e.get("preferred_launch_exe", ""))
+        self._default_args_edit.setText(shlex.join(e.get("default_launch_args", [])))
         dep = e.get("deploy_type", "standard")
         if dep in self._deploy_buttons:
             self._deploy_buttons[dep].setChecked(True)
         self._data_path_edit.setText(e.get("mod_data_path", ""))
+        root_index = self._data_root_combo.findData(e.get("mod_data_root", "game"))
+        self._data_root_combo.setCurrentIndex(max(0, root_index))
+        self._create_mod_folder_check.setChecked(e.get("mod_data_created_on_deploy") is True)
         self._steam_edit.setText(e.get("steam_id", ""))
         self._nexus_edit.setText(e.get("nexus_game_domain", ""))
         self._additional_nexus_edit.setText(
@@ -1147,10 +1196,13 @@ class CustomGameView(QWidget):
             self._add_whitelist_rule(
                 path=rule.get("path", ""), match_type=mt, match_value=mv)
 
-        fw = e.get("custom_frameworks", {})
-        if isinstance(fw, dict):
-            for name, path in fw.items():
-                self._add_framework(name=name, path=path)
+        detection = e.get("custom_frameworks", {})
+        launchers = e.get("framework_launch_exes", {})
+        detection = detection if isinstance(detection, dict) else {}
+        launchers = launchers if isinstance(launchers, dict) else {}
+        for name in dict.fromkeys((*detection, *launchers)):
+            self._add_framework(name=name, path=detection.get(name, ""),
+                                launcher=launchers.get(name, ""))
 
         self._auto_expand_sections()
 
@@ -1251,8 +1303,14 @@ class CustomGameView(QWidget):
             "game_id":           game_id,
             "exe_name":          exe,
             "exe_name_alts":     _str_to_list(self._exe_alts_edit.text()),
+            "install_required_paths": [path.strip() for path in self._install_paths_edit.toPlainText().splitlines()
+                                       if path.strip()],
+            "preferred_launch_exe": self._preferred_launch_edit.text().strip(),
+            "default_launch_args": shlex.split(self._default_args_edit.text()),
             "deploy_type":       deploy,
             "mod_data_path":     data_path,
+            "mod_data_root": self._data_root_combo.currentData() if deploy == "standard" else "game",
+            "mod_data_created_on_deploy": deploy == "standard" and self._create_mod_folder_check.isChecked(),
             "steam_id":          self._steam_edit.text().strip(),
             "nexus_game_domain": self._nexus_edit.text().strip(),
             "additional_nexus_domains": _str_to_list(
@@ -1298,7 +1356,8 @@ class CustomGameView(QWidget):
             "custom_routing_rules": self._collect_routing_rules(),
             "custom_install_rules": self._collect_install_rules(),
             "restore_whitelist": self._collect_whitelist_rules(),
-            "custom_frameworks": self._collect_frameworks(),
+            "custom_frameworks": self._collect_frameworks("path"),
+            "framework_launch_exes": self._collect_frameworks("launcher"),
         }
 
         # Preserve repo-handler metadata when editing.
@@ -1315,11 +1374,8 @@ class CustomGameView(QWidget):
             return
         self._validation.setText("")
 
-        defn = self._collect_definition()
-        image_url = defn.get("image_url", "")
-        game_id = defn.get("game_id", "")
-
         try:
+            defn = validate_definition(self._collect_definition())
             save_custom_game_definition(defn)
         except (ValueError, OSError, RuntimeError) as exc:
             self._validation.setText(str(exc))
@@ -1327,8 +1383,9 @@ class CustomGameView(QWidget):
         # Materialise the handler so any errors surface here, not later.
         make_custom_game(defn)
 
+        image_url = defn.get("image_url", "")
         if image_url:
-            self._download_image(image_url, game_id)
+            self._download_image(image_url, defn["game_id"])
 
         self._on_done(defn, False)
 

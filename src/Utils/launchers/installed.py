@@ -351,6 +351,13 @@ class InstalledIndex:
 
     def game_launchers(self, game) -> tuple[str, ...]:
         """Return matching launchers, or 'standalone' for a validated local install."""
+        if getattr(game, "install_required_paths", ()):
+            from Utils.games.installations import discover_installations
+
+            return tuple(dict.fromkeys(
+                ("plugin:" + row["provider_id"] if row["source"] == "plugin"
+                 else "steam" if row["source"] == "shortcut" else row["source"])
+                for row in discover_installations(game, log_fn=self._log)))
         launchers = []
         exe_name = getattr(game, "exe_name", "") or ""
         all_exe = [e for e in

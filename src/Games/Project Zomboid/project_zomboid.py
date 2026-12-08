@@ -91,6 +91,7 @@ class ProjectZomboid(BaseGame):
     # must stay selectable.
     deploy_mode_supports_copy = True
     deploy_mode_fallback = LinkMode.SYMLINK
+    mod_data_created_on_deploy = True
 
     def __init__(self) -> None:
         self._game_path: Path | None = None
@@ -257,21 +258,6 @@ class ProjectZomboid(BaseGame):
     def set_deploy_mode(self, mode: LinkMode) -> None:
         self._deploy_mode = mode
         self.save_paths()
-
-    # -----------------------------------------------------------------------
-    # Validation
-    # -----------------------------------------------------------------------
-
-    def validate_install(self) -> list[str]:
-        # Zomboid/mods is created on demand at deploy time (the cache dir may
-        # not exist until the game has been launched once), so only the game
-        # path is required here.
-        errors: list[str] = []
-        if not self.is_configured():
-            errors.append(
-                f"Game path not set or does not exist for '{self.name}'."
-            )
-        return errors
 
     # -----------------------------------------------------------------------
     # Deployment

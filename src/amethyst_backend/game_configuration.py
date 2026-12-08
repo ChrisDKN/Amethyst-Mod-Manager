@@ -14,6 +14,7 @@ def configure_game(game, game_path: Path, prefix_path: Path | None,
                    openmw_cfg_path: Path | None = None):
     from Utils.deployment import LinkMode
     from Utils.deployment.locking import game_mutation_lock
+    from Utils.games.installations import missing_install_paths
     from Utils.hardlink_check import hardlink_device_mismatches
     from Utils.mods.staging import staging_root_problem
     from Utils.operations import OperationBusy, acquire_game_operation
@@ -57,6 +58,10 @@ def configure_game(game, game_path: Path, prefix_path: Path | None,
                 raise JobError("game_path_unavailable",
                                "The game installation path is not a directory.",
                                {"path": str(game_path)})
+            missing = missing_install_paths(selected, game_path)
+            if missing:
+                raise JobError("game_install_paths_missing",
+                               "Required game files or folders are missing.", {"paths": missing})
             if prefix_path is not None:
                 if not prefix_path.is_dir():
                     raise JobError("prefix_path_unavailable",
@@ -97,6 +102,10 @@ def configure_game(game, game_path: Path, prefix_path: Path | None,
             if prefix_path is not None and selected.get_prefix_path() != prefix_path:
                 raise JobError("prefix_path_unsupported",
                                "This game does not use a Proton prefix.")
+            if (getattr(selected, "mod_data_root", "game") == "prefix"
+                    and selected.get_mod_data_path() is None):
+                raise JobError("prefix_mod_path_unavailable",
+                               "Choose an existing Wine or Proton prefix and a mod path within it.")
             vfs_supported = bool(
                 (getattr(selected, "supports_vfs_deploy", False)
                  or getattr(selected, "supports_profile_vfs", False))

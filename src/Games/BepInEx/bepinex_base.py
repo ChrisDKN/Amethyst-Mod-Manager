@@ -20,9 +20,6 @@ from Utils.deployment import (
     restore_data_core,
 )
 from Utils.mods.modlist import read_modlist
-from Utils.config_paths import get_profiles_dir
-
-_PROFILES_DIR = get_profiles_dir()
 
 
 def _thunderstore_plugin_subdirs(staging_root: Path, entries,
@@ -377,19 +374,9 @@ class BepInExBase(ProfileVFSGameMixin, BaseGame):
     def reshade_dll(self) -> str:
         return "dxgi.dll"
 
-    def get_game_path(self) -> Path | None:
-        return self._game_path
-
-    def get_mod_data_path(self) -> Path | None:
-        """Mods go into BepInEx/Plugins/ inside the game directory."""
-        if self._game_path is None:
-            return None
-        return self._game_path / self.mods_dir
-
-    def get_mod_staging_path(self) -> Path:
-        if self._staging_path is not None:
-            return self._staging_path / "mods"
-        return _PROFILES_DIR / self.name / "mods"
+    @property
+    def mod_data_path(self) -> str:
+        return self.mods_dir
 
     def _load_paths_extra(self, data: dict) -> None:
         self._saved_heroic_app_name = data.get("heroic_app_name") or None

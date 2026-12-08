@@ -31,7 +31,29 @@ def is_native_exe_name(exe_name: str | None) -> bool:
     }
 
 
+def missing_install_paths(game, folder: Path) -> list[str]:
+    from Utils.games.custom_definitions import relative_path
+
+    missing = []
+    for path in getattr(game, "install_required_paths", ()) or ():
+        try:
+            parts = Path(relative_path(path)).parts
+            current = Path(folder)
+            for part in parts:
+                exact = current / part
+                current = exact if exact.exists() else next(
+                    entry for entry in current.iterdir() if entry.name.casefold() == part.casefold())
+            if parts and (current.is_file() or current.is_dir()):
+                continue
+        except (OSError, StopIteration, TypeError, AttributeError, ValueError):
+            pass
+        missing.append(str(path))
+    return missing
+
+
 def matching_executables(game, folder):
+    if missing_install_paths(game, folder):
+        return []
     names = list(getattr(game, "configure_exe_names", ()) or ())
     if not names:
         names = [game.exe_name, *game.exe_name_alts]
@@ -54,6 +76,15 @@ def discover_installations(
 ) -> list[dict[str, Any]]:
     log = log_fn or (lambda message: None)
     candidates: list[dict[str, Any]] = []
+
+    def accept_install(path):
+        missing = missing_install_paths(game, path)
+        if missing:
+            log(f"[Configure Game] Skipping {path}: missing {', '.join(missing)}")
+        return not missing
+
+    scan_options = ({"accept_install": accept_install}
+                    if getattr(game, "install_required_paths", ()) else {})
 
     def add(source, path, prefix, launcher_id, matched_exe=None):
         prefix_mode = (
@@ -81,7 +112,7 @@ def discover_installations(
         heroic_names = heroic_app_names(game)
         if heroic_names:
             log(f"[Configure Game] Checking Heroic app names: {heroic_names}")
-            info = find_heroic_game_info_by_app_names(heroic_names)
+            info = find_heroic_game_info_by_app_names(heroic_names, **scan_options)
             if info:
                 add("heroic", info[0], info[1], info[2])
                 log(f"[Configure Game] Found via Heroic app name "
@@ -89,7 +120,7 @@ def discover_installations(
         else:
             log(f"[Configure Game] Checking Heroic (exe names: {exe_names})")
             for exe in exe_names:
-                info = find_heroic_game_info_by_exe(exe)
+                info = find_heroic_game_info_by_exe(exe, **scan_options)
                 if info:
                     add("heroic", info[0], info[1], info[2], exe)
                     log(f"[Configure Game] Found via Heroic exe scan ({exe}): {info[0]}")
@@ -98,7 +129,7 @@ def discover_installations(
 
         log(f"[Configure Game] Checking Lutris (exe names: {exe_names})")
         for exe in exe_names:
-            info = find_lutris_game_info_by_exe(exe)
+            info = find_lutris_game_info_by_exe(exe, **scan_options)
             if info:
                 add("lutris", info[0], info[1], info[2], exe)
                 log(f"[Configure Game] Found via Lutris ({exe}): {info[0]}")
@@ -107,14 +138,14 @@ def discover_installations(
 
         log(f"[Configure Game] Checking Faugus (exe names: {exe_names})")
         for exe in exe_names:
-            info = find_faugus_game_info_by_exe(exe)
+            info = find_faugus_game_info_by_exe(exe, **scan_options)
             if info:
                 add("faugus", info[0], info[1], info[2], exe)
                 log(f"[Configure Game] Found via Faugus ({exe}): {info[0]}")
                 break
         from Utils.launchers.bottles import find_bottles_game_info_by_exes
         log(f"[Configure Game] Checking Bottles (exe names: {exe_names})")
-        info = find_bottles_game_info_by_exes(exe_names)
+        info = find_bottles_game_info_by_exes(exe_names, **scan_options)
         if info:
             add("bottles", *info)
             log(f"[Configure Game] Found via Bottles ({info[3]}): {info[0]}")
@@ -123,7 +154,7 @@ def discover_installations(
         log(f"[Configure Game] Checking non-Steam shortcuts "
             f"(exe names: {exe_names})")
         for exe in exe_names:
-            info = find_shortcut_game_info_by_exe(exe)
+            info = find_shortcut_game_info_by_exe(exe, **scan_options)
             if info:
                 add("shortcut", info[0], info[1], info[2], exe)
                 log(f"[Configure Game] Found via non-Steam shortcut "
@@ -139,7 +170,7 @@ def discover_installations(
             log(f"[Configure Game] Checking Steam manifest "
                 f"(app ID: {sid}, exes: {exe_names})")
             for exe in exe_names:
-                found = find_game_by_steam_id(libs, sid, exe)
+                found = find_game_by_steam_id(libs, sid, exe, **scan_options)
                 if found:
                     matched_steam_exe = exe
                     log(f"[Configure Game] Found via Steam manifest "
@@ -149,7 +180,7 @@ def discover_installations(
                 log("[Configure Game] Falling back to exe scan across "
                     "Steam libraries")
                 for exe in exe_names:
-                    found = find_game_in_libraries(libs, exe)
+                    found = find_game_in_libraries(libs, exe, **scan_options)
                     if found:
                         matched_steam_exe = exe
                         log(f"[Configure Game] Found via Steam exe scan "
@@ -166,7 +197,7 @@ def discover_installations(
         log(f"[Configure Game] Scan failed: {exc}\n{traceback.format_exc()}")
     from amethyst_plugins.launchers import list_entries, matches
     for entry in list_entries(log=log)["entries"]:
-        if matches(game, entry):
+        if matches(game, entry) and accept_install(Path(entry["game_path"])):
             add("plugin", Path(entry["game_path"]),
                 Path(entry["prefix_path"]) if entry["prefix_path"] else None,
                 entry["id"], entry["executable"])
@@ -177,7 +208,7 @@ def discover_installations(
         try:
             detect = getattr(game, "detect_standalone_install", None)
             found = detect() if callable(detect) else None
-            if found is not None:
+            if found is not None and accept_install(found):
                 add("standalone", found, None, None, game.exe_name)
                 log(f"[Configure Game] Found standalone install: {found}")
         except Exception as exc:
@@ -215,6 +246,11 @@ def discover_prefix(
         from Utils.launchers.steam import find_prefix
         from Utils.launchers.heroic import find_heroic_prefix
 
+        scan_options = {}
+        if game_path is not None and getattr(game, "install_required_paths", ()):
+            install_root = game_path.resolve()
+            scan_options["accept_install"] = lambda path: path.resolve() == install_root
+
         ids = [getattr(game, "steam_id", None)] + [
             str(s) for s in getattr(game, "alt_steam_ids", []) or [] if s]
         try:
@@ -236,19 +272,33 @@ def discover_prefix(
                                     and str(steam_id) == str(saved_appid)
                                     else "steam")
                     break
-        if not found and preferred_source in (None, "heroic"):
-            names = ([str(launcher_id)] if launcher_id
-                     else heroic_app_names(game))
-            found = find_heroic_prefix(names)
-            if found:
-                found_source = "heroic"
         exe_names = [getattr(game, "exe_name", None)] + list(
             getattr(game, "exe_name_alts", []) or [])
         exe_names = [name for name in exe_names if name]
+        if not found and preferred_source in (None, "heroic"):
+            names = ([str(launcher_id)] if launcher_id
+                     else heroic_app_names(game))
+            if scan_options:
+                from Utils.launchers.heroic import (
+                    find_heroic_game_info_by_app_names, find_heroic_game_info_by_exe,
+                )
+                if names:
+                    info = find_heroic_game_info_by_app_names(names, **scan_options)
+                    found = info[1] if info else None
+                else:
+                    for exe in getattr(game, "configure_exe_names", ()) or exe_names:
+                        info = find_heroic_game_info_by_exe(exe, **scan_options)
+                        if info and info[1] is not None:
+                            found = info[1]
+                            break
+            else:
+                found = find_heroic_prefix(names)
+            if found:
+                found_source = "heroic"
         if not found and preferred_source in (None, "lutris"):
             from Utils.launchers.lutris import find_lutris_game_info_by_exe
             for exe in exe_names:
-                info = find_lutris_game_info_by_exe(exe)
+                info = find_lutris_game_info_by_exe(exe, **scan_options)
                 if (info and info[1] is not None
                         and (not launcher_id or str(info[2]) == str(launcher_id))):
                     found = info[1]
@@ -258,7 +308,7 @@ def discover_prefix(
         if not found and preferred_source in (None, "faugus"):
             from Utils.launchers.faugus import find_faugus_game_info_by_exe
             for exe in exe_names:
-                info = find_faugus_game_info_by_exe(exe)
+                info = find_faugus_game_info_by_exe(exe, **scan_options)
                 if (info and info[1] is not None
                         and (not launcher_id or str(info[2]) == str(launcher_id))):
                     found = info[1]
@@ -275,7 +325,7 @@ def discover_prefix(
         if not found and preferred_source in (None, "shortcut"):
             from Utils.launchers.steam_shortcuts import find_shortcut_game_info_by_exe
             for exe in exe_names:
-                info = find_shortcut_game_info_by_exe(exe)
+                info = find_shortcut_game_info_by_exe(exe, **scan_options)
                 if (info and info[1] is not None
                         and (not launcher_id or str(info[2]) == str(launcher_id))):
                     found = info[1]

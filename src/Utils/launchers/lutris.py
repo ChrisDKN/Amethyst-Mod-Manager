@@ -518,7 +518,7 @@ def _match_exe_for_row(root: LutrisRoot, row: dict, yml: dict,
     return None
 
 
-def find_lutris_game_info_by_exe(exe_name: str) -> "tuple[Path, Path | None, str] | None":
+def find_lutris_game_info_by_exe(exe_name: str, *, accept_install=None) -> "tuple[Path, Path | None, str] | None":
     """Return (game root, Wine prefix, slug) from a matched real executable."""
     rel_parts = _split_exe_rel_parts(exe_name)
     if not rel_parts:
@@ -530,7 +530,7 @@ def find_lutris_game_info_by_exe(exe_name: str) -> "tuple[Path, Path | None, str
         if matched_exe is None:
             continue
         install_path = _game_root_from_exe(matched_exe, exe_name)
-        if install_path is None:
+        if install_path is None or (accept_install is not None and not accept_install(install_path)):
             continue
         launch_exe = _resolve_game_exe(root, row, yml)
         prefix_path = (_resolve_game_prefix(row, yml, launch_exe)

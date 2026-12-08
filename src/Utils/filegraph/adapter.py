@@ -682,6 +682,15 @@ class GameCandidateAdapter:
             game_root = data_root = None
         if data_root is None:
             return "game", ""
+        if getattr(self.game, "mod_data_root", "game") == "prefix":
+            prefix_root = self.game.get_prefix_path()
+            if prefix_root is not None:
+                try:
+                    relative = Path(data_root).relative_to(Path(prefix_root).resolve())
+                except (OSError, RuntimeError, ValueError):
+                    pass
+                else:
+                    return "prefix", relative.as_posix()
         if game_root is not None:
             try:
                 relative = Path(data_root).relative_to(Path(game_root))

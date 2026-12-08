@@ -212,7 +212,7 @@ def build_installed_exe_index() -> list[list[str]]:
 # Public API
 # ---------------------------------------------------------------------------
 
-def find_faugus_game_info_by_exe(exe_name: str) -> "tuple[Path, Path | None, str] | None":
+def find_faugus_game_info_by_exe(exe_name: str, *, accept_install=None) -> "tuple[Path, Path | None, str] | None":
     """Faugus detection keyed by the handler's executable name.
 
     Matches *exe_name* against each game's configured ``path`` (tail-segment
@@ -229,7 +229,7 @@ def find_faugus_game_info_by_exe(exe_name: str) -> "tuple[Path, Path | None, str
         if exe is None or not _stored_exe_matches(str(exe), rel_parts):
             continue
         install_path = _game_root_from_exe(exe, exe_name)
-        if install_path is None:
+        if install_path is None or (accept_install is not None and not accept_install(install_path)):
             continue
         prefix = _game_prefix(entry)
         if prefix is not None and not prefix.is_dir():

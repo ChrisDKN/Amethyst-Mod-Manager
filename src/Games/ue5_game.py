@@ -70,10 +70,8 @@ from Utils.deployment.custom_rules import (
     canonicalize_declared_folders,
 )
 from Utils.mods.modlist import read_modlist
-from Utils.config_paths import get_profiles_dir
 from Utils.atomic_write import write_atomic_text
 
-_PROFILES_DIR = get_profiles_dir()
 
 # Manifest written next to filemap.txt so restore knows exactly what to remove
 _DEPLOYED_MANIFEST = "ue5_deployed.txt"
@@ -487,9 +485,6 @@ class UE5Game(ProfileVFSGameMixin, BaseGame):
     # Paths (concrete default - subclasses may override)
     # -----------------------------------------------------------------------
 
-    def get_game_path(self) -> Path | None:
-        return self._game_path
-
     def get_mod_data_path(self) -> Path | None:
         return self._game_path
 
@@ -647,11 +642,6 @@ class UE5Game(ProfileVFSGameMixin, BaseGame):
                 "Could not fully restore UE5 VFS files routed into the game prefix."
             )
         context_path.unlink(missing_ok=True)
-
-    def get_mod_staging_path(self) -> Path:
-        if self._staging_path is not None:
-            return self._staging_path / "mods"
-        return _PROFILES_DIR / self.name / "mods"
 
     def set_staging_path(self, path: Path | str | None) -> None:
         self._staging_path = Path(path) if path else None

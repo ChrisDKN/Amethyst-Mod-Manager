@@ -180,12 +180,21 @@ def _build_plan(
     if (not game_path or not game_path.is_dir() or game_path.is_symlink()):
         raise JobError("game_path_unavailable",
                        "The game installation path is unavailable.")
+    from Utils.games.installations import missing_install_paths
+    missing = missing_install_paths(selected, game_path)
+    if missing:
+        raise JobError("game_install_paths_missing",
+                       "Required game files or folders are missing.", {"paths": missing})
     if selected._prefix_path is not None:
         if not selected._prefix_path.is_dir() or selected._prefix_path.is_symlink():
             raise JobError("prefix_path_unavailable", "The prefix path is unavailable.")
         if selected.get_prefix_path() != selected._prefix_path:
             raise JobError("prefix_path_unsupported",
                            "This game does not use a Proton prefix.")
+    if (getattr(selected, "mod_data_root", "game") == "prefix"
+            and selected.get_mod_data_path() is None):
+        raise JobError("prefix_mod_path_unavailable",
+                       "Choose an existing Wine or Proton prefix and a mod path within it.")
     if ("save_path_override" in changes and saves_path is not None
             and saves_path.exists() and not saves_path.is_dir()):
         raise JobError("save_path_unavailable",

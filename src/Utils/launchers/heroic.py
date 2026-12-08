@@ -338,7 +338,7 @@ def find_heroic_game(app_names: list[str]) -> Path | None:
 
 
 def find_heroic_game_info_by_app_names(
-        app_names: list[str]) -> "tuple[Path, Path | None, str] | None":
+        app_names: list[str], *, accept_install=None) -> "tuple[Path, Path | None, str] | None":
     """Resolve (install_path, prefix|None, app_name) from declared app names.
 
     Same result shape as find_heroic_game_info_by_exe.  Used when a handler
@@ -359,7 +359,7 @@ def find_heroic_game_info_by_app_names(
             if not install_path_raw:
                 continue
             install_path = Path(install_path_raw)
-            if not install_path.is_dir():
+            if not install_path.is_dir() or (accept_install is not None and not accept_install(install_path)):
                 continue
             prefix_path = _find_heroic_prefix_for_app(heroic_root, app_name)
             return (install_path, prefix_path, app_name)
@@ -375,7 +375,7 @@ def find_heroic_game_info_by_app_names(
             if not install_path_raw:
                 continue
             install_path = Path(install_path_raw)
-            if not install_path.is_dir():
+            if not install_path.is_dir() or (accept_install is not None and not accept_install(install_path)):
                 continue
             prefix_path = _find_heroic_prefix_for_app(heroic_root, app_id)
             return (install_path, prefix_path, app_id)
@@ -395,7 +395,7 @@ def find_heroic_game_info_by_app_names(
                 continue
             bare = stored_exe.replace("\\", "/").rsplit("/", 1)[-1]
             install_path = _sideload_game_root(stored_exe, bare)
-            if not install_path:
+            if not install_path or (accept_install is not None and not accept_install(install_path)):
                 continue
             prefix_path = _find_heroic_prefix_for_app(heroic_root, app_id)
             return (install_path, prefix_path, app_id)
@@ -572,7 +572,7 @@ def _stored_exe_matches(stored_exe: str, rel_parts: list[str]) -> bool:
     return stored_parts[-1] == rel_parts[0]
 
 
-def find_heroic_game_info_by_exe(exe_name: str) -> "tuple[Path, Path | None, str] | None":
+def find_heroic_game_info_by_exe(exe_name: str, *, accept_install=None) -> "tuple[Path, Path | None, str] | None":
     """
     Full Heroic detection workflow keyed by executable name from the handler:
 
@@ -608,7 +608,7 @@ def find_heroic_game_info_by_exe(exe_name: str) -> "tuple[Path, Path | None, str
             if not install_path_raw:
                 continue
             install_path = Path(install_path_raw)
-            if not install_path.is_dir():
+            if not install_path.is_dir() or (accept_install is not None and not accept_install(install_path)):
                 continue
             # 2. GamesConfig/<appname>.json for prefix
             prefix_path = _find_heroic_prefix_for_app(heroic_root, app_name)
@@ -629,7 +629,7 @@ def find_heroic_game_info_by_exe(exe_name: str) -> "tuple[Path, Path | None, str
             if not install_path_raw:
                 continue
             install_path = Path(install_path_raw)
-            if not install_path.is_dir():
+            if not install_path.is_dir() or (accept_install is not None and not accept_install(install_path)):
                 continue
 
             stored_exe = entry.get("executable", "") or entry.get("exe", "")
@@ -668,7 +668,7 @@ def find_heroic_game_info_by_exe(exe_name: str) -> "tuple[Path, Path | None, str
             if not _stored_exe_matches(stored_exe, rel_parts):
                 continue
             install_path = _sideload_game_root(stored_exe, exe_name)
-            if not install_path:
+            if not install_path or (accept_install is not None and not accept_install(install_path)):
                 continue
             app_id = str(entry.get("app_name") or entry.get("appName") or "")
             prefix_path = _find_heroic_prefix_for_app(heroic_root, app_id) if app_id else None

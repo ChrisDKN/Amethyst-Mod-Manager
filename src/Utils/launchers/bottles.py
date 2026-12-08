@@ -246,7 +246,7 @@ def build_installed_exe_index() -> list[list[str]]:
 
 
 def find_bottles_game_info_by_exe(exe_name: str, *, game_path=None, program_id=None,
-                                 programs=None):
+                                 programs=None, accept_install=None):
     parts = _split_exe_rel_parts(exe_name)
     if not parts:
         return None
@@ -259,12 +259,15 @@ def find_bottles_game_info_by_exe(exe_name: str, *, game_path=None, program_id=N
         if not _stored_exe_matches(str(program.exe), parts):
             continue
         install = _game_root_from_exe(program.exe, exe_name)
-        if install is not None and (game_path is None or _resolved(install) == _resolved(Path(game_path))):
+        if (install is not None
+                and (game_path is None or _resolved(install) == _resolved(Path(game_path)))
+                and (accept_install is None or accept_install(install))):
             return install, program.prefix, program.program_id
     return None
 
 
-def find_bottles_game_info_by_exes(exe_names, *, game_path=None, program_id=None):
+def find_bottles_game_info_by_exes(exe_names, *, game_path=None, program_id=None,
+                                  accept_install=None):
     if program_id:
         program = find_bottles_launch_info([program_id])
         programs = [program] if program is not None else []
@@ -272,7 +275,8 @@ def find_bottles_game_info_by_exes(exe_names, *, game_path=None, program_id=None
         programs = list(_iter_programs())
     for name in exe_names:
         if name:
-            info = find_bottles_game_info_by_exe(name, game_path=game_path, programs=programs)
+            info = find_bottles_game_info_by_exe(name, game_path=game_path, programs=programs,
+                                                accept_install=accept_install)
             if info is not None:
                 return *info, name
     return None

@@ -167,6 +167,9 @@ def entry_relative_to(
             return None
         if value is None:
             return None
+        if (entry.target == "prefix"
+                and getattr(game, "mod_data_root", "game") == "prefix"):
+            value = Path(value).resolve()
         target_root = str(value).rstrip("/")
         roots[entry.target] = target_root
     destination = target_root + "/" + entry.destination.lstrip("/")

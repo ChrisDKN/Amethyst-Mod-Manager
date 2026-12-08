@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 TEXT_FIELDS = (
     "name", "game_id", "exe_name", "deploy_type", "mod_data_path", "steam_id",
     "nexus_game_domain", "thunderstore_community", "hexium_community", "image_url", "mod_install_prefix",
-    "filemap_casing",
+    "filemap_casing", "mod_data_root", "preferred_launch_exe",
 )
 LIST_FIELDS = (
     "exe_name_alts", "additional_nexus_domains", "auto_install_deps",
@@ -17,12 +17,13 @@ LIST_FIELDS = (
     "excluded_loose_filenames",
     "conflict_detection_ignore_filenames", "conflict_detection_ignore_foldernames",
     "mod_folder_strip_prefixes_post", "mod_required_top_level_folders", "mod_required_file_types",
+    "install_required_paths",
 )
 BOOL_FIELDS = (
     "mod_auto_strip_until_required", "mod_install_as_is_if_no_match",
-    "restore_before_deploy", "normalize_folder_case", "editable",
+    "restore_before_deploy", "normalize_folder_case", "editable", "mod_data_created_on_deploy",
 )
-MAP_FIELDS = ("wine_dll_overrides", "custom_frameworks", "filemap_casing_pins")
+MAP_FIELDS = ("wine_dll_overrides", "custom_frameworks", "filemap_casing_pins", "framework_launch_exes")
 
 
 def definition_schema():
@@ -46,6 +47,9 @@ def definition_schema():
                        for key in MAP_FIELDS})
     properties.update(
         deploy_type={"enum": ["standard", "root", "ue5"]},
+        mod_data_root={"enum": ["game", "prefix"]},
+        default_launch_args={"type": "array", "items": {"type": "string", "maxLength": 4096},
+                             "maxItems": 512},
         filemap_casing={"enum": ["upper", "lower", "force_upper", "force_lower", "preserve"]},
         custom_routing_rules={"type": "array", "maxItems": 512, "items": {
             "type": "object", "properties": routing, "additionalProperties": False}},
@@ -67,6 +71,13 @@ def relative_path(value):
             or ".." in value.split("/") or any(c in value for c in "\x00\r\n")):
         raise ValueError("Paths in a definition must be relative and cannot contain '..'.")
     return value
+
+
+def prefix_mod_data_path(value):
+    path = relative_path(value)
+    if not any(part not in ("", ".") for part in path.split("/")):
+        raise ValueError("Prefix deployment requires a mod subfolder inside the prefix.")
+    return path
 
 
 def validate_definition(value):
@@ -95,7 +106,8 @@ def validate_definition(value):
         text = result[key]
         if text in (".", "..") or any(c in text for c in "/\\") or any(ord(c) < 32 for c in text):
             raise ValueError(f"Invalid {key}.")
-    if result.get("deploy_type", "standard") not in ("standard", "root", "ue5"):
+    deploy_type = result.get("deploy_type", "standard")
+    if deploy_type not in ("standard", "root", "ue5"):
         raise ValueError("deploy_type must be standard, root, or ue5.")
     if result.get("filemap_casing", "upper") not in ("upper", "lower", "force_upper", "force_lower", "preserve"):
         raise ValueError("Invalid filemap_casing.")
@@ -104,6 +116,12 @@ def validate_definition(value):
     for key in BOOL_FIELDS:
         if key in result and type(result[key]) is not bool:
             raise ValueError(f"{key} must be a boolean.")
+    if "default_launch_args" in result:
+        args = result["default_launch_args"]
+        if (not isinstance(args, list) or len(args) > 512
+                or any(not isinstance(arg, str) or len(arg) > 4096
+                       or any(c in arg for c in "\x00\r\n") for arg in args)):
+            raise ValueError("default_launch_args must contain at most 512 single-line strings.")
     for key in LIST_FIELDS:
         if key not in result:
             continue
@@ -118,12 +136,25 @@ def validate_definition(value):
                 not isinstance(k, str) or not k or not isinstance(v, str)
                 or any(c in k + v for c in "\x00\r\n") for k, v in result[key].items())):
             raise ValueError(f"{key} must map names to strings.")
-    for key in ("exe_name", "mod_data_path", "mod_install_prefix"):
+    for key in ("exe_name", "mod_data_path", "mod_install_prefix", "preferred_launch_exe"):
         if key in result:
             result[key] = relative_path(result[key])
     result["exe_name_alts"] = [relative_path(item) for item in result.get("exe_name_alts", [])]
-    if "custom_frameworks" in result:
-        result["custom_frameworks"] = {k: relative_path(v) for k, v in result["custom_frameworks"].items()}
+    if "install_required_paths" in result:
+        paths = [relative_path(item) for item in result["install_required_paths"]]
+        if any(not any(part not in ("", ".") for part in path.split("/")) for path in paths):
+            raise ValueError("Install markers must name files or subfolders inside the installation.")
+        result["install_required_paths"] = paths
+    for key in ("custom_frameworks", "framework_launch_exes"):
+        if key in result:
+            result[key] = {k: relative_path(v) for k, v in result[key].items()}
+    root = result.get("mod_data_root", "game")
+    if root not in ("game", "prefix"):
+        raise ValueError("mod_data_root must be game or prefix.")
+    if root == "prefix":
+        if deploy_type != "standard":
+            raise ValueError("Prefix deployment requires the standard deployment type.")
+        result["mod_data_path"] = prefix_mod_data_path(result.get("mod_data_path", ""))
     if "filemap_casing_pins" in result:
         result["filemap_casing_pins"] = {relative_path(k): relative_path(v)
                                        for k, v in result["filemap_casing_pins"].items()}

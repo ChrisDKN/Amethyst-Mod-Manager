@@ -40,6 +40,7 @@ from Utils.games.installations import (
     discover_prefix,
     heroic_app_names as _heroic_app_names,
     is_native_exe_name as _is_native_exe_name,
+    missing_install_paths,
 )
 
 # Floor for the path fields so they never collapse to a few characters when the
@@ -762,7 +763,8 @@ class ConfigureGameView(QWidget):
             self._appimage_status = None
             self._appimage_edit = None
             self._appimage_scan_btn = None
-            has_prefix_src = bool(getattr(g, "steam_id", None)
+            has_prefix_src = bool(getattr(g, "mod_data_root", "game") == "prefix"
+                                  or getattr(g, "steam_id", None)
                                   or _heroic_app_names(g)
                                   or _lutris_available(g)
                                   or _faugus_available(g)
@@ -1478,8 +1480,13 @@ class ConfigureGameView(QWidget):
             else:
                 msg, tone = "Found via Steam libraries.", "TEXT_OK"
         else:
-            present = self._exe_present_in(path)
-            if present is False:
+            missing = missing_install_paths(self._game, path)
+            present = self._exe_present_in(path) if not missing else False
+            if missing:
+                msg = self.tr("Required game files or folders are missing: {0}").format(
+                    ", ".join(missing))
+                tone = "TEXT_ERR"
+            elif present is False:
                 names = ", ".join(self._exe_names())
                 msg = self.tr("Executable ({0}) not found in this folder - "
                               "double-check the path.").format(names)
@@ -1619,8 +1626,14 @@ class ConfigureGameView(QWidget):
             self._found_path = path
             self._install_source = None
             self._install_explicit = False
-            present = self._exe_present_in(path)
-            if present is False:
+            missing = missing_install_paths(self._game, path)
+            present = self._exe_present_in(path) if not missing else False
+            if missing:
+                self._game_status.setText(
+                    self.tr("Required game files or folders are missing: {0}").format(
+                        ", ".join(missing)))
+                self._game_status.setStyleSheet(f"color:{self._c('TEXT_ERR')};")
+            elif present is False:
                 names = ", ".join(self._exe_names())
                 self._game_status.setText(
                     self.tr("Executable ({0}) not found in this folder - "
@@ -2088,16 +2101,21 @@ class ConfigureGameView(QWidget):
         self._game_status.setText(self.tr("Scanning all drives…"))
         self._game_status.setStyleSheet(f"color:{self._c('TEXT_WARN')};")
         self._scan_btn.setEnabled(False)
-        threading.Thread(target=self._drive_scan_worker, args=(exe_names,),
+        threading.Thread(target=self._drive_scan_worker, args=(exe_names, g),
                          daemon=True, name="drive-scan").start()
 
-    def _drive_scan_worker(self, exe_names):
+    def _drive_scan_worker(self, exe_names, game):
         from Utils.app_log import app_log
         found = None
         try:
             from Utils.launchers.steam import scan_drives_for_exe
             app_log(f"[Configure Game] Scanning all drives for: {exe_names}")
-            found = scan_drives_for_exe(exe_names)
+            if getattr(game, "install_required_paths", ()):
+                from Utils.games.installations import matching_executables
+                found = scan_drives_for_exe(
+                    exe_names, accept_install=lambda path: bool(matching_executables(game, path)))
+            else:
+                found = scan_drives_for_exe(exe_names)
             app_log(f"[Configure Game] Drive scan result: {found or 'not found'}")
         except Exception as exc:
             import traceback
@@ -2375,7 +2393,6 @@ class ConfigureGameView(QWidget):
             self._game_status.setText(self.tr("Set the game installation folder first."))
             self._game_status.setStyleSheet(f"color:{self._c('TEXT_ERR')};")
             return
-
         staging_root = self._custom_staging
         if staging_root is None:
             try:
@@ -2403,6 +2420,13 @@ class ConfigureGameView(QWidget):
         ]
         if blocked:
             self._start_flatpak_path_grant(blocked)
+            return
+
+        missing = missing_install_paths(g, self._found_path)
+        if missing:
+            self._game_status.setText(
+                self.tr("Required game files or folders are missing: {0}").format(", ".join(missing)))
+            self._game_status.setStyleSheet(f"color:{self._c('TEXT_ERR')};")
             return
 
         if (self._uses_appimage_path and self._found_appimage
@@ -2450,6 +2474,12 @@ class ConfigureGameView(QWidget):
         proposed._prefix_path = self._found_prefix
         proposed._staging_path = staging_root
         proposed._save_path_override = self._custom_saves
+        if (getattr(g, "mod_data_root", "game") == "prefix"
+                and proposed.get_mod_data_path() is None):
+            self._prefix_status.setText(self.tr(
+                "Select an existing Wine or Proton prefix and a mod path within it."))
+            self._prefix_status.setStyleSheet(f"color:{self._c('TEXT_ERR')};")
+            return
         if runtime_mode is not None:
             proposed._runtime_mode = runtime_mode
         if self._openmw_cfg_edit is not None:

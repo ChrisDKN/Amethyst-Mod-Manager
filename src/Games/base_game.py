@@ -5,7 +5,7 @@ Abstract base class that all game handlers must subclass.
 To add support for a new game:
   1. Create a new .py file in the Games/ directory
   2. Subclass BaseGame and implement all abstract methods/properties
-  3. Drop the file in - it will be auto-discovered by Utils/game_loader.py
+  3. Register the file in the package's Meson install list
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from functools import wraps
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from Utils.config_paths import get_game_config_dir, get_game_config_path
+from Utils.config_paths import get_game_config_dir, get_game_config_path, get_profiles_dir
 from Utils.deployment import LinkMode
 from Utils.launchers.steam import find_prefix as _find_steam_prefix
 from Utils.games.instances import guard_path_save
@@ -201,6 +201,8 @@ class BaseGame(ABC):
     # __init__ hasn't assigned it yet, rather than raising AttributeError.
     _prefix_path: "Path | None" = None
     _prefix_path_cleared: bool = False
+    _game_path: Path | None = None
+    _staging_path: Path | None = None
 
     # App ID of the non-Steam shortcut this game was configured through, or "".
     # Set only when Configure Game resolved the install via shortcuts.vdf, and
@@ -381,6 +383,8 @@ class BaseGame(ABC):
         (e.g. Steam vs Epic/Heroic).  Checked after ``exe_name``.
         """
         return []
+
+    install_required_paths: tuple[str, ...] = ()
 
     def detect_standalone_install(self) -> Path | None:
         """Find a validated install using bounded local hints, without scanning drives."""
@@ -1906,12 +1910,8 @@ class BaseGame(ABC):
     # Paths
     # -----------------------------------------------------------------------
 
-    @abstractmethod
     def get_game_path(self) -> Path | None:
-        """
-        Return the root install directory of the game, or None if not set.
-        e.g. /home/deck/.steam/steamapps/common/Skyrim Special Edition
-        """
+        return self._game_path
 
     def get_global_game_path(self) -> Path | None:
         """Return the configured game path before profile overrides."""
@@ -1930,13 +1930,32 @@ class BaseGame(ABC):
     # root-flagged 'Data Files/foo.esp' entries are still recognised.
     game_data_subpath_override: str = ""
 
-    @abstractmethod
+    mod_data_path: str | None = None
+    mod_data_root: str = "game"
+    mod_data_created_on_deploy: bool = False
+
     def get_mod_data_path(self) -> Path | None:
-        """
-        Return the directory inside the game where mod files are installed.
-        e.g. for Skyrim SE: <game_path>/Data
-        Returns None if game_path is not configured.
-        """
+        relative = self.mod_data_path
+        if relative is None:
+            return None
+        if self.mod_data_root == "prefix":
+            prefix = self.get_prefix_path()
+            if prefix is None:
+                return None
+            from Utils.games.custom_definitions import prefix_mod_data_path
+
+            try:
+                if not prefix.is_dir():
+                    return None
+                root = prefix.resolve()
+                target = (root / prefix_mod_data_path(relative)).resolve()
+            except (OSError, RuntimeError, ValueError):
+                return None
+            if target == root or not target.is_relative_to(root):
+                return None
+            return target
+        root = self.get_game_path()
+        return root / relative if root is not None else None
 
     def get_vanilla_plugins_path(self) -> Path | None:
         """
@@ -1949,14 +1968,9 @@ class BaseGame(ABC):
         """
         return self.get_mod_data_path()
 
-    @abstractmethod
     def get_mod_staging_path(self) -> Path:
-        """
-        Return the path where this manager stages installed mods before
-        linking them into the game. Always returns a Path regardless of
-        whether the directory exists yet.
-        e.g. Profiles/Skyrim Special Edition/mods/
-        """
+        root = self._staging_path or get_profiles_dir() / self.name
+        return root / "mods"
 
     def get_hardlink_deploy_targets(self) -> list[tuple[str, "Path | None"]]:
         """
@@ -1966,7 +1980,10 @@ class BaseGame(ABC):
         The default returns just the game directory.  Games that also deploy
         into the Proton prefix (e.g. The Sims 4, BG3) should override this.
         """
-        return [("Game directory", self.get_game_path())]
+        targets = [("Game directory", self.get_game_path())]
+        if self.mod_data_root == "prefix":
+            targets.append(("Prefix mod data directory", self.get_mod_data_path()))
+        return targets
 
     def get_profile_root(self) -> Path:
         """
@@ -3076,9 +3093,20 @@ class BaseGame(ABC):
             errors.append(
                 f"Game path not set or does not exist for '{self.name}'."
             )
+        if self._game_path is not None and self.install_required_paths:
+            from Utils.games.installations import missing_install_paths
+
+            missing = missing_install_paths(self, self._game_path)
+            if missing:
+                errors.append("Required game files or folders are missing: " + ", ".join(missing))
         data_path = self.get_mod_data_path()
-        if data_path is not None and not data_path.exists():
-            errors.append(f"Mod data directory does not exist: {data_path}")
+        if data_path is None and self.mod_data_root == "prefix":
+            errors.append("A configured Wine or Proton prefix and a mod directory inside it are required.")
+        elif data_path is not None and not _is_available_directory(data_path):
+            if data_path.exists() or data_path.is_symlink():
+                errors.append(f"Mod data path is not a directory: {data_path}")
+            elif not self.mod_data_created_on_deploy:
+                errors.append(f"Mod data directory does not exist: {data_path}")
         return errors
 
     def post_build_filemap(self, filemap_path: "Path", staging_path: "Path") -> None:

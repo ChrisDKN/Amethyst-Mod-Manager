@@ -1693,7 +1693,7 @@ def parse_acf_beta_key(acf_path: Path) -> str | None:
 
 
 def find_game_by_steam_id(
-    libraries: list[Path], steam_id: str, exe_name: str
+    libraries: list[Path], steam_id: str, exe_name: str, *, accept_install=None
 ) -> Path | None:
     """
     Locate a game's install folder using its Steam App ID and appmanifest.
@@ -1720,7 +1720,7 @@ def find_game_by_steam_id(
         if not installdir:
             continue
         game_dir = common / installdir
-        if not game_dir.is_dir():
+        if not game_dir.is_dir() or (accept_install is not None and not accept_install(game_dir)):
             continue
         if has_subdir:
             candidate = game_dir / exe_name
@@ -1754,7 +1754,7 @@ def find_game_by_steam_id(
     return None
 
 
-def find_game_in_libraries(libraries: list[Path], exe_name: str) -> Path | None:
+def find_game_in_libraries(libraries: list[Path], exe_name: str, *, accept_install=None) -> Path | None:
     """
     Search each library's steamapps/common/* subfolder for exe_name.
     Returns the game root directory (the <GameFolder>) or None if not found.
@@ -1776,7 +1776,7 @@ def find_game_in_libraries(libraries: list[Path], exe_name: str) -> Path | None:
                 if has_subdir:
                     # Check as a relative path: <GameFolder>/bin/bg3.exe
                     candidate = game_dir / exe_name
-                    if candidate.is_file():
+                    if candidate.is_file() and (accept_install is None or accept_install(game_dir)):
                         return game_dir
                     # Case-insensitive fallback: walk the subpath segments
                     parts = exe_lower.replace("\\", "/").split("/")
@@ -1794,11 +1794,12 @@ def find_game_in_libraries(libraries: list[Path], exe_name: str) -> Path | None:
                             break
                         cur = match
                     else:
-                        if cur.is_file():
+                        if cur.is_file() and (accept_install is None or accept_install(game_dir)):
                             return game_dir
                 else:
                     for entry in game_dir.iterdir():
-                        if entry.name.lower() == exe_lower and entry.is_file():
+                        if (entry.name.lower() == exe_lower and entry.is_file()
+                                and (accept_install is None or accept_install(game_dir))):
                             return game_dir
         except PermissionError:
             continue
@@ -1807,13 +1808,14 @@ def find_game_in_libraries(libraries: list[Path], exe_name: str) -> Path | None:
 
 
 def scan_drives_for_exe(exe_names: list[str],
-                        stop_event: "threading.Event | None" = None) -> Path | None:
+                        stop_event: "threading.Event | None" = None,
+                        *, accept_install=None) -> Path | None:
     """Scan all mounted drives for any of *exe_names*, stopping at first match.
 
     Returns the directory containing the executable, adjusted for any declared
     relative subpath.
     """
-    return _scan_drives(exe_names, stop_event, return_file=False)
+    return _scan_drives(exe_names, stop_event, return_file=False, accept_install=accept_install)
 
 
 def scan_drives_for_file(file_patterns: list[str],
@@ -1827,7 +1829,7 @@ def scan_drives_for_file(file_patterns: list[str],
 def _scan_drives(file_names: list[str],
                  stop_event: "threading.Event | None",
                  return_file: bool,
-                 case_sensitive: bool = True) -> Path | None:
+                 case_sensitive: bool = True, accept_install=None) -> Path | None:
     """Shared all-drive scanner for game executables and standalone files.
 
     Walks every real (non-pseudo) mount point from /proc/mounts, fanning
@@ -1882,7 +1884,7 @@ def _scan_drives(file_names: list[str],
         return next((declared for pattern, declared in glob_names
                      if fnmatch.fnmatchcase(candidate, pattern)), None)
 
-    def _match_result(dirpath, declared: str, matched: str) -> Path:
+    def _match_result(dirpath, declared: str, matched: str) -> Path | None:
         """Strip the matched exe's declared sub-path off its directory."""
         if return_file:
             return Path(dirpath) / matched
@@ -1891,8 +1893,9 @@ def _scan_drives(file_names: list[str],
         for parents in name_parents[declared]:
             n = len(parents)
             if n and len(lower) > n and lower[-n:] == parents:
-                return Path(*d.parts[:-n])
-        return d
+                d = Path(*d.parts[:-n])
+                break
+        return d if accept_install is None or accept_install(d) else None
 
     # fuse.portal is the xdg document portal: it mirrors folders the user
     # previously picked in a portal file dialog under /run/user/<uid>/doc/…,
@@ -1971,8 +1974,9 @@ def _scan_drives(file_names: list[str],
                             else:
                                 declared = _declared_match(entry.name)
                                 if declared is not None:
-                                    return _match_result(
-                                        dirpath, declared, entry.name)
+                                    match = _match_result(dirpath, declared, entry.name)
+                                    if match is not None:
+                                        return match
                         except OSError:
                             continue
             except OSError:
@@ -1996,7 +2000,9 @@ def _scan_drives(file_names: list[str],
                     else:
                         declared = _declared_match(entry.name)
                         if declared is not None:
-                            return _match_result(d, declared, entry.name), []
+                            match = _match_result(d, declared, entry.name)
+                            if match is not None:
+                                return match, []
         except OSError:
             pass
         return None, subs
