@@ -2736,12 +2736,6 @@ class MainWindow(QMainWindow, PluginPanelControls):
             ("Nexus", self.tr("Nexus"), "nexus.png", [
                 (self.tr("Open Nexus Mods"), self._open_nexus_browser_tab),
                 (self.tr("Open game on nexus"), self._open_game_on_nexus),
-                None,
-                (self.tr("Login to Nexus"), lambda: self._open_connections("nexus")),
-                (self._nxm_menu_label(), self._nexus_toggle_nxm),
-                (self.tr("Nexus link forwarding…"), self._nexus_link_forwarding),
-                (self.tr("Identify installed mods from supported sources"),
-                 self._identify_installed_sources),
                 (self.tr("Collections"), [
                     (self.tr("Browse collections…"), self._open_collections_tab),
                     (self.tr("Installed Collections"), self._open_installed_collections_tab),
@@ -2753,6 +2747,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     (self.tr("Download Manifest…"),
                      self._download_collection_manifests, "dl_manifest"),
                 ]),
+                None,
+                (self.tr("Login to Nexus"), lambda: self._open_connections("nexus")),
+                (self._nxm_menu_label(), self._nexus_toggle_nxm),
+                (self.tr("Nexus link forwarding…"), self._nexus_link_forwarding),
+                (self.tr("Identify installed mods from supported sources"),
+                 self._identify_installed_sources),
             ]),
             # Shown only for games declaring a thunderstore_community (see
             # _sync_thunderstore_button) - unlike Nexus, most games aren't on
