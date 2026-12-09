@@ -20,15 +20,19 @@ hide it completely. Drag the divider back up to show it again. You can also
 disable **Show Nexus info beneath the modlist** in the plugin's settings. The
 panel distinguishes the current Nexus version from the installed version.
 
-Click the mod image to open it in Amethyst's image viewer tab. The viewer loads
-the full-size image in the background and supports zoom, pan and double-click
-to fit. Clicking the same mod's image again focuses its existing tab. Image tabs
-also work when the second modlist is detached, and close when the plugin unloads.
+On Amethyst versions with Nexus gallery support, arrows appear on mods with
+multiple images. Use them to cycle through the gallery. Click the current image
+to open it in Amethyst's viewer with zoom, pan and double-click to fit. The viewer
+reuses one tab per mod and loads the selected image at full size when available.
+Image tabs also work when the second modlist is detached, and close when the
+plugin unloads. Older hosts continue to show the cover image.
 
 Nexus requests run on a single background worker after a short selection delay.
 Successful results are cached in memory for ten minutes (at most 64 mods).
 Obsolete queued requests and late results are discarded. Failed requests retain
 saved local descriptions and versions; unavailable counts display a dash.
+The gallery uses Amethyst's optional `nexus.mods.gallery.start` read method
+with its default adult-content filter.
 Images load through Amethyst's existing thumbnail loader. The description is the
 plain-text Nexus summary, the same short description used by the modlist hover
 tooltip. Embedded description resources are not loaded.

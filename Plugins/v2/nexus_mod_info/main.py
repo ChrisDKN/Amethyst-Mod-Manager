@@ -7,19 +7,24 @@ import weakref
 from collections import OrderedDict
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QSplitter,
-    QTextBrowser, QVBoxLayout, QWidget,
+    QTextBrowser, QToolButton, QVBoxLayout, QWidget,
 )
 from shiboken6 import isValid
 
 from Nexus.nexus_meta import normalise_game_domain, read_meta
+from gui_qt.appearance.theme import bind_theme_icon
 from gui_qt.previews.image_view import ImageView
 from gui_qt.runtime.safe_emit import safe_emit
+from gui_qt.runtime.worker import LatestWorker
 from gui_qt.widgets.card_helpers import ThumbnailLoader
 from gui_qt.widgets.eliding_label import ElidingLabel
+
+
+GALLERY_METHOD = "nexus.mods.gallery.start"
 
 
 class Fetcher(QObject):
@@ -117,12 +122,43 @@ class Description(QTextBrowser):
 
 class ModImage(QLabel):
     clicked = Signal()
+    step_requested = Signal(int)
 
     def __init__(self, text="", parent=None):
         super().__init__(text, parent)
         self._source_pixmap = None
         self.setMinimumSize(0, 0)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.arrows = (
+            self._arrow("left.png", "Previous image", -1),
+            self._arrow("right.png", "Next image", 1),
+        )
+
+    def _arrow(self, icon, label, step):
+        button = QToolButton(self)
+        button.setObjectName("NexusCardImageButton")
+        button.setIconSize(QSize(16, 16))
+        button.setCursor(Qt.PointingHandCursor)
+        button.setToolTip(label)
+        button.setAccessibleName(label)
+        bind_theme_icon(button, icon, 16, "DROPDOWN_ARROW")
+        button.clicked.connect(lambda: self.step_requested.emit(step))
+        button.hide()
+        return button
+
+    def set_gallery_size(self, count):
+        for button in self.arrows:
+            button.setVisible(count > 1)
+        self._position_arrows()
+
+    def _position_arrows(self):
+        previous, next_image = self.arrows
+        height = min(54, self.height())
+        for button in self.arrows:
+            button.resize(30, height)
+        y = (self.height() - height) // 2
+        previous.move(6, y)
+        next_image.move(self.width() - next_image.width() - 6, y)
 
     def setPixmap(self, pixmap):
         self._source_pixmap = pixmap
@@ -146,6 +182,7 @@ class ModImage(QLabel):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.fit_image()
+        self._position_arrows()
 
     def set_available(self, available):
         self.available = available
@@ -168,17 +205,28 @@ class ModImage(QLabel):
 
 
 class ImageTab(ImageView):
-    loaded = Signal(object, str)
+    loaded = Signal(str, object, str)
 
     def __init__(self, url, preview=None):
-        super().__init__(pixmap=preview)
-        self.status = QLabel("Loading full-size image…", self)
+        super().__init__()
+        self.status = QLabel(self)
         self.status.setWordWrap(True)
         self.layout().insertWidget(0, self.status)
         self.loaded.connect(self.show_image)
         self.stopped = threading.Event()
+        self.worker = LatestWorker("nexus-mod-image")
+        self.url = ""
+        self.destroyed.connect(lambda *_, stopped=self.stopped: stopped.set())
+        self.open_image(url, preview)
+
+    def open_image(self, url, preview):
+        if url == self.url:
+            return
+        self.url = url
+        self._canvas.set_image(preview)
+        self.status.setText("Loading full-size image…")
+        self.status.show()
         stopped, loaded = self.stopped, self.loaded
-        self.destroyed.connect(lambda *_: stopped.set())
 
         def fetch():
             import requests
@@ -194,12 +242,12 @@ class ImageTab(ImageView):
             except Exception:
                 error = "Could not load the full-size image."
             if not stopped.is_set():
-                safe_emit(loaded, image, error)
+                safe_emit(loaded, url, image, error)
 
-        threading.Thread(target=fetch, daemon=True, name="nexus-mod-image").start()
+        self.worker.submit(fetch)
 
-    def show_image(self, image, error):
-        if self.stopped.is_set():
+    def show_image(self, url, image, error):
+        if url != self.url or self.stopped.is_set():
             return
         self.status.setText(error)
         self.status.setVisible(bool(error))
@@ -208,6 +256,7 @@ class ImageTab(ImageView):
 
     def tab_closing(self):
         self.stopped.set()
+        self.worker.discard_pending()
 
 
 class InfoPanel(QWidget):
@@ -218,7 +267,13 @@ class InfoPanel(QWidget):
         self.identity = None
         self.generation = 0
         self.cancel = lambda: None
+        self.cancel_gallery = lambda: None
         self.image_url = ""
+        self.full_image_url = ""
+        self.cover_url = ""
+        self.gallery = None
+        self.gallery_pending = False
+        self.image_index = 0
         self.description_source = ""
         self.setObjectName("NexusModInfoPanel")
         self.setMinimumSize(0, 0)
@@ -235,6 +290,7 @@ class InfoPanel(QWidget):
         self.image = ModImage("No image")
         self.image.set_available(False)
         self.image.clicked.connect(self.open_image)
+        self.image.step_requested.connect(self.cycle_image)
         self.image.setAlignment(Qt.AlignCenter)
         self.image.setWordWrap(True)
         content.addWidget(self.image, 1)
@@ -287,9 +343,14 @@ class InfoPanel(QWidget):
             return
         self.identity = identity
         self.cancel()
+        self.cancel_gallery()
         self.debounce.stop()
         self.generation += 1
-        self.image_url = self.description_source = ""
+        self.image_url = self.full_image_url = self.cover_url = self.description_source = ""
+        self.gallery = None
+        self.gallery_pending = False
+        self.image_index = 0
+        self.image.set_gallery_size(0)
         self.image.clear()
         self.image.setText("No image")
         self.image.set_available(False)
@@ -325,7 +386,44 @@ class InfoPanel(QWidget):
             if self.service.active and isValid(self) and generation == self.generation:
                 self.show_result(result, error)
 
+        self.fetch_gallery(generation)
         self.cancel = self.service.fetcher.request(self.key, ready)
+
+    def fetch_gallery(self, generation):
+        context = self.service.context
+        read_async = context.get("read_async")
+        if not callable(read_async) or GALLERY_METHOD not in context.get("available_methods", ()):
+            return
+        self.gallery_pending = True
+        self.image.setText("Loading image…")
+        domain, mod_id = self.key
+
+        def ready(result, error=None):
+            if self.service.active and isValid(self) and generation == self.generation:
+                self.show_gallery(result, error)
+
+        try:
+            self.cancel_gallery = read_async(GALLERY_METHOD, {"domain": domain, "mod_id": mod_id},
+                                             ready, on_error=lambda error: ready(None, error))
+        except (RuntimeError, ValueError):
+            ready(None)
+
+    def show_gallery(self, result, error):
+        self.gallery_pending = False
+        if result is not None:
+            images = [(image["preview_url"], image.get("full_url") or image["preview_url"])
+                      for image in result.get("images", ())]
+            if images or result.get("adult_content"):
+                self.gallery = images
+        elif error and error.get("details", {}).get("status_code") in (403, 451):
+            self.gallery = []
+        self.image.set_gallery_size(len(self.gallery or ()))
+        if self.gallery:
+            self.show_image(*self.gallery[0])
+        elif self.gallery is not None:
+            self.show_image("")
+        else:
+            self.show_image(self.cover_url)
 
     def show_result(self, result, error):
         self.message.setText(error)
@@ -344,17 +442,30 @@ class InfoPanel(QWidget):
         self.description_source = (result.get("description") or self.meta.description or "").strip()
         self.description.setPlainText(self.description_source or "No description available.")
         self.description.verticalScrollBar().setValue(0)
-        self.image_url = result.get("picture_url") or ""
-        self.image.setText("Image unavailable" if self.image_url else "No image")
-        available = self.image_url.startswith(("https://", "http://"))
+        self.cover_url = result.get("picture_url") or ""
+        if not self.gallery_pending and self.gallery is None:
+            self.show_image(self.cover_url)
+
+    def show_image(self, url, full_url=""):
+        self.image_url = url
+        self.full_image_url = full_url or url
+        self.thumbnails.discard_pending()
+        self.image.clear()
+        available = url.startswith(("https://", "http://"))
+        self.image.setText("Image unavailable" if available else "No image")
         self.image.set_available(available)
         if available:
-            self.thumbnails.request(self.generation, self.image_url)
+            self.thumbnails.request(self.generation, url)
+
+    def cycle_image(self, step):
+        if self.gallery and len(self.gallery) > 1:
+            self.image_index = (self.image_index + step) % len(self.gallery)
+            self.show_image(*self.gallery[self.image_index])
 
     def open_image(self):
         if self.image.available and self.service.active:
             self.service.open_image(
-                self.key, self.image_url, self.title.text(),
+                self.key, self.full_image_url, self.title.text(),
                 self.thumbnails.cached(self.image_url))
 
     def thumbnail_ready(self, _request_id, _pixmap):
@@ -367,6 +478,7 @@ class InfoPanel(QWidget):
         self.generation += 1
         self.debounce.stop()
         self.cancel()
+        self.cancel_gallery()
         self.thumbnails.discard_pending()
 
 
@@ -458,7 +570,9 @@ class Service:
             if tabs is None:
                 continue
             key = f"nexus-info-image:{mod_key[0]}/{mod_key[1]}"
-            if tabs.has_key(key):
+            viewer = tabs.content_for_key(key)
+            if viewer is not None:
+                viewer.open_image(url, preview)
                 tabs.focus_key(key)
                 return
             viewer = ImageTab(url, preview)
@@ -510,7 +624,8 @@ def create_view(context, parent, on_close):
         "to see its image, short description, downloads, endorsements and version.\n\n"
         "Connect Nexus Mods in Amethyst Settings. Drag the divider above the "
         "panel to resize it, or drag it all the way down to hide it. "
-        "Drag it back up to show the panel again. Click the mod image to open "
+        "Drag it back up to show the panel again. Use the arrows to cycle "
+        "through gallery images. Click the current image to open "
         "it in an image viewer tab.")
     label.setWordWrap(True)
     label.setTextFormat(Qt.PlainText)
