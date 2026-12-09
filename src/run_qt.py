@@ -30,7 +30,7 @@ _BOOTSTRAP_IMPORT_STARTED = _PYTHON_ENTRY_STARTED
 import app_bootstrap
 _BOOTSTRAP_SETUP_STARTED = time.perf_counter()
 
-_BOOTSTRAP_TIMINGS = app_bootstrap.setup_environment()
+_BOOTSTRAP_TIMINGS = app_bootstrap.setup_environment(desktop_crash_reporting=True)
 _BOOTSTRAP_FINISHED = time.perf_counter()
 
 # Apply after saved overrides, before Qt imports; keep Wayland-only sessions usable.

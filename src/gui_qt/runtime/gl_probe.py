@@ -13,7 +13,9 @@ from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
 from shiboken6 import delete
 
-from gui_qt.runtime.gl_support import _foreign_gl_libs, preview_surface_format
+from gui_qt.runtime.gl_support import (
+    _foreign_gl_libs, _PROBE_INFO_PREFIX, context_details, preview_surface_format,
+)
 
 
 def main() -> int:
@@ -59,27 +61,13 @@ def main() -> int:
             if QOpenGLContext.currentContext() != ctx:
                 finish(4)
                 return
+            self.info = context_details(ctx)
+            print(_PROBE_INFO_PREFIX + json.dumps(self.info), flush=True)
             fmt = ctx.format()
             if ctx.isOpenGLES() or fmt.version() < (3, 3):
                 finish(6, f"Received {'OpenGL ES' if ctx.isOpenGLES() else 'OpenGL'} "
                           f"{fmt.majorVersion()}.{fmt.minorVersion()}")
                 return
-            functions = ctx.functions()
-
-            def gl_string(token):
-                value = functions.glGetString(token)
-                if isinstance(value, (bytes, bytearray)):
-                    return value.decode("utf-8", "replace")
-                return str(value or "")
-
-            self.info = {
-                "renderer": gl_string(0x1F01),
-                "vendor": gl_string(0x1F00),
-                "version": gl_string(0x1F02),
-                "glsl": gl_string(0x8B8C),
-                "surface": f"{fmt.majorVersion()}.{fmt.minorVersion()}",
-                "gles": ctx.isOpenGLES(),
-            }
             self.program = QOpenGLShaderProgram(self)
             vertex = """#version 330 core
 const vec2 vertices[3] = vec2[3](vec2(-1, -1), vec2(3, -1), vec2(-1, 3));
@@ -183,5 +171,5 @@ void main() { color = vec4(0.25, 0.5, 0.75, 1); }
     window.close()
     delete(window)
     if result == 0:
-        print("__AMM_GL_INFO__" + json.dumps({**info, "validated": True}), flush=True)
+        print(_PROBE_INFO_PREFIX + json.dumps({**info, "validated": True}), flush=True)
     return result if result is not None else 8

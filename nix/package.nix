@@ -24,6 +24,7 @@ let
   pythonEnv = python3.withPackages (ps: [
     ps.pyside6
     ps.requests
+    ps.sentry-sdk
     ps.py7zr
     ps.rarfile
     ps.pillow

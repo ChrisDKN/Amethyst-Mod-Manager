@@ -2600,6 +2600,11 @@ def run_collection_install(
                   else "complete" if report.ready else "incomplete")
         ownership.finish(status, report=report.to_dict())
 
+    if report.verified and not report.ready and not _col_stop.is_set():
+        from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+        report_failure(Failure.COLLECTION_INSTALL, component=built_in_component(game, "Games"),
+                       reason="required_files_missing" if report.missing_required else "finalization_failed")
+
     # Terminal handling
     if _col_cancel.is_set():
         cb.on_cancelled(profile_dir)

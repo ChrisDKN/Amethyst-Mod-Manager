@@ -519,15 +519,18 @@ class WizardViewBase(QWidget):
             import shutil
             from Utils.wizards.archives import extract_archive
             from Utils.bethesda.xedit import applications_dir, flatten_subdirs
+            phase = ""
             try:
                 if archive is None or not archive.is_file():
                     raise RuntimeError(self.tr("Archive not found."))
+                phase = "extract"
                 dest = applications_dir(game, app_dir)
                 dest.mkdir(parents=True, exist_ok=True)
                 safe_emit(self._extract_status_sig,
                           self.tr("Extracting {0}…").format(archive.name), "")
                 self._log(f"{tool_label} Wizard: extracting {archive.name} → {dest}")
                 paths = extract_archive(archive, dest)
+                phase = "archive_layout"
                 file_count = len([p for p in paths if p.is_file()])
                 self._log(f"{tool_label} Wizard: extracted {file_count} file(s).")
                 if marker:
@@ -566,6 +569,10 @@ class WizardViewBase(QWidget):
                           ok_text())
                 safe_emit(self._extract_done_sig, True)
             except Exception as exc:
+                if phase:
+                    from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+                    report_failure(Failure.WIZARD_INSTALL, component=built_in_component(self, "wizards_qt"),
+                                   reason=phase)
                 safe_emit(self._extract_status_sig,
                           self.tr("Error: {0}").format(exc), err_text())
                 self._log(f"{tool_label} Wizard: extract error: {exc}")
@@ -602,10 +609,12 @@ class WizardViewBase(QWidget):
                 extract_archive, fetch_latest_github_asset,
             )
             from Utils.bethesda.xedit import applications_dir, flatten_subdirs
+            phase = "release_lookup"
             try:
                 safe_emit(status_sig,
                           self.tr("Fetching latest release from GitHub…"), "")
                 tag, dl_url = fetch_latest_github_asset(api_url, keywords)
+                phase = "download"
                 safe_emit(status_sig,
                           self.tr("Downloading {0}…").format(tag), "")
                 self._log(f"{tool_label} Wizard: downloading {tag} from {dl_url}")
@@ -624,12 +633,14 @@ class WizardViewBase(QWidget):
                 if progress_sig is not None:
                     safe_emit(progress_sig, 100)
                 safe_emit(status_sig, self.tr("Extracting…"), "")
+                phase = "extract"
 
                 dest = applications_dir(game, app_dir)
                 dest.mkdir(parents=True, exist_ok=True)
                 paths = extract_archive(tmp_path, dest)
                 tmp_path.unlink(missing_ok=True)
 
+                phase = "archive_layout"
                 file_count = len([p for p in paths if p.is_file()])
                 flatten_subdirs(dest, exe_name)
                 if not (dest / exe_name).is_file():
@@ -644,6 +655,9 @@ class WizardViewBase(QWidget):
                           ok_text())
                 safe_emit(done_sig, True)
             except Exception as exc:
+                from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+                report_failure(Failure.WIZARD_INSTALL, component=built_in_component(self, "wizards_qt"),
+                               reason=phase)
                 safe_emit(status_sig,
                           self.tr("Error: {0}").format(exc), err_text())
                 self._log(f"{tool_label} Wizard: download error: {exc}")

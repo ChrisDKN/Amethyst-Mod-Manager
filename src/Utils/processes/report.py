@@ -31,13 +31,14 @@ _local = threading.local()
 class LaunchReport:
     """Outcome of one launch attempt. Fires ``on_fail(detail)`` at most once."""
 
-    def __init__(self, on_fail: Callable[[str], None]):
+    def __init__(self, on_fail: Callable[[str], None], *, game=None):
         self._on_fail = on_fail
         self._lock = threading.Lock()
         self._spawned = False
         self._fired = False
         self._cancelled = False
         self._last_note = ""
+        self._game = game
 
     @property
     def spawned(self) -> bool:
@@ -62,12 +63,17 @@ class LaunchReport:
         with self._lock:
             self._cancelled = True
 
-    def mark_failed(self, detail: str = "") -> None:
+    def mark_failed(self, detail: str = "", *, status: int | None = None) -> None:
         with self._lock:
             if self._fired or self._cancelled:
                 return
             self._fired = True
             cb, note = self._on_fail, self._last_note
+        if self._game is not None:
+            from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+            report_failure(Failure.GAME_LAUNCH, component=built_in_component(self._game, "Games"),
+                           reason="early_exit" if status is not None else "launch_failed",
+                           status=status)
         try:
             cb(detail or note)
         except Exception:
@@ -101,10 +107,10 @@ def bind(rep: Optional[LaunchReport]):
 
 
 @contextmanager
-def report(on_fail: Callable[[str], None]):
+def report(on_fail: Callable[[str], None], *, game=None):
     """Open a report for a launch attempt; yields it so the caller can
     ``finish()`` once the (synchronous part of the) launch has returned."""
-    rep = LaunchReport(on_fail)
+    rep = LaunchReport(on_fail, game=game)
     with bind(rep):
         yield rep
 
@@ -189,6 +195,20 @@ def mark_exit(rep: Optional[LaunchReport], started: float, rc: int,
         return
     advice = explain_stderr(stderr_tail)
     if advice:
-        rep.mark_failed(advice)
+        rep.mark_failed(advice, status=rc)
         return
-    rep.mark_failed(f"{label} exited immediately with code {rc}.")
+    rep.mark_failed(f"{label} exited immediately with code {rc}.", status=rc)
+
+
+def wizard_failure(owner, runner: str, *, started: float | None = None,
+                   status: int | None = None, error: BaseException | None = None) -> None:
+    if owner is None or (started is not None and (
+            not status or status in (-15, -9, -2, 130, 137, 143)
+            or time.monotonic() - started > EARLY_EXIT_SECONDS)):
+        return
+    from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+    component = built_in_component(owner, "wizards_qt")
+    if component:
+        outcome = "early_exit" if started is not None else "launch_failed"
+        report_failure(Failure.WIZARD_LAUNCH, component=component, reason=f"{runner}_{outcome}",
+                       status=error.errno if isinstance(error, OSError) else status)

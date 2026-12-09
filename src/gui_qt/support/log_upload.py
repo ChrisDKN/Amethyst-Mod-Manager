@@ -126,7 +126,7 @@ class LogUploadOverlay(OverlayBase):
                 from Utils.sharing.paste import MAX_UPLOAD_BYTES, upload_text
                 text = self._log_text
                 if self._log_path is not None:
-                    text = _read_log_tail(self._log_path, MAX_UPLOAD_BYTES)
+                    text = read_log_tail(self._log_path, MAX_UPLOAD_BYTES)
                 url = upload_text(_scrub_home(text))
             except Exception as exc:
                 self._safe_emit(self._upload_done, "", str(exc))
@@ -178,13 +178,13 @@ def _scrub_home(text: str) -> str:
     return text
 
 
-def _read_log_tail(path: Path, max_bytes: int) -> str:
-    size = path.stat().st_size
+def read_log_tail(path: Path, max_bytes: int) -> str:
     allowance = max(0, int(max_bytes) - 160)
-    start = max(0, size - allowance)
     with path.open("rb") as stream:
+        size = stream.seek(0, 2)
+        start = max(0, size - allowance)
         stream.seek(start)
-        raw = stream.read()
+        raw = stream.read(size - start)
     if start:
         newline = raw.find(b"\n")
         if newline >= 0:

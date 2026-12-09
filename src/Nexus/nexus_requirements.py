@@ -776,16 +776,21 @@ def check_requirements_from_gql(
     ]
 
     by_mod_id: dict[int, list[NexusModMeta]] = {}
+    lookup_incomplete = False
     for meta in domain_installed:
         if meta.mod_id <= 0 or (enabled_only is not None and meta.mod_name not in enabled_only):
             continue
         info = gql_info.get(meta.mod_id)
         if info is None or not info.requirements_complete:
+            lookup_incomplete = True
             _log(f"  {meta.mod_name}: could not fetch complete Nexus requirements.")
             save_check(meta, "failed")
             continue
         by_mod_id.setdefault(meta.mod_id, []).append(meta)
     if not by_mod_id:
+        if lookup_incomplete:
+            from Utils.diagnostics.crash_reports import Failure, report_failure
+            report_failure(Failure.NEXUS_REQUIREMENTS, reason="mod_lookup_incomplete")
         return []
 
     installed_mod_ids = {m.mod_id for m in domain_installed if m.mod_id > 0}
@@ -799,6 +804,10 @@ def check_requirements_from_gql(
         file_all = compute_file_level_all(
             api, [meta for metas in by_mod_id.values() for meta in metas],
             game_domain, log=_log, failed_mod_ids=file_failed)
+    if lookup_incomplete or file_failed:
+        from Utils.diagnostics.crash_reports import Failure, report_failure
+        report_failure(Failure.NEXUS_REQUIREMENTS,
+                       reason="mod_lookup_incomplete" if lookup_incomplete else "file_lookup_incomplete")
 
     results: list[MissingRequirementInfo] = []
 

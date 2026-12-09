@@ -28,6 +28,9 @@ from Utils.deployment.missing_installation import (
     MissingInstallation, archive_if_missing, path_is_missing,
 )
 from Utils.deployment.shared import RestoreIncompleteError, _FILEMAP_SNAPSHOT_NAME
+from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+from Utils.filegraph.models import FileGraphCancelled, FileGraphRecoveryRequired
+from Utils.operations import OperationCancelled
 from Utils.profiles.backup import create_backup
 from Utils.wine.dll_config import (
     deploy_game_wine_dll_overrides,
@@ -1343,13 +1346,22 @@ def _run_deploy_pipeline(
                f"- profile '{profile}'.{_tag}")
         return True
     except Exception as e:
+        failure = (Failure.DEPLOY_RECOVERY
+                   if _filegraph_deployment_started or isinstance(
+                       e, (RestoreIncompleteError, FileGraphRecoveryRequired))
+                   else Failure.DEPLOY)
+        reason = ""
         if _filegraph_deployment_started:
             try:
                 from Utils.filegraph.deploy import finish as finish_filegraph_deployment
                 finish_filegraph_deployment(success=False)
             except Exception as journal_error:
                 log_fn(f"Deployment recovery journal warning: {journal_error}")
+                reason = "journal_update_failed"
             _filegraph_deployment_started = False
+        if reason or not isinstance(e, (OperationCancelled, FileGraphCancelled, InterruptedError)):
+            report_failure(failure, component=built_in_component(game, "Games"),
+                           reason=reason, error=e)
         timeline.mark("deployment failed")
         log_fn(f"Deploy FAILED after {time.perf_counter() - _t_start:.1f}s: "
                f"{e}\n{traceback.format_exc()}")
@@ -1397,6 +1409,8 @@ def run_deploy_pipeline(
             error_fn(str(exc))
         return False
     except OSError as exc:
+        report_failure(Failure.DEPLOY, component=built_in_component(game, "Games"),
+                       reason="operation_lock", error=exc)
         if raise_busy:
             raise
         log_fn(f"Deploy aborted: could not acquire the operation lock: {exc}")
@@ -1406,11 +1420,16 @@ def run_deploy_pipeline(
     try:
         from Utils.games.instances import InstanceError, validate_paths
         from copy import copy
-        selected = copy(game)
-        selected.set_active_profile_dir(None)
-        selected.load_paths(read_only=True, prefix_fallback=False)
-        selected.set_active_profile_dir(selected.get_profile_root() / "profiles" / profile)
-        selected.load_paths(read_only=True, prefix_fallback=False)
+        try:
+            selected = copy(game)
+            selected.set_active_profile_dir(None)
+            selected.load_paths(read_only=True, prefix_fallback=False)
+            selected.set_active_profile_dir(selected.get_profile_root() / "profiles" / profile)
+            selected.load_paths(read_only=True, prefix_fallback=False)
+        except OSError as exc:
+            report_failure(Failure.DEPLOY, component=built_in_component(game, "Games"),
+                           reason="profile_paths", error=exc)
+            raise
         try:
             validate_paths(selected)
         except InstanceError as exc:
@@ -1451,6 +1470,7 @@ def _run_restore_pipeline(
 ) -> bool:
     started = time.perf_counter()
     ok = False
+    failure = None
     try:
         restore = getattr(game, "restore", None)
         if not callable(restore):
@@ -1491,6 +1511,7 @@ def _run_restore_pipeline(
             clear_deploy_active()
         ok = True
     except Exception as exc:
+        failure = exc
         log_fn(
             f"Restore FAILED after {time.perf_counter() - started:.1f}s: "
             f"{exc}\n{traceback.format_exc()}"
@@ -1502,7 +1523,12 @@ def _run_restore_pipeline(
             game.load_paths(**(path_load_options or {}))
         except Exception as exc:
             log_fn(f"Restore profile reset warning: {exc}")
+            if failure is None:
+                failure = exc
             ok = False
+
+    if failure is not None and not isinstance(failure, (OperationCancelled, FileGraphCancelled, InterruptedError)):
+        report_failure(Failure.RESTORE, component=built_in_component(game, "Games"), error=failure)
 
     if ok:
         log_fn(
@@ -1545,11 +1571,15 @@ def run_restore_pipeline(
         log_fn(f"Restore aborted: {exc}")
         return False
     except OSError as exc:
+        report_failure(Failure.RESTORE, component=built_in_component(game, "Games"),
+                       reason="operation_lock", error=exc)
         if raise_busy:
             raise
         log_fn(f"Restore aborted: could not acquire the operation lock: {exc}")
         return False
     except RestoreIncompleteError as exc:
+        report_failure(Failure.RESTORE, component=built_in_component(game, "Games"),
+                       reason="recovery_preparation", error=exc)
         log_fn(f"Restore aborted: {exc}")
         return False
     try:

@@ -7,7 +7,9 @@ from dataclasses import replace
 from contextlib import ExitStack
 from pathlib import Path
 
+from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
 from Utils.diagnostics.performance import InstallerTrace
+from Utils.operations import OperationBusy, OperationCancelled
 from Utils.downloads.install import InstallCallbacks, InstallControl, consume_pipeline
 from Utils.deployment.locking import coordinated_game_mutation
 from .acquire import Acquisition, _CombinedStop
@@ -42,6 +44,7 @@ def run_install(request, *, callbacks=None, control=None, report=None):
     emit(cb.on_log, "install.lock.acquired", diagnostic_id=request.diagnostic_id)
     store = None
     reconstruction = None
+    installing = False
     contexts = ExitStack()
     last_phase, last_emit, phase_started = "", 0.0, 0.0
     def progress(phase, current, total, detail=""):
@@ -58,6 +61,18 @@ def run_install(request, *, callbacks=None, control=None, report=None):
         if phase != last_phase or now - last_emit >= 0.1 or (total and current == total):
             cb.on_phase(phase, current, total, detail)
             last_phase, last_emit = phase, now
+
+    def report_install_failure(exc):
+        stage = {
+            "Reconstructing archives": "archive_reconstruction",
+            "Preparing profiles": "profile_preparation",
+            "Preparing runtime components": "runtime_setup",
+            "Linking profiles": "profile_publication",
+            "Cleaning temporary files": "cleanup",
+        }.get(last_phase, "installation")
+        report_failure(Failure.WABBAJACK_INSTALL, component=built_in_component(request.game, "Games"),
+                       reason=stage, error=exc)
+
     try:
         if request.game.get_deploy_active():
             raise WabbajackError("Restore the deployed game before installing or updating a modlist")
@@ -89,6 +104,7 @@ def run_install(request, *, callbacks=None, control=None, report=None):
             emit(cb.on_log, "install.game_lock.acquired", game=request.package.game)
             if request.game.get_deploy_active():
                 raise WabbajackError("Restore the deployed game before modifying this installation")
+            installing = True
             clear_overwrite = request.mode == "update" or (
                 request.mode == "resume"
                 and store.get("pending_overwrite_cleanup") == request.package.identity)
@@ -415,6 +431,8 @@ def run_install(request, *, callbacks=None, control=None, report=None):
                        cancelled=ctl.cancel.is_set(),
                        elapsed_seconds=round(time.monotonic() - started, 3))
         if not ctl.stop.is_set():
+            if installing:
+                report_install_failure(exc)
             if store:
                 store.set("status", "interrupted")
             raise
@@ -427,6 +445,9 @@ def run_install(request, *, callbacks=None, control=None, report=None):
                        diagnostic_id=request.diagnostic_id,
                        phase=last_phase,
                        elapsed_seconds=round(time.monotonic() - started, 3))
+        if (installing and not ctl.stop.is_set() and isinstance(exc, Exception)
+                and not isinstance(exc, (OperationBusy, OperationCancelled))):
+            report_install_failure(exc)
         if store and store.get("status") != "committing":
             store.set("status", "interrupted")
         raise

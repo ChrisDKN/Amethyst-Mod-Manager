@@ -35,6 +35,8 @@ def canonical_hash(value) -> str:
 def _native_library():
     name = ctypes.util.find_library("xxhash")
     if not name:
+        from Utils.diagnostics.crash_reports import Failure, report_failure
+        report_failure(Failure.WABBAJACK_INSTALL, reason="xxhash_unavailable")
         raise WabbajackError("xxHash64 is unavailable. Install python-xxhash or libxxhash.")
     library = ctypes.CDLL(name)
     library.XXH64_createState.restype = ctypes.c_void_p

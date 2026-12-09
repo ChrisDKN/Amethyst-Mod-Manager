@@ -411,7 +411,7 @@ class SynthesisView(WizardViewBase):
         try:
             self._mygames_link = symlink_mygames(self._game, self._setup_log_line)
             launch_synthesis(self._game, self._selected_proton, profile,
-                             self._setup_log_line)
+                             self._setup_log_line, owner=self)
         finally:
             remove_symlinks(self._plugins_links, self._setup_log_line)
             if self._mygames_link is not None:

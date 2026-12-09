@@ -166,14 +166,24 @@ def read_profile_state(profile_dir: Path, *, read_only: bool = False) -> dict:
             data = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 return data
-        except Exception:
+            from Utils.diagnostics.crash_reports import Failure, report_failure
+            report_failure(Failure.PROFILE_READ, reason="invalid_data")
+        except FileNotFoundError:
             pass
+        except Exception as exc:
+            from Utils.diagnostics.crash_reports import Failure, report_failure
+            report_failure(Failure.PROFILE_READ, error=exc)
     return {}
 
 
 def write_profile_state(profile_dir: Path, state: dict) -> None:
     """Write profile_state.json atomically."""
-    write_atomic_text(_state_path(profile_dir), json.dumps(state, indent=2, ensure_ascii=False))
+    try:
+        write_atomic_text(_state_path(profile_dir), json.dumps(state, indent=2, ensure_ascii=False))
+    except (OSError, ValueError, TypeError) as exc:
+        from Utils.diagnostics.crash_reports import Failure, report_failure
+        report_failure(Failure.PROFILE_WRITE, error=exc)
+        raise
 
 
 def _read_key(profile_dir: Path, state: dict | None, key: str, *, read_only: bool = False):

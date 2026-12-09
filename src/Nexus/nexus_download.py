@@ -43,6 +43,7 @@ from typing import Callable
 import requests
 
 from .nexus_api import NexusAPI, NexusDownloadLink, NexusAPIError
+from .nexus_oauth import OAuthRefreshError
 from .nxm_handler import NxmLink
 from Utils.downloads import bandwidth
 from Utils.downloads.control import wait_if_paused
@@ -959,12 +960,19 @@ class NexusDownloader:
     """
 
     def __init__(self, api: NexusAPI,
-                 download_dir: Path | None = None, *, stream_handler=None):
+                 download_dir: Path | None = None, *, stream_handler=None,
+                 report_api_failures: bool = False):
         self._api = api
         self._stream_handler = stream_handler
         self._download_dir = download_dir or _get_downloads_dir()
         self._download_dir.mkdir(parents=True, exist_ok=True)
         self._worker_state = threading.local()
+        self._report_api_failures = report_api_failures
+
+    def _report_link_failure(self, error, cancel):
+        if self._report_api_failures and not (cancel is not None and cancel.is_set()):
+            from Nexus.nexus_api import report_api_failure
+            report_api_failure(self._api, error, "download_link")
 
     def _worker_session(self) -> requests.Session:
         session = getattr(self._worker_state, "session", None)
@@ -1034,11 +1042,15 @@ class NexusDownloader:
                 expires=link.expires or None,
             )
         except NexusAPIError as exc:
+            self._report_link_failure(exc, cancel)
             return DownloadResult(
                 success=False, error=str(exc),
                 game_domain=link.game_domain,
                 mod_id=link.mod_id, file_id=link.file_id,
             )
+        except OAuthRefreshError as exc:
+            self._report_link_failure(exc, cancel)
+            raise
 
         if not links:
             return DownloadResult(
@@ -1249,11 +1261,15 @@ class NexusDownloader:
                     file_id=file_id,
                 )
             except NexusAPIError as exc:
+                self._report_link_failure(exc, cancel)
                 return DownloadResult(
                     success=False, error=str(exc),
                     game_domain=game_domain,
                     mod_id=mod_id, file_id=file_id,
                 )
+            except OAuthRefreshError as exc:
+                self._report_link_failure(exc, cancel)
+                raise
 
         if not links:
             return DownloadResult(

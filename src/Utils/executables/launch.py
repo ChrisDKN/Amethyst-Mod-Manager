@@ -31,6 +31,7 @@ import os
 import shlex
 import shutil
 import signal
+import time
 import subprocess
 import threading
 import re
@@ -2661,10 +2662,10 @@ def _register_live_tool(proc, label: str, proton_script, compat_data,
     return token
 
 
-def _forget_live_tool(token: int) -> None:
-    """Drop a registry entry - the tool exited on its own, as most do."""
+def _forget_live_tool(token: int) -> bool:
     with _live_tools_lock:
-        _live_tools.pop(token, None)
+        entry = _live_tools.pop(token, None)
+        return entry is None or entry.get("stopping", False)
 
 
 def live_tool_labels(owner=None) -> "list[str]":
@@ -2727,6 +2728,10 @@ def reap_live_tools(owner=None, log_fn=None, timeout: float = 4.0, *,
             _forget_live_tool(token)
             continue
 
+        with _live_tools_lock:
+            live = _live_tools.get(token)
+            if live is not None:
+                live["stopping"] = True
         _log(f"{label}: still running - terminating")
         _kill_process_group(proc, signal.SIGTERM)
         try:
@@ -3147,6 +3152,7 @@ def run_tool_logged(
     cmd = wrap_tool_command(game, cmd, env, log_fn=log_fn, label=label,
                             cwd=tool_cwd)
 
+    started = time.monotonic()
     try:
         proc = subprocess.Popen(
             cmd,
@@ -3162,6 +3168,7 @@ def run_tool_logged(
         )
     except OSError as exc:
         log_fn(f"{label}: failed to launch - {exc}")
+        launch_report.wizard_failure(owner, "proton", error=exc)
         raise
 
     # Registered for the whole blocking read below: this loop is exactly where
@@ -3183,7 +3190,9 @@ def run_tool_logged(
                     log_fn(f"{label}: {line}")
             rc = proc.wait()
     finally:
-        _forget_live_tool(token)
+        stopped = _forget_live_tool(token)
+    if not stopped:
+        launch_report.wizard_failure(owner, "proton", started=started, status=rc)
     if rc != 0:
         log_fn(f"{label}: exited with code {rc}")
     return rc
@@ -3240,6 +3249,7 @@ WINEPREFIX + Proton's bin on PATH, ``wine start.exe <exe>``), with only two
         wine_bin = Path(found) / "wine" if found else None
     if wine_bin is None or not wine_bin.is_file():
         log_fn(f"{label}: no bare wine binary found for {script.parent.name}.")
+        launch_report.wizard_failure(owner, "wine")
         return 1
     bin_dir = wine_bin.parent
 
@@ -3295,10 +3305,11 @@ WINEPREFIX + Proton's bin on PATH, ``wine start.exe <exe>``), with only two
     except OSError as exc:
         log_fn(f"{label}: failed to launch - {exc}")
         launch_report.mark_failed(f"{label}: failed to launch - {exc}")
+        if launch_report.current() is None:
+            launch_report.wizard_failure(owner, "wine", error=exc)
         raise
-    import time as _time
     rep = launch_report.current()
-    started = _time.monotonic()
+    started = time.monotonic()
     if rep is not None:
         rep.mark_spawned()
     game_process.attach_process(proc)
@@ -3316,8 +3327,10 @@ WINEPREFIX + Proton's bin on PATH, ``wine start.exe <exe>``), with only two
                     log_fn(f"{label}: {line}")
             rc = proc.wait()
     finally:
-        _forget_live_tool(token)
+        stopped = _forget_live_tool(token)
     launch_report.mark_exit(rep, started, rc, label)
+    if rep is None and not stopped:
+        launch_report.wizard_failure(owner, "wine", started=started, status=rc)
     if rc != 0:
         log_fn(f"{label}: exited with code {rc}")
     return rc

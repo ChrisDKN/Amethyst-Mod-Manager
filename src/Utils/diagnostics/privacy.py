@@ -68,12 +68,16 @@ for raw in sys.stdin.buffer:
 '''
 
 
-def start_log_redactor(path, mode="a", *, echo=False):
+def start_log_redactor(path, mode="a", *, echo=False, lock=False):
     import json
     import subprocess
     import sys
 
     with open(path, mode, encoding="utf-8", errors="replace") as output:
+        if lock:
+            import fcntl
+
+            fcntl.flock(output, fcntl.LOCK_EX | fcntl.LOCK_NB)
         proc = subprocess.Popen(
             [sys.executable, "-u", "-c", _STREAM_WORKER,
              json.dumps(_PATTERNS), _USER_PATH.pattern, "1" if echo else "0"],
@@ -85,11 +89,11 @@ def start_log_redactor(path, mode="a", *, echo=False):
     return proc
 
 
-def open_redacted_log(path, mode="a", *, echo=False):
+def open_redacted_log(path, mode="a", *, echo=False, lock=False):
     """Return a pipe whose independent reader redacts even native crash output."""
     import threading
 
-    proc = start_log_redactor(path, mode, echo=echo)
+    proc = start_log_redactor(path, mode, echo=echo, lock=lock)
     threading.Thread(target=proc.wait, daemon=True, name="log-redaction").start()
     return proc.stdin
 

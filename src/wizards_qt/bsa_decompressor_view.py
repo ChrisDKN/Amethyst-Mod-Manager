@@ -556,14 +556,20 @@ class BSADecompressorView(WizardViewBase):
         activity_re = re.compile(
             r"\b(Building ready BSA|Extracting|Patching|Cleaning up)[^\r\n]*")
 
+        from time import monotonic
+        from Utils.processes.report import wizard_failure
+        started = None
         try:
             from Utils.mods.links import require_local_destination
             require_local_destination(game, dest)
             dest.mkdir(parents=True, exist_ok=True)
+            started = monotonic()
             proc = subprocess.Popen(
                 cmd, cwd=str(exe.parent), stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, text=True, bufsize=1)
         except Exception as exc:
+            if started is not None:
+                wizard_failure(self, "native", error=exc)
             safe_emit(self._run_status_sig2,
                       self.tr("Launch error: {0}").format(exc), RED)
             self._log(f"BSA Decompressor Wizard: launch error: {exc}")
@@ -586,6 +592,7 @@ class BSADecompressorView(WizardViewBase):
                       f"output: {exc}")
 
         rc = proc.wait()
+        wizard_failure(self, "native", started=started, status=rc)
         if rc != 0:
             safe_emit(self._run_status_sig2,
                       self.tr("Installer exited with error (code {0}). See the "

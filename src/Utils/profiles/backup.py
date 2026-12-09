@@ -267,16 +267,21 @@ def restore_backup(profile_dir: Path, backup_dir: Path) -> None:
     Overwrites modlist.txt, plugins.txt, and any of the JSON state files
     that exist in the backup folder.
     """
-    missing_path = backup_dir / ".missing.json"
-    missing = json.loads(missing_path.read_text(encoding="utf-8")) if missing_path.is_file() else []
-    if not isinstance(missing, list) or any(name not in _BACKUP_FILES for name in missing):
-        raise ValueError("Invalid backup file list")
-    for name in _BACKUP_FILES:
-        src = backup_dir / name
-        if src.is_file():
-            shutil.copy2(src, profile_dir / name)
-        elif name in missing:
-            (profile_dir / name).unlink(missing_ok=True)
+    try:
+        missing_path = backup_dir / ".missing.json"
+        missing = json.loads(missing_path.read_text(encoding="utf-8")) if missing_path.is_file() else []
+        if not isinstance(missing, list) or any(name not in _BACKUP_FILES for name in missing):
+            raise ValueError("Invalid backup file list")
+        for name in _BACKUP_FILES:
+            src = backup_dir / name
+            if src.is_file():
+                shutil.copy2(src, profile_dir / name)
+            elif name in missing:
+                (profile_dir / name).unlink(missing_ok=True)
+    except (OSError, ValueError) as exc:
+        from Utils.diagnostics.crash_reports import Failure, report_failure
+        report_failure(Failure.BACKUP_RESTORE, error=exc)
+        raise
 
 
 def delete_backup(backup_dir: Path) -> None:

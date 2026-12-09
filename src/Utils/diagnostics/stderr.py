@@ -32,6 +32,7 @@ import traceback
 _installed = False
 _fault_installed = False
 _fault_file = None  # kept open for the process lifetime - faulthandler needs it
+_fault_path = None
 _file_installed = False
 _stderr_file = None  # retained pipe to the redacting reader
 
@@ -219,7 +220,11 @@ def install() -> bool:
     return True
 
 
-def install_faulthandler(log_dir=None) -> bool:
+def fault_log_path():
+    return _fault_path
+
+
+def install_faulthandler(log_dir=None, *, report_path=None) -> bool:
     """Enable ``faulthandler`` so native crashes (segfaults, aborts) leave a
     C-level traceback on disk. Idempotent, best-effort.
 
@@ -229,14 +234,12 @@ def install_faulthandler(log_dir=None) -> bool:
     to a pipe at crash time. An independent reader redacts paths before writing
     the dump to disk, even after the application has crashed.
 
-    The dump is written to ``<log_dir>/amethyst-fault-<pid>.log`` when *log_dir*
-    is given (defaults to ``Utils.config_paths.get_logs_dir()``), so a crashed
-    user can find and share it. If no writable file can be opened we fall back to
-    dumping to the real stderr (still better than a silent crash).
+    The dump goes to the logs folder for manual sharing. Automatic reports
+    use a unique, locked log so they can wait for the redactor to finish.
 
     Returns True if faulthandler was enabled.
     """
-    global _fault_installed, _fault_file
+    global _fault_installed, _fault_file, _fault_path
     if _fault_installed:
         return True
 
@@ -252,11 +255,13 @@ def install_faulthandler(log_dir=None) -> bool:
         log_dir = Path(log_dir)
         log_dir.mkdir(parents=True, exist_ok=True)
         path = log_dir / f"amethyst-fault-{os.getpid()}.log"
+        if report_path is not None:
+            path = report_path
         from Utils.diagnostics.privacy import open_redacted_log
-        stream = open_redacted_log(path)
-        _fault_file = stream  # keep a reference so the fd stays open
+        stream = open_redacted_log(path, lock=report_path is not None)
     except Exception:
-        stream = None
+        if report_path is not None:
+            return False
 
     try:
         # all_threads=True dumps every thread's stack - the crashing one may not
@@ -266,7 +271,12 @@ def install_faulthandler(log_dir=None) -> bool:
         else:
             faulthandler.enable(all_threads=True)
     except Exception:
+        if stream is not None:
+            stream.close()
         return False
 
+    if stream is not None:
+        _fault_file = stream
+        _fault_path = path
     _fault_installed = True
     return True

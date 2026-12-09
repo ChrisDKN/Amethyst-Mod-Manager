@@ -20,7 +20,7 @@ from PySide6.QtCore import Qt, Signal, QRect
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit,
-    QStackedWidget, QFrame, QComboBox, QScrollArea, QSizePolicy, QApplication,
+    QStackedWidget, QFrame, QComboBox, QScrollArea, QSizePolicy, QApplication, QCheckBox,
 )
 
 from gui_qt.appearance.theme import (
@@ -268,6 +268,15 @@ class OnboardingView(QWidget):
         wiki.setStyleSheet(self._orange_btn_qss())
         wiki.clicked.connect(lambda: open_url(_WIKI_URL))
         v.addWidget(wiki, 0, Qt.AlignCenter)
+        v.addSpacing(12)
+        self._reporting_checkbox = QCheckBox(self.tr("Automatically send diagnostic reports"))
+        self._reporting_checkbox.setChecked(uc.load_crash_reporting_enabled())
+        self._reporting_checkbox.toggled.connect(self._save_reporting_choice)
+        v.addWidget(self._reporting_checkbox, 0, Qt.AlignHCenter)
+        v.addWidget(self._hint(self.tr(
+            "Send crash and critical error reports to Sentry after your next restart. "
+            "Sentry receives your IP address and removes it before "
+            "Amethyst's developer can see the report.")))
         return outer
 
     def _build_theme_picker(self) -> QWidget:
@@ -618,8 +627,17 @@ class OnboardingView(QWidget):
                 target = 0
             self._show_page(target)
 
+    def _save_reporting_choice(self, enabled: bool) -> None:
+        try:
+            uc.save_crash_reporting(enabled)
+        except OSError as exc:
+            from gui_qt.dialogs.confirm import ConfirmOverlay
+            ConfirmOverlay.show_message(
+                self, self.tr("Could not save the reporting preference"), str(exc))
+
     def _on_footer_btn(self):
         if self._page == 0:
+            self._save_reporting_choice(self._reporting_checkbox.isChecked())
             self._show_page(2 if self._already_logged_in else 1)
         elif self._page == 1:
             self._show_page(2)

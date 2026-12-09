@@ -666,6 +666,27 @@ class RateLimitError(NexusAPIError):
         super().__init__("Rate limit exceeded - slow down", 429, url)
 
 
+class NexusResponseError(NexusAPIError):
+    pass
+
+
+def report_api_failure(api, error: Exception, operation: str) -> None:
+    from Nexus.nexus_oauth import OAuthRefreshError
+    from Utils.diagnostics.crash_reports import Failure, report_failure
+
+    cause = error.__cause__
+    if isinstance(error, NexusAPIError) and 500 <= error.status_code < 600:
+        report_failure(Failure.NEXUS_SERVER, component=operation, status=error.status_code)
+    elif (isinstance(error, NexusAPIError) and error.status_code == 401
+          and time.monotonic() - getattr(api, "_oauth_refreshed_at", float("-inf")) < 60):
+        report_failure(Failure.NEXUS_AUTH, component=operation, status=401, reason="after_refresh")
+    elif any(isinstance(exc, OAuthRefreshError) and not exc.token_revoked for exc in (error, cause)):
+        report_failure(Failure.NEXUS_AUTH, component=operation, reason="refresh_failed")
+    elif any(isinstance(exc, (NexusResponseError, requests.exceptions.JSONDecodeError))
+             for exc in (error, cause)):
+        report_failure(Failure.NEXUS_RESPONSE, component=operation)
+
+
 class NexusAPI:
     """
     Synchronous Nexus Mods v1 REST client.
@@ -717,6 +738,7 @@ class NexusAPI:
         """
         # Import here to avoid a circular dependency at module load time
         from Nexus.nexus_oauth import refresh_if_needed
+        previous_token = tokens.access_token
         tokens = refresh_if_needed(tokens)
 
         instance = cls.__new__(cls)
@@ -726,6 +748,8 @@ class NexusAPI:
         instance._cached_user = None
         instance._cached_user_ts = 0.0
         instance._oauth_tokens = tokens
+        if tokens.access_token != previous_token:
+            instance._oauth_refreshed_at = time.monotonic()
         instance._oauth_lock = threading.RLock()
         instance._graphql_slots = threading.BoundedSemaphore(4)
         instance._game_id_cache = {}
@@ -750,6 +774,7 @@ class NexusAPI:
             new_tokens = refresh_if_needed(tokens)
             if new_tokens.access_token != tokens.access_token:
                 self._oauth_tokens = new_tokens
+                self._oauth_refreshed_at = time.monotonic()
                 self._session.headers["Authorization"] = f"Bearer {new_tokens.access_token}"
 
     # -- low-level ----------------------------------------------------------
@@ -1760,15 +1785,20 @@ class NexusAPI:
         if key is not None and expires is not None:
             params["key"] = key
             params["expires"] = str(expires)
-        data = self._get(path, params=params or None)
-        return [
-            NexusDownloadLink(
-                name=d.get("name", ""),
-                short_name=d.get("short_name", ""),
-                URI=d["URI"],
-            )
-            for d in data
-        ]
+        try:
+            data = self._get(path, params=params or None)
+            if not isinstance(data, list):
+                raise NexusResponseError("Nexus returned an invalid download link list.")
+            return [
+                NexusDownloadLink(
+                    name=d.get("name", ""),
+                    short_name=d.get("short_name", ""),
+                    URI=d["URI"],
+                )
+                for d in data
+            ]
+        except (requests.exceptions.JSONDecodeError, AttributeError, KeyError, TypeError) as exc:
+            raise NexusResponseError("Nexus returned an invalid download link list.") from exc
 
     # -- MD5 lookup ---------------------------------------------------------
 
@@ -2660,7 +2690,7 @@ class NexusAPI:
             parse_started = time.perf_counter() if perftrace.is_enabled() else 0.0
             data = resp.json()
             if "errors" in data:
-                raise NexusAPIError(
+                raise NexusResponseError(
                     f"GraphQL error: {data['errors'][0].get('message', 'unknown')}"
                 )
             nodes = data.get("data", {}).get("mods", {}).get("nodes", [])
@@ -2839,7 +2869,7 @@ class NexusAPI:
             parse_started = time.perf_counter() if perftrace.is_enabled() else 0.0
             data = resp.json()
             if "errors" in data:
-                raise NexusAPIError(
+                raise NexusResponseError(
                     f"GraphQL error: {data['errors'][0].get('message', 'unknown')}"
                 )
             nodes = data.get("data", {}).get("mods", {}).get("nodes", [])

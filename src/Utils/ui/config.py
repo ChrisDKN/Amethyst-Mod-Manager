@@ -2295,6 +2295,49 @@ def save_restore_on_close(value: bool) -> None:
     _write_ini(parser, path)
 
 
+def _reporting_preference() -> tuple[str, bool]:
+    path = get_ui_config_path()
+    try:
+        value = path.with_name("diagnostic-reporting").read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError):
+        return "", False
+    else:
+        return value, value == "off" or bool(_re.fullmatch(r"[0-9a-f]{32}", value))
+    try:
+        parser = _read_ini(path)
+        return (parser.get("diagnostics", "crash_reporting", fallback=""),
+                parser.getboolean("diagnostics", "reporting_reviewed", fallback=False))
+    except (OSError, ValueError, configparser.Error):
+        return "", False
+
+
+def load_crash_reporting_enabled() -> bool:
+    return _reporting_preference()[0] != "off"
+
+
+def load_crash_reporting_consent() -> str:
+    value, _ = _reporting_preference()
+    return value if _re.fullmatch(r"[0-9a-f]{32}", value) else ""
+
+
+def load_reporting_notice_seen() -> bool:
+    return _reporting_preference()[1]
+
+
+def save_crash_reporting(enabled: bool) -> None:
+    from uuid import uuid4
+
+    value = (load_crash_reporting_consent() or uuid4().hex) if enabled else "off"
+    write_atomic_text(get_ui_config_path().with_name("diagnostic-reporting"), value + "\n")
+
+
+def load_failure_reporting_consent() -> str:
+    value, reviewed = _reporting_preference()
+    return value if reviewed and _re.fullmatch(r"[0-9a-f]{32}", value) else ""
+
+
 def save_nexus_show_adult(value: bool) -> None:
     """Persist the show_adult setting to amethyst.ini."""
     path = get_ui_config_path()

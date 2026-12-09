@@ -1463,6 +1463,9 @@ class NexusBrowserView(QWidget):
                         only_status="Endorsed", query=query)
                     status = f"Endorsed: {len(entries)} mod(s)"
             except Exception as exc:
+                if token == self._fetch_token:
+                    from Nexus.nexus_api import report_api_failure
+                    report_api_failure(self._api, exc, "mod_browser")
                 self._log(f"Nexus: fetch error: {exc}")
                 status = f"Error: {exc}"
                 entries = []
@@ -2675,7 +2678,8 @@ class NexusBrowserView(QWidget):
                 # scans this), matching the Tk Nexus browser - NOT ~/Downloads.
                 dest = get_download_cache_dir_for_game(game_name)
                 size = _file_size_bytes(file)
-                result = NexusDownloader(self._api, download_dir=dest).download_file(
+                result = NexusDownloader(
+                    self._api, download_dir=dest, report_api_failures=True).download_file(
                     game_domain=domain, mod_id=entry.mod_id, file_id=file.file_id,
                     dest_dir=dest, known_file_name=file.file_name,
                     expected_size_bytes=size,

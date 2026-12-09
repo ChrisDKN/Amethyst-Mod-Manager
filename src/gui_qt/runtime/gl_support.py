@@ -45,6 +45,8 @@ import threading
 # on the GUI thread, and two probes would mean two child processes.
 _status: tuple[bool, str] | None = None
 _details = ""
+_probe_info: dict = {}
+_probe_failure: tuple[str, int | None] | None = None
 _lock = threading.Lock()
 
 # QGuiApplication.platformName() as read on the GUI thread by prime_platform().
@@ -173,6 +175,47 @@ _PROBE_CODES = {
     8: "OpenGL window composition timed out",
     9: "Qt OpenGL libraries came from outside the AppImage",
 }
+_PROBE_INFO_PREFIX = "__AMM_GL_INFO__"
+
+
+def context_details(context) -> dict:
+    functions = context.functions()
+    fmt = context.format()
+
+    def gl_string(token):
+        value = functions.glGetString(token)
+        if isinstance(value, (bytes, bytearray)):
+            return value.decode("utf-8", "replace")
+        return str(value or "")
+
+    return {
+        "renderer": gl_string(0x1F01),
+        "vendor": gl_string(0x1F00),
+        "version": gl_string(0x1F02),
+        "glsl": gl_string(0x8B8C),
+        "surface": f"{fmt.majorVersion()}.{fmt.minorVersion()}",
+        "gles": context.isOpenGLES(),
+    }
+
+
+def gl_diagnostics() -> dict:
+    return {**_probe_info, "qt_platform": _platform_name()}
+
+
+def gl_probe_failure() -> tuple[str, int | None] | None:
+    return _probe_failure
+
+
+def _read_probe_info(raw: bytes | None) -> dict:
+    for line in reversed((raw or b"").decode("utf-8", "replace").splitlines()):
+        if line.startswith(_PROBE_INFO_PREFIX):
+            try:
+                info = json.loads(line.removeprefix(_PROBE_INFO_PREFIX))
+            except ValueError:
+                continue
+            if isinstance(info, dict):
+                return info
+    return {}
 
 
 def _probe_output(raw, limit: int = 600) -> str:
@@ -186,9 +229,12 @@ def _probe_output(raw, limit: int = 600) -> str:
 
 def _probe_context() -> tuple[bool, str]:
     """Validate widget rendering and composition in an isolated process."""
-    global _details
+    global _details, _probe_info, _probe_failure
     _details = ""
+    _probe_info = {}
+    _probe_failure = None
     if not sys.executable:
+        _probe_failure = ("probe_unavailable", None)
         return False, "no interpreter available to run the OpenGL probe"
     env = dict(os.environ)
     # The child must talk to the same window system we do, and must be able to
@@ -204,19 +250,20 @@ def _probe_context() -> tuple[bool, str]:
             [sys.executable, "-c", _PROBE_SRC], env=env, timeout=30,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except subprocess.TimeoutExpired as exc:
+        _probe_info = _read_probe_info(exc.stdout)
+        _probe_failure = ("probe_timeout", None)
         detail = _probe_output(exc.stderr)
         reason = "the OpenGL probe timed out"
         return False, f"{reason}: {detail}" if detail else reason
     except Exception as exc:                              # noqa: BLE001
+        _probe_failure = ("probe_unavailable", None)
         return False, f"the OpenGL probe could not run ({exc})"
+    info = _probe_info = _read_probe_info(proc.stdout)
     if proc.returncode == 0:
-        output = (proc.stdout or b"").decode("utf-8", "replace")
-        for line in output.splitlines():
-            if not line.startswith("__AMM_GL_INFO__"):
-                continue
+        if info:
             try:
-                info = json.loads(line.removeprefix("__AMM_GL_INFO__"))
                 if info.get("validated") is not True:
+                    _probe_failure = ("probe_invalid", None)
                     return False, "the OpenGL probe did not validate widget composition"
                 renderer = " ".join(
                     " ".join(str(part).split())
@@ -229,14 +276,18 @@ def _probe_context() -> tuple[bool, str]:
                             f"GLSL {glsl}; surface {info.get('surface') or '?'}; "
                             "widget rendering and composition verified")
             except Exception:
+                _probe_failure = ("probe_invalid", None)
                 return False, "the OpenGL probe returned invalid validation details"
             return True, ""
+        _probe_failure = ("probe_invalid", None)
         return False, "the OpenGL probe returned no validation details"
     if proc.returncode < 0:
+        _probe_failure = ("probe_crashed", proc.returncode)
         # Killed by a signal - qFatal("Could not initialize GLX") and friends.
         detail = _probe_output(proc.stderr)
         why = f"the OpenGL driver aborted the probe (signal {-proc.returncode})"
         return False, f"{why}: {detail}" if detail else why
+    _probe_failure = ("probe_failed", proc.returncode)
     reason = _PROBE_CODES.get(
         proc.returncode, f"the OpenGL probe failed (exit {proc.returncode})")
     detail = _probe_output(proc.stderr)
@@ -281,7 +332,7 @@ _NO_GL_PLATFORMS = {"offscreen", "minimal", "minimalegl", "vnc"}
 
 
 def _compute_status() -> tuple[bool, str]:
-    global _details
+    global _details, _probe_failure
     if _env_disabled():
         _details = "disabled by AMM_DISABLE_GL"
         return False, "disabled by AMM_DISABLE_GL"
@@ -293,12 +344,14 @@ def _compute_status() -> tuple[bool, str]:
         return False, f"the {platform} platform plugin has no OpenGL support"
     foreign = _foreign_gl_libs()
     if foreign:
+        _probe_failure = ("mixed_qt_libraries", None)
         return False, ("Qt OpenGL libraries loaded from outside the AppImage "
                        f"({', '.join(foreign)}) - mixing them with the bundled "
                        "Qt renders the window black")
     try:
         return _probe_context()
     except Exception as exc:                              # noqa: BLE001
+        _probe_failure = ("probe_failed", None)
         return False, f"OpenGL probe failed ({exc})"
 
 

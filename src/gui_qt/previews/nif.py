@@ -48,9 +48,12 @@ except Exception:                                        # noqa: BLE001
     QOpenGLWidget = QWidget
 
 from Utils.assets.resolver import DirCache as _DirCache
+from Utils.diagnostics.crash_reports import Failure, report_failure, track_nif_viewport
 from gui_qt.widgets.eliding_label import ElidingLabel
 from gui_qt.widgets.flow_layout import FlowLayout, enable_height_for_width
-from gui_qt.runtime.gl_support import gl_status, preview_surface_format
+from gui_qt.runtime.gl_support import (
+    context_details, gl_diagnostics, gl_probe_failure, gl_status, preview_surface_format,
+)
 from gui_qt.runtime.safe_emit import safe_emit
 from gui_qt.appearance.theme import active_palette, _c
 from gui_qt.runtime.worker import LatestWorker
@@ -2281,6 +2284,12 @@ class _Viewport(QOpenGLWidget):
 
     def __init__(self, parent=None, log_fn=None):
         super().__init__(parent)
+        self._graphics = gl_diagnostics()
+        self._gl_failures: set[tuple[str, int | None]] = set()
+        self._gl_checked_generation = None
+        key = id(self)
+        track_nif_viewport(key, self._graphics)
+        self.destroyed.connect(lambda: track_nif_viewport(key))
         # Host's log sink. The parse/build runs off-thread, so this must stay
         # thread-safe - app.py's _append_log marshals to the GUI thread.
         self.log_fn = log_fn
@@ -2906,15 +2915,16 @@ class _Viewport(QOpenGLWidget):
             except Exception:                            # noqa: BLE001
                 pass
             fbo = QOpenGLFramebufferObject(width, height, fmt)
-            if not fbo.isValid():
+            if not fbo.isValid() or not fbo.bind():
+                self._report_gl_failure("export_framebuffer_failed")
                 return None
             self._render_size = (width, height)
-            fbo.bind()
             self.context().functions().glViewport(0, 0, width, height)
             self.paintGL()
             fbo.release()
             return fbo.toImage()
         except Exception as exc:                         # noqa: BLE001
+            self._report_gl_failure("export_render_failed", error=exc)
             _log(self.log_fn, f"  ! offscreen render failed: {exc!r}")
             return None
         finally:
@@ -2990,16 +3000,33 @@ class _Viewport(QOpenGLWidget):
             self.update()
 
     # -- GL -----------------------------------------------------------------
+    def _report_gl_failure(self, reason, *, status=None, error=None):
+        key = (reason, status)
+        if key not in self._gl_failures:
+            self._gl_failures.add(key)
+            report_failure(Failure.NIF_OPENGL, reason=reason, status=status, error=error,
+                           graphics=self._graphics)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(250, self, self._check_gl_context)
+
+    def _check_gl_context(self):
+        if self.isVisible() and self.width() > 0 and self.height() > 0 and not self.isValid():
+            self._report_gl_failure("widget_context_failed")
+
     def initializeGL(self):
         log = self.log_fn
         ctx0 = self.context()
+        self._gl_checked_generation = None
         try:
-            f0 = ctx0.functions()
+            info = context_details(ctx0)
+            self._graphics.update(info)
+            track_nif_viewport(id(self), self._graphics)
             fmt = ctx0.format()
             _log(log, "GL context: "
-                      f"{f0.glGetString(0x1F01)} {f0.glGetString(0x1F00)}"
-                      f" · GL {f0.glGetString(0x1F02)}"
-                      f" · GLSL {f0.glGetString(0x8B8C)}")
+                      f"{info['renderer']} {info['vendor']}"
+                      f" · GL {info['version']} · GLSL {info['glsl']}")
             _log(log, f"  surface: {fmt.majorVersion()}.{fmt.minorVersion()}"
                       f" {'core' if fmt.profile() == QSurfaceFormat.CoreProfile else 'compat'}"
                       f" · depth {fmt.depthBufferSize()}"
@@ -3015,12 +3042,12 @@ class _Viewport(QOpenGLWidget):
         frag_ok = prog.addShaderFromSourceCode(QOpenGLShader.Fragment, _FRAG_SRC)
         if not frag_ok:
             _log(log, f"! fragment shader failed: {prog.log()}")
-        ok = frag_ok and ok
+        compiled = frag_ok and ok
         linked = prog.link()
         if not linked:
             _log(log, f"! shader link failed: {prog.log()}")
-        ok = linked and ok
-        if not ok:
+        if not (compiled and linked):
+            self._report_gl_failure("shader_link_failed" if compiled else "shader_compile_failed")
             self._gl_error = prog.log() or "shader compilation failed"
             _log(log, "!! the viewport cannot draw - shaders did not build")
             self._program = None
@@ -3279,6 +3306,7 @@ class _Viewport(QOpenGLWidget):
                         setattr(m, attr, tex)
                         used_textures.add(key)
                     else:
+                        self._report_gl_failure("texture_upload_failed")
                         _log(self.log_fn, f"  ! {m.name!r}: {attr} failed to "
                                           f"upload to the GPU")
                     yield
@@ -3287,6 +3315,7 @@ class _Viewport(QOpenGLWidget):
                 m.rmaos_image = m.image = None
                 m.verts = array.array("f")
         except Exception as exc:                         # noqa: BLE001
+            self._report_gl_failure("gpu_upload_failed", error=exc)
             self._release_gpu()
             self._uploaded = False
             message, gen, failed = str(exc), self._generation, self.failed
@@ -3363,7 +3392,9 @@ class _Viewport(QOpenGLWidget):
         # glPolygonMode is core-profile only; without it, fall back to solid.
         wire = self.wireframe if self._core is not None else WIRE_OFF
         prog = self._program
-        prog.bind()
+        if not prog.bind():
+            self._report_gl_failure("shader_bind_failed")
+            return
         prog.setUniformValue(self._u_mvp, self._mvp())
         # glUniform* directly: setUniformValue silently drops plain scalars.
         f.glUniform1f(self._u_gamma, self._gamma)
@@ -3425,6 +3456,11 @@ class _Viewport(QOpenGLWidget):
             self._core.glPolygonMode(_GL_FRONT_AND_BACK, _GL_FILL)
 
         prog.release()
+        if self._uploaded and self._gl_checked_generation != self._generation:
+            self._gl_checked_generation = self._generation
+            error = f.glGetError()
+            if error:
+                self._report_gl_failure("draw_failed", status=error)
 
     def _wire_color(self):
         """Line colour that reads against the current backdrop."""
@@ -3993,13 +4029,18 @@ class NifPreview(QWidget):
         gl_ok, gl_why = gl_status()
         _log(log_fn, f"viewer opening · OpenGL {'available' if gl_ok else 'UNAVAILABLE'}"
                      + (f" ({gl_why})" if not gl_ok else ""))
-        if gl_ok:
+        if gl_ok and QOpenGLShaderProgram is not None:
             self._view = _Viewport(log_fn=log_fn)
             self._view.setToolTip(self.tr(
                 "Drag to rotate · right-drag to pan · scroll to zoom · "
                 "double-click to reframe"))
         else:
-            self._view = _NoGLViewport(gl_why)
+            failure = ("qt_opengl_unavailable", None) if gl_ok else gl_probe_failure()
+            if failure is not None:
+                reason, status = failure
+                report_failure(Failure.NIF_OPENGL, reason=reason, status=status,
+                               graphics=gl_diagnostics())
+            self._view = _NoGLViewport(gl_why or self.tr("Qt OpenGL support is unavailable."))
         camera = self._menu.addMenu(self.tr("Camera"))
         for label, shortcut, callback in (
                 (self.tr("Reset"), "Home", lambda: self._camera_command("reset_camera")),

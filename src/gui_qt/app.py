@@ -1044,6 +1044,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if not load_onboarding_complete() and configured == 0:
             self._queue_startup_deferred(
                 "Open first-run onboarding", self._open_onboarding_tab)
+        else:
+            self._queue_startup_deferred(
+                "Show diagnostic reporting notice", self._show_reporting_notice)
 
         # Warn if any game handler failed to load. A broken handler used to make
         # its game silently vanish from the list, which users mistook for the
@@ -3805,11 +3808,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
         session_log = getattr(self, "_log_file", None)
         if session_log is not None:
             keep.add(session_log)
-        try:
-            from Utils.config_paths import get_logs_dir
-            keep.add(get_logs_dir() / f"amethyst-fault-{os.getpid()}.log")
-        except Exception:
-            pass
+        from Utils.diagnostics.stderr import fault_log_path
+        fault_log = fault_log_path()
+        if fault_log is not None:
+            keep.add(fault_log)
 
         def _run():
             try:
@@ -4356,6 +4358,33 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._append_log(f"[nexus] logged in as {name}")
         if hasattr(self, "_nexus_footer"):
             self._nexus_footer.set_username(name)
+
+    def _show_reporting_notice(self):
+        from Utils.ui.config import load_reporting_notice_seen, save_crash_reporting
+        from gui_qt.dialogs.confirm import ConfirmOverlay
+        from version import __version__
+
+        release = re.match(r"^(\d+)\.(\d+)\.(\d+)", __version__)
+        if (release is None or tuple(map(int, release.groups())) < (2, 6, 5)
+                or load_reporting_notice_seen()):
+            return
+
+        def choose(enabled):
+            try:
+                save_crash_reporting(bool(enabled))
+            except OSError as exc:
+                self._notify(self.tr("Could not save the reporting preference: {0}").format(exc),
+                             "warning")
+
+        ConfirmOverlay.show_over(
+            self, self.tr("Automatic diagnostic reports"),
+            self.tr("Amethyst sends crash and critical error reports to Sentry to help fix bugs. "
+                    "Sentry receives your IP address and "
+                    "removes it before Amethyst's developer can see the report.\n\n"
+                    "Reporting starts after your next restart. You can change this under "
+                    "Settings → General → Diagnostics."),
+            choose, confirm_label=self.tr("Keep reporting on"),
+            cancel_label=self.tr("Turn off reporting"), danger=False, card_h=280)
 
     def _open_onboarding_tab(self):
         """Open first-run onboarding as a fullscreen detachable tab (like the
@@ -5704,7 +5733,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 or f"Nexus mod {link.mod_id}"
             )
             safe_emit(self._req_install_prog, dl_key, dl_label, 0, 0)
-            downloader = NexusDownloader(api, download_dir=dest)
+            downloader = NexusDownloader(api, download_dir=dest, report_api_failures=True)
             result = downloader.download_from_nxm(
                 link, dest_dir=dest,
                 known_file_name=archive_name,
@@ -7705,6 +7734,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             from Nexus.nexus_download import NexusDownloader
             from Utils.config_paths import get_download_cache_dir_for_game
             ownership = None
+            install_started = False
             try:
                 if not dl_only:
                     from Utils.collections.installed import begin_collection
@@ -7763,6 +7793,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     else:
                         self._col_finished.emit("cancelled", {"profile_dir": str(profile_dir)})
                     return
+                install_started = True
                 run_collection_install(
                     game=game, api=api, downloader=downloader, mods=mods,
                     download_link_path=dl_path, profile_dir=profile_dir,
@@ -7785,6 +7816,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
                            if self._col_r2_import and self._col_r2_import["omitted"] else [])),
                     callbacks=callbacks, control=control)
             except Exception as exc:
+                if install_started and not dl_only and not control.stop.is_set():
+                    from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+                    from Utils.operations import OperationBusy, OperationCancelled
+                    if not isinstance(exc, (OperationBusy, OperationCancelled, InterruptedError)):
+                        report_failure(Failure.COLLECTION_INSTALL,
+                                       component=built_in_component(game, "Games"), error=exc)
                 if ownership is not None:
                     try:
                         ownership.finish("incomplete")
@@ -9924,7 +9961,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                                           merge_reinstall_metadata)
             from Utils.config_paths import get_download_cache_dir_for_game
             dest = get_download_cache_dir_for_game(getattr(game, "name", "") or "")
-            downloader = NexusDownloader(api, download_dir=dest)
+            downloader = NexusDownloader(api, download_dir=dest, report_api_failures=True)
             dl_items = []          # (mod_name, archive_path, prebuilt_meta)
             failed = []            # (mod_name, reason)
             lock = threading.Lock()
@@ -10486,7 +10523,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             from Nexus.nexus_meta import build_meta_from_download
             from Utils.config_paths import get_download_cache_dir_for_game
             dest = get_download_cache_dir_for_game(getattr(game, "name", "") or "")
-            downloader = NexusDownloader(api, download_dir=dest)
+            downloader = NexusDownloader(api, download_dir=dest, report_api_failures=True)
             dl_items = []          # (mod_name, archive_path, prebuilt_meta)
             failed = []            # (mod_name, reason)
             lock = threading.Lock()
@@ -12276,7 +12313,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     if not api.validate().is_premium:
                         self._resumable_download_done.emit(("nxm", item, dl_key, None))
                         return
-                downloader = NexusDownloader(api, download_dir=metadata_path.parent)
+                downloader = NexusDownloader(
+                    api, download_dir=metadata_path.parent, report_api_failures=True)
                 progress = lambda d, t: self._req_install_prog.emit(
                     dl_key, item.file_name, int(d), int(t))
                 if item.requires_nxm and link and link.expires > time.time():
@@ -12570,7 +12608,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 dest = get_download_cache_dir_for_game(game_name)
                 size = (f.size_in_bytes or 0) or (f.size_kb * 1024)
                 result = NexusDownloader(
-                    self._nexus_api, download_dir=dest).download_file(
+                    self._nexus_api, download_dir=dest, report_api_failures=True).download_file(
                     game_domain=domain, mod_id=mod_id, file_id=f.file_id,
                     dest_dir=dest, known_file_name=f.file_name,
                     expected_size_bytes=size,
@@ -14172,7 +14210,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     with game_process.bind(session), capture(
                             game, log_executable, label=label,
                             log_fn=self._play_log) as log:
-                        with launch_report.report(_failed) as rep:
+                        with launch_report.report(_failed, game=game) as rep:
+                            session.attach_launch_report(rep)
                             try:
                                 if together_choice:
                                     target(run_path, game, log_fn=log,
@@ -14244,7 +14283,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 from Utils.executables.logs import capture
                 with game_process.bind(session), capture(
                         game, label=game.name, log_fn=self._play_log) as log:
-                    with launch_report.report(_failed) as rep:
+                    with launch_report.report(_failed, game=game) as rep:
+                        session.attach_launch_report(rep)
                         try:
                             exe_launch.launch_game(game, log_fn=log)
                         except Exception as exc:
@@ -14296,7 +14336,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._play_failed(launch_report.actionable(launch_report.strip_marker(detail)), entry=label)
 
         def run():
-            with game_process.bind(session), launch_report.report(failed) as report:
+            with game_process.bind(session), launch_report.report(failed, game=game) as report:
                 session.attach_launch_report(report)
                 try:
                     nvforever.launch(game, profile_dir, session, log_fn=self._play_log)
@@ -22232,6 +22272,11 @@ class MainWindow(QMainWindow, PluginPanelControls):
             return
         from LOOT.loot_sorter import is_available, unavailable_reason
         if not is_available():
+            game = self._gs.game
+            if not refresh and game is not None and getattr(game, "loot_sort_enabled", False):
+                from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+                report_failure(Failure.LOOT_SORT, component=built_in_component(game, "Games"),
+                               reason="library_unavailable")
             self._notify(self.tr("LOOT library not available - cannot sort."), "warning")
             reason = unavailable_reason()
             if reason:
@@ -22285,6 +22330,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
             profile_sources = ProfileSources.from_game(snapshot, game)
         except Exception as exc:
             self._notify(self.tr("Could not prepare plugin sources: {0}").format(exc), "error")
+            if not refresh:
+                from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+                report_failure(Failure.LOOT_SORT, component=built_in_component(game, "Games"),
+                               reason="plugin_sources")
             return
         # Snapshot what the apply step needs (no model access mid-flight).
         from threading import Event
@@ -22338,14 +22387,21 @@ class MainWindow(QMainWindow, PluginPanelControls):
         from gui_qt.runtime.worker import run_in_worker
 
         def sort():
-            from LOOT.loot_sorter import sort_plugins
+            from LOOT.loot_sorter import LootCycleError, LootMasterlistError, LootPluginError, sort_plugins
             from Utils.app_log import app_log
             # Route libloot's status lines (and, via run_in_worker's exception
             # handler, cyclic-dependency / sort-failure messages) to the visible
             # log panel - Tk did this with self._log; the Qt port had dropped it
             # to a stdout print(), so users never saw why a sort failed.
-            return sort_plugins(
-                log_fn=lambda m: app_log(f"[loot] {m}"), **kw)
+            try:
+                return sort_plugins(log_fn=lambda m: app_log(f"[loot] {m}"), **kw)
+            except Exception as exc:
+                if (not refresh and not cancel_event.is_set()
+                        and not isinstance(exc, (LootCycleError, LootPluginError))):
+                    from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+                    report_failure(Failure.LOOT_SORT, component=built_in_component(game, "Games"),
+                                   reason="masterlist" if isinstance(exc, LootMasterlistError) else "sort_worker")
+                raise
 
         run_in_worker(sort, self._sort_plugins_ready, name="loot-sort")
 
@@ -24075,6 +24131,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._log_toggle.clicked.connect(self._toggle_log)
         h.addWidget(self._log_toggle)
 
+        report_bug = self._text_button(self.tr("Report Bug"), compact=True)
+        report_bug.clicked.connect(self._open_bug_report)
+        h.addWidget(report_bug)
+
         # These only show when the log is open. The Error/Warning entries are
         # clickable toggles: clicking one filters the log to show ONLY lines of
         # that severity; clicking the active one again clears the filter and
@@ -24493,6 +24553,19 @@ class MainWindow(QMainWindow, PluginPanelControls):
             xdg_open(logs_dir, log_fn=self._append_log)
         except Exception as exc:
             self._append_log(f"[log] could not open logs folder: {exc}")
+
+    def _open_bug_report(self):
+        from gui_qt.support.bug_report import BugReportOverlay
+
+        def session_log():
+            self._flush_all_logs()
+            return self._log_file, tuple(getattr(self, "_log_lines", ()))
+
+        def report_sent(report_id):
+            if report_id:
+                self._notify(self.tr("Bug report sent. Reference {0}").format(report_id), "success")
+
+        BugReportOverlay(self.window(), session_log, on_done=report_sent)
 
     def _upload_log(self):
         """Upload the session log to a paste host and hand back a short URL -

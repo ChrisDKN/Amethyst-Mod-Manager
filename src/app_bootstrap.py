@@ -12,7 +12,8 @@ import time
 from pathlib import Path
 
 
-def setup_environment(*, capture_diagnostics: bool = True) -> list[tuple[str, float, float, str]]:
+def setup_environment(*, capture_diagnostics: bool = True,
+                      desktop_crash_reporting: bool = False) -> list[tuple[str, float, float, str]]:
     """Prepare the runtime and return early-startup timing intervals.
 
     This module must run before importing Utils, so it cannot use the shared
@@ -99,6 +100,12 @@ def setup_environment(*, capture_diagnostics: bool = True) -> list[tuple[str, fl
         try:
             from Utils.diagnostics.stderr import install_stderr_file, install_faulthandler
             stderr_ok = install_stderr_file()
+            if desktop_crash_reporting:
+                try:
+                    from Utils.diagnostics.crash_reports import start
+                    start()
+                except Exception as exc:
+                    diagnostics.append(f"Crash reporting setup failed ({type(exc).__name__}).")
             fault_ok = install_faulthandler()
             diagnostics.append(
                 f"Startup diagnostics: stderr capture={'ready' if stderr_ok else 'unavailable'}, "

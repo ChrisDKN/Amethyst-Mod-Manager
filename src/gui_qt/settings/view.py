@@ -1475,6 +1475,15 @@ class SettingsView(ConnectionsSettingsMixin, OverlayBase):
         self._maybe_add_flatpak_enroll(g)
         self._finish_section(g)
 
+        g = self._section(self.tr("Diagnostics"))
+        self._checkbox(
+            g, self.tr("Automatically send crash and critical error reports"),
+            uc.load_crash_reporting_enabled, uc.save_crash_reporting,
+            help=self.tr("Send reports to Sentry when Amethyst reopens after a crash or critical error. "
+                         "Sentry receives your IP address and removes it "
+                         "before Amethyst's developer can see the report."))
+        self._finish_section(g)
+
     def _build_shortcuts(self):
         from gui_qt.settings.shortcut_editor import ShortcutEditor
         self._v.addWidget(ShortcutEditor(self._window, self))
