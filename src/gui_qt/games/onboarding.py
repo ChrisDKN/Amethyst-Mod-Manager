@@ -275,6 +275,8 @@ class OnboardingView(QWidget):
         v.addWidget(self._reporting_checkbox, 0, Qt.AlignHCenter)
         v.addWidget(self._hint(self.tr(
             "Send crash and critical error reports to Sentry after your next restart. "
+            "Selected reports include system information and recent warnings and errors "
+            "that may contain mod names and paths. "
             "Sentry receives your IP address and removes it before "
             "Amethyst's developer can see the report.")))
         return outer

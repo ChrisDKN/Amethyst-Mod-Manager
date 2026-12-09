@@ -2289,7 +2289,7 @@ class BaseGame(ABC):
             from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
 
             report_failure(Failure.DEPLOY_RECOVERY, component=built_in_component(self, "Games"),
-                           reason="state_read_failed", error=exc)
+                           reason="state_read_failed", stage="read_deployment_state", error=exc)
             if isinstance(exc, AttributeError):
                 raise
             return False
@@ -2353,6 +2353,7 @@ class BaseGame(ABC):
 
     def clear_deploy_active(self) -> None:
         """Mark mods as no longer deployed to the game folder (e.g. after a restore)."""
+        step = "create_state_directory"
         try:
             self._deploy_state_file.parent.mkdir(parents=True, exist_ok=True)
             try:
@@ -2361,6 +2362,7 @@ class BaseGame(ABC):
                 data = {}
             data["deploy_active"] = False
             data.pop("recovery_context", None)
+            step = "write_state_file"
             self._deploy_state_file.write_text(
                 json.dumps(data, indent=2),
                 encoding="utf-8",
@@ -2369,7 +2371,7 @@ class BaseGame(ABC):
             from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
 
             report_failure(Failure.DEPLOY_RECOVERY, component=built_in_component(self, "Games"),
-                           reason="state_clear_failed", error=exc)
+                           reason="state_clear_failed", stage="clear_deployment_state", step=step, error=exc)
 
     def get_last_active_profile(self) -> str:
         """Return the name of the last active profile for this game, or 'default'."""

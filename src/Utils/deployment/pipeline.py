@@ -28,7 +28,9 @@ from Utils.deployment.missing_installation import (
     MissingInstallation, archive_if_missing, path_is_missing,
 )
 from Utils.deployment.shared import RestoreIncompleteError, _FILEMAP_SNAPSHOT_NAME
-from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+from Utils.diagnostics.crash_reports import (
+    Failure, built_in_component, mark_reporting_stage, report_failure, reporting_workflow,
+)
 from Utils.filegraph.models import FileGraphCancelled, FileGraphRecoveryRequired
 from Utils.operations import OperationCancelled
 from Utils.profiles.backup import create_backup
@@ -709,6 +711,7 @@ def _ensure_flatpak_manager_access(game, *, log_fn: LogFn) -> bool:
 
 
 @guard_deployment
+@reporting_workflow("deploy")
 def _run_deploy_pipeline(
     game,
     profile: str,
@@ -759,6 +762,7 @@ def _run_deploy_pipeline(
     is always reset to *profile* before returning, even on error.
     """
     timeline = _DeployTimeline(log_fn, timing_origin)
+    mark_reporting_stage("preflight")
     timeline.mark("pipeline worker entered")
     game_root = game.get_game_path()
 
@@ -794,6 +798,7 @@ def _run_deploy_pipeline(
 
         # Restore against the last-deployed profile so runtime files (saves,
         # ShaderCache, etc.) land in *that* profile's overwrite/ folder.
+        mark_reporting_stage("inspect_previous_deployment")
         restored_profile_dir = prepare_restore_profile(
             game, log_fn=log_fn, path_load_options=path_load_options)
         last_deployed = restored_profile_dir.name
@@ -897,6 +902,7 @@ def _run_deploy_pipeline(
         elif ((recovery_operations or new_data_plugins
                or getattr(game, "restore_before_deploy", True))
               and hasattr(game, "restore")):
+            mark_reporting_stage("restore_previous_deployment")
             try:
                 if progress_fn is not None:
                     game.restore(log_fn=log_fn, progress_fn=progress_fn)
@@ -947,11 +953,13 @@ def _run_deploy_pipeline(
         refresh_filegraph_after_restore(
             game, restored_profile_dir, log_fn=log_fn)
         if restore_completed:
+            mark_reporting_stage("clear_deployment_state")
             game.clear_deploy_active()
         timeline.mark(
             "root cleanup and recovery finalization complete", work="FS I/O")
 
         # Switch to the target profile before filemap + deploy.
+        mark_reporting_stage("reconcile_target_profile")
         game.set_active_profile_dir(
             game.get_profile_root() / "profiles" / profile
         )
@@ -1022,6 +1030,7 @@ def _run_deploy_pipeline(
         )
         from Utils.filegraph.deploy import begin as begin_filegraph_deployment
         from Utils.filegraph.models import FileGraphStale
+        mark_reporting_stage("plan_deployment")
         if progress_fn is not None:
             progress_fn(0, 0, "Building the deployment plan…")
 
@@ -1131,6 +1140,7 @@ def _run_deploy_pipeline(
         # Handlers also need this toggle when checking root payload ownership.
         game._pipeline_root_folder_enabled = bool(root_folder_enabled)
         try:
+            mark_reporting_stage("record_deployment_state")
             method_name = "VFS" if _vfs_deploy_active(game) else deploy_mode.name
             game.save_last_deployed_profile(profile, deploy_mode=method_name)
             # Source resolution must never pick a disabled variant when two
@@ -1139,6 +1149,7 @@ def _run_deploy_pipeline(
             set_deploy_excluded_raw(excluded_raw_by_mod(profile_dir) or None)
             from Utils.filegraph.deploy import mark_phase as mark_deploy_phase
             mark_deploy_phase("backing_up")
+            mark_reporting_stage("deploy_game_files")
             if incr_plan is not None:
                 _incr.activate(incr_plan)
                 try:
@@ -1151,6 +1162,7 @@ def _run_deploy_pipeline(
                     # then the classic full deploy runs.  Same profile, so no
                     # profile switch is needed around the restore.
                     try:
+                        mark_reporting_stage("restore_previous_deployment")
                         if progress_fn is not None:
                             game.restore(log_fn=log_fn, progress_fn=progress_fn)
                         else:
@@ -1160,6 +1172,7 @@ def _run_deploy_pipeline(
                     except RuntimeError as restore_err:
                         log_fn(f"Restore before deploy failed: {restore_err} "
                                f"- continuing.")
+                    mark_reporting_stage("deploy_game_files")
                     _run_game_deploy()
                 finally:
                     _incr.deactivate()
@@ -1179,6 +1192,7 @@ def _run_deploy_pipeline(
 
         from Utils.filegraph.deploy import mark_phase as mark_deploy_phase
         mark_deploy_phase("post_deploy")
+        mark_reporting_stage("finish_deployment")
 
         method_name = (
             "VFS" if _vfs_deploy_active(game)
@@ -1338,6 +1352,7 @@ def _run_deploy_pipeline(
         else:
             _tag = ""
         from Utils.filegraph.deploy import finish as finish_filegraph_deployment
+        mark_reporting_stage("commit_deployment")
         finish_filegraph_deployment(success=True)
         _filegraph_deployment_started = False
         timeline.mark(
@@ -1359,12 +1374,12 @@ def _run_deploy_pipeline(
                 log_fn(f"Deployment recovery journal warning: {journal_error}")
                 reason = "journal_update_failed"
             _filegraph_deployment_started = False
-        if reason or not isinstance(e, (OperationCancelled, FileGraphCancelled, InterruptedError)):
-            report_failure(failure, component=built_in_component(game, "Games"),
-                           reason=reason, error=e)
         timeline.mark("deployment failed")
         log_fn(f"Deploy FAILED after {time.perf_counter() - _t_start:.1f}s: "
                f"{e}\n{traceback.format_exc()}")
+        if reason or not isinstance(e, (OperationCancelled, FileGraphCancelled, InterruptedError)):
+            report_failure(failure, component=built_in_component(game, "Games"),
+                           reason=reason, error=e)
         if error_fn is not None:
             error_fn(str(e))
         return False
@@ -1410,7 +1425,7 @@ def run_deploy_pipeline(
         return False
     except OSError as exc:
         report_failure(Failure.DEPLOY, component=built_in_component(game, "Games"),
-                       reason="operation_lock", error=exc)
+                       reason="operation_lock", workflow="deploy", stage="acquire_operation_lock", error=exc)
         if raise_busy:
             raise
         log_fn(f"Deploy aborted: could not acquire the operation lock: {exc}")
@@ -1428,7 +1443,7 @@ def run_deploy_pipeline(
             selected.load_paths(read_only=True, prefix_fallback=False)
         except OSError as exc:
             report_failure(Failure.DEPLOY, component=built_in_component(game, "Games"),
-                           reason="profile_paths", error=exc)
+                           reason="profile_paths", workflow="deploy", stage="load_profile_paths", error=exc)
             raise
         try:
             validate_paths(selected)
@@ -1457,6 +1472,7 @@ def run_deploy_pipeline(
         lease.release()
 
 
+@reporting_workflow("restore")
 def _run_restore_pipeline(
     game,
     profile: str,
@@ -1477,6 +1493,7 @@ def _run_restore_pipeline(
             log_fn(f"Restore failed: {game.name} does not support restore.")
             return False
 
+        mark_reporting_stage("prepare_restore_profile")
         recovery_profile_dir = prepare_restore_profile(
             game, profile_dir=recovery_profile_dir, log_fn=log_fn,
             path_load_options=path_load_options, fallback_profile=profile,
@@ -1485,6 +1502,7 @@ def _run_restore_pipeline(
         missing_installation = (
             MissingInstallation(game, missing_paths, log_fn)
             if missing_paths else None)
+        mark_reporting_stage("restore_game_files")
         with missing_installation.activate() if missing_installation is not None else nullcontext():
             options = {"progress_fn": progress_fn} if progress_fn is not None else {}
             if restore(log_fn=log_fn, **options) is False:
@@ -1502,12 +1520,14 @@ def _run_restore_pipeline(
                               or missing_installation is not None):
                 restore_root_folder_for_game(
                     game, root_folder_dir=root_folder_dir, game_root=game_root, log_fn=log_fn)
+        mark_reporting_stage("finalize_recovery_journal")
         finalize_filegraph_recovery(
             game, recovery_profile_dir, log_fn=log_fn)
         clear_deploy_active = getattr(game, "clear_deploy_active", None)
         if missing_installation is not None:
             missing_installation.finish()
         elif callable(clear_deploy_active):
+            mark_reporting_stage("clear_deployment_state")
             clear_deploy_active()
         ok = True
     except Exception as exc:
@@ -1524,6 +1544,7 @@ def _run_restore_pipeline(
         except Exception as exc:
             log_fn(f"Restore profile reset warning: {exc}")
             if failure is None:
+                mark_reporting_stage("reset_active_profile")
                 failure = exc
             ok = False
 
@@ -1572,14 +1593,14 @@ def run_restore_pipeline(
         return False
     except OSError as exc:
         report_failure(Failure.RESTORE, component=built_in_component(game, "Games"),
-                       reason="operation_lock", error=exc)
+                       reason="operation_lock", workflow="restore", stage="acquire_operation_lock", error=exc)
         if raise_busy:
             raise
         log_fn(f"Restore aborted: could not acquire the operation lock: {exc}")
         return False
     except RestoreIncompleteError as exc:
         report_failure(Failure.RESTORE, component=built_in_component(game, "Games"),
-                       reason="recovery_preparation", error=exc)
+                       reason="recovery_preparation", workflow="restore", stage="prepare_restore_profile", error=exc)
         log_fn(f"Restore aborted: {exc}")
         return False
     try:

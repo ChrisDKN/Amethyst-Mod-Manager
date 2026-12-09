@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from collections import deque
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from enum import Enum
 import errno
 import fcntl
+from functools import wraps
 from hashlib import sha256
 from itertools import count
 import json
@@ -20,6 +23,9 @@ from Utils.atomic_write import write_atomic_text
 from Utils.config_paths import LOG_RETENTION_DAYS, get_config_dir, get_logs_dir
 from Utils.diagnostics import stderr
 from Utils.diagnostics.privacy import redact_paths
+from Utils.diagnostics.report_logs import (
+    LOG_FILENAME, MAX_LOG_BYTES, MAX_LOG_LINES, format_report_log, report_system_info, warning_lines,
+)
 from Utils.diagnostics.system import app_version, run_mode
 from Utils.ui.config import load_crash_reporting_consent, load_failure_reporting_consent
 
@@ -46,7 +52,10 @@ _MAX_FRAMES = 25
 _REPORTS_PER_LAUNCH = 5
 _FAILURE_INTERVAL = 86400
 _EVENT_KEYS = {"event_id", "timestamp", "level", "platform", "release", "environment",
-               "tags", "exception", "extra", "fingerprint", "sdk"}
+               "tags", "exception", "extra", "fingerprint", "breadcrumbs", "sdk"}
+_SYSTEM_CONTEXT = "amethyst_system"
+_SYSTEM_TAGS = {"distribution": "distro", "architecture": "architecture", "session_type": "session_type"}
+_CODE = re.compile(r"[a-zA-Z0-9_]{1,64}")
 _GL_FIELDS = ("renderer", "vendor", "version", "glsl", "surface", "qt_platform")
 _NIF_GL_CALLBACKS = {"initializeGL", "paintGL", "resizeGL", "resizeEvent", "showEvent", "event",
                      "_on_context_lost", "release_gl", "_render_offscreen", "_grab"}
@@ -76,6 +85,62 @@ class Failure(Enum):
     NIF_OPENGL = "NIF viewer OpenGL failed"
 
 
+_FAILURES_WITH_LOGS = {kind.name.lower() for kind in (
+    Failure.DEPLOY, Failure.DEPLOY_RECOVERY, Failure.RESTORE, Failure.MOD_INSTALL_STATE,
+)}
+_FAILURES_WITH_FRAMES = _FAILURES_WITH_LOGS | {Failure.FILEGRAPH_PROFILE_LOAD.name.lower()}
+
+
+@dataclass
+class _Workflow:
+    name: str
+    stages: deque[dict] = field(default_factory=lambda: deque(maxlen=8))
+    warnings: deque[str] = field(default_factory=lambda: deque(maxlen=MAX_LOG_LINES))
+
+
+_workflow: ContextVar[_Workflow | None] = ContextVar("reporting_workflow", default=None)
+
+
+def reporting_workflow(name: str):
+    def decorate(function):
+        @wraps(function)
+        def run(*args, **kwargs):
+            if _failure_sink is None:
+                return function(*args, **kwargs)
+            try:
+                consent = load_failure_reporting_consent()
+            except OSError:
+                consent = ""
+            if not consent:
+                return function(*args, **kwargs)
+
+            scope = _Workflow(name)
+            log_fn = kwargs["log_fn"]
+
+            def log(message):
+                try:
+                    timestamp = time.strftime("%H:%M:%S UTC", time.gmtime())
+                    scope.warnings.extend(f"[{timestamp}] {line}" for line in warning_lines(message))
+                except Exception:
+                    pass
+                log_fn(message)
+
+            kwargs["log_fn"] = log
+            token = _workflow.set(scope)
+            try:
+                return function(*args, **kwargs)
+            finally:
+                _workflow.reset(token)
+        return run
+    return decorate
+
+
+def mark_reporting_stage(stage: str) -> None:
+    scope = _workflow.get()
+    if scope is not None and _CODE.fullmatch(stage):
+        scope.stages.append({"category": "amethyst.workflow", "message": stage, "timestamp": time.time()})
+
+
 def _error_code(error: BaseException | None) -> str:
     if isinstance(error, OSError):
         return errno.errorcode.get(error.errno, "io_error")
@@ -99,18 +164,27 @@ def built_in_component(owner, package: str) -> str:
 
 def report_failure(kind: Failure, *, component: str = "", reason: str = "",
                    status: int | None = None, error: BaseException | None = None,
-                   graphics: dict | None = None) -> None:
+                   graphics: dict | None = None, workflow: str = "", stage: str = "",
+                   step: str = "") -> None:
     sink = _failure_sink
     if sink is None:
         return
     try:
         tags = {"operation": kind.name.lower()}
         for key, value in (("component", component), ("reason", reason), ("error", _error_code(error))):
-            if re.fullmatch(r"[a-zA-Z0-9_]{1,64}", value):
+            if _CODE.fullmatch(value):
                 tags[key] = value
         if type(status) is int and -255 <= status <= 65535:
             tags["status"] = str(status)
         fingerprint = ["critical_failure", *(f"{k}:{v}" for k, v in tags.items())]
+        scope = _workflow.get()
+        if scope is not None:
+            workflow = workflow or scope.name
+            if scope.stages:
+                stage = stage or scope.stages[-1]["message"]
+        for key, value in (("workflow", workflow), ("stage", stage), ("step", step)):
+            if _CODE.fullmatch(value):
+                tags[key] = value
         event = {
             "level": "error",
             "tags": tags,
@@ -118,6 +192,14 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
             "exception": {"values": [{"type": "AmethystOperationError", "value": kind.value,
                                       "mechanism": {"type": "generic", "handled": True}}]},
         }
+        if scope is not None and scope.stages:
+            event["breadcrumbs"] = {"values": list(scope.stages)}
+        if error is not None and tags["operation"] in _FAILURES_WITH_FRAMES:
+            frames = (_frame(frame.f_code.co_filename, line, frame.f_code.co_name)
+                      for frame, line in walk_tb(error.__traceback__))
+            app_frames = deque((frame for frame in frames if frame["in_app"]), maxlen=_MAX_FRAMES)
+            if app_frames:
+                event["exception"]["values"][0]["stacktrace"] = {"frames": list(app_frames)}
         if kind is Failure.NIF_OPENGL and graphics is not None:
             event["extra"] = {"opengl": _graphics_fields(graphics)}
         sink(fingerprint, event)
@@ -224,6 +306,14 @@ def _post_envelope(auth, envelope) -> None:
             raise error(f"Sentry rejected the report (HTTP {response.status_code})")
 
 
+def _prepare_sentry_event(event: dict, _hint) -> dict:
+    payload = {key: event[key] for key in _EVENT_KEYS & event.keys()}
+    system_info = event.get("contexts", {}).get(_SYSTEM_CONTEXT)
+    if isinstance(system_info, dict) and system_info:
+        payload["contexts"] = {_SYSTEM_CONTEXT: system_info}
+    return payload
+
+
 def _client(dsn: str):
     from sentry_sdk import Client
     from sentry_sdk.transport import Transport
@@ -235,7 +325,7 @@ def _client(dsn: str):
     return Client(dsn=dsn, transport=CrashTransport, default_integrations=False,
                   auto_enabling_integrations=False, auto_session_tracking=False,
                   attach_stacktrace=False, enable_backpressure_handling=False, spotlight=False,
-                  before_send=lambda event, _: {k: event[k] for k in _EVENT_KEYS & event.keys()})
+                  before_send=_prepare_sentry_event)
 
 
 def _report_metadata() -> dict:
@@ -270,7 +360,7 @@ def submit_bug_report(report_id: str, message: str, log: bytes = b"") -> None:
     envelope = Envelope(headers={"event_id": report_id})
     envelope.add_item(Item(payload=PayloadRef(json=event), type="feedback"))
     if log:
-        envelope.add_item(Item(payload=log, type="attachment", filename="amethyst-session.log",
+        envelope.add_item(Item(payload=log, type="attachment", filename=LOG_FILENAME,
                                content_type="text/plain"))
     _post_envelope(Dsn(dsn).to_auth(), envelope)
 
@@ -335,11 +425,27 @@ def _drain_pending(directory: Path, dsn: str, session: str) -> None:
                 continue
             attempted += 1
             try:
-                if client.capture_event(event) is None:
+                if _send_event(client, event, report) is None:
                     continue
             except _RejectedReport:
                 pass
             path.unlink(missing_ok=True)
+
+
+def _send_event(client, event, report):
+    log = report.get("log")
+    if isinstance(log, str) and log:
+        from sentry_sdk import Scope
+
+        data = log.encode("utf-8", "replace")
+        if len(data) <= MAX_LOG_BYTES:
+            scope = Scope()
+            scope.add_attachment(bytes=data, filename=LOG_FILENAME, content_type="text/plain")
+            try:
+                return client.capture_event(event, scope=scope)
+            except _RejectedReport:
+                pass
+    return client.capture_event(event)
 
 
 def _failure_recorder(directory, consent, release, queue_report):
@@ -367,7 +473,14 @@ def _failure_recorder(directory, consent, release, queue_report):
             if signature in recent:
                 return
             event_id = uuid4().hex
-            if queue_report(event_id, {"timestamp": now, **event}, handled=True):
+            fields = {}
+            scope = _workflow.get()
+            if scope is not None and event["tags"]["operation"] in _FAILURES_WITH_LOGS:
+                try:
+                    fields = {"log": format_report_log(scope.warnings.copy()).decode("utf-8")}
+                except Exception:
+                    pass
+            if queue_report(event_id, {"timestamp": now, **event}, handled=True, **fields):
                 sent += 1
                 recent[signature] = now
                 write_atomic_text(limits_path, json.dumps(recent))
@@ -392,10 +505,19 @@ def start() -> None:
             if load_consent() != token:
                 return False
             prefix = "handled-" if handled else ""
+            tags = {**metadata["tags"], **event.get("tags", {})}
+            event = {**metadata, **event, "event_id": report_id, "tags": tags}
+            try:
+                system_info = report_system_info()
+            except Exception:
+                system_info = {}
+            if system_info:
+                event["contexts"] = {_SYSTEM_CONTEXT: system_info}
+                tags.update({tag: system_info[key] for key, tag in _SYSTEM_TAGS.items()
+                             if key in system_info})
             report = {
                 "consent": token, "session": session,
-                "event": {**metadata, **event, "event_id": report_id,
-                          "tags": {**metadata["tags"], **event.get("tags", {})}},
+                "event": event,
                 **fields,
             }
             write_atomic_text(directory / f"{prefix}{report_id}.json", json.dumps(report))

@@ -83,17 +83,11 @@ if _MODULE_STARTUP_TIMING is not None:
 # build). safe_print swallows stream errors; the text is mirrored to the GUI
 # log anyway. Shadowing the builtin makes every print(...) below crash-proof.
 from Utils.app_log import safe_print as print  # noqa: A004
+from Utils.diagnostics.report_logs import classify_log_line
 
 # Qt's "no maximum" sentinel. PySide6 doesn't export QWIDGETSIZE_MAX, so undoing
 # a setFixedSize/setFixedWidth means writing the value out.
 _QWIDGETSIZE_MAX = (1 << 24) - 1
-
-# One-letter level tag in output of the Steam runtime tools, which log as
-# "prog[pid]: E: text". Only their program names (pressure-vessel-wrap,
-# pv-adverb, srt-logger, steam-runtime-steam-remote and the like) are matched,
-# since a bare "E:" in other output is not a severity.
-_LOG_STEAM_RUNTIME_LEVEL_RE = re.compile(
-    r"(?:pressure-vessel|pv|srt|steam-runtime)-[\w.-]+\[\d+\]: ([EW]): ")
 
 
 def _tr_wizard(text: str, args: tuple = ()) -> str:
@@ -4379,12 +4373,14 @@ class MainWindow(QMainWindow, PluginPanelControls):
         ConfirmOverlay.show_over(
             self, self.tr("Automatic diagnostic reports"),
             self.tr("Amethyst sends crash and critical error reports to Sentry to help fix bugs. "
+                    "Selected reports include system information and recent warnings and errors "
+                    "that may contain mod names and paths. "
                     "Sentry receives your IP address and "
                     "removes it before Amethyst's developer can see the report.\n\n"
                     "Reporting starts after your next restart. You can change this under "
                     "Settings → General → Diagnostics."),
             choose, confirm_label=self.tr("Keep reporting on"),
-            cancel_label=self.tr("Turn off reporting"), danger=False, card_h=280)
+            cancel_label=self.tr("Turn off reporting"), danger=False, card_h=310)
 
     def _open_onboarding_tab(self):
         """Open first-run onboarding as a fullscreen detachable tab (like the
@@ -23157,7 +23153,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
             from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
 
             report_failure(Failure.FILEGRAPH_PROFILE_LOAD,
-                           component=built_in_component(self._gs.game, "Games"), error=error)
+                           component=built_in_component(self._gs.game, "Games"), error=error,
+                           workflow="filegraph", stage="build_profile_graph")
         self._notify(self.tr(
             "Could not load the profile file graph. See the log for details."),
             "error")
@@ -24247,22 +24244,6 @@ class MainWindow(QMainWindow, PluginPanelControls):
             w.setVisible(not open_)
         self._apply_support_button_visibility()
 
-    @staticmethod
-    def _classify_log_line(line: str) -> str:
-        """Use Steam Runtime severity tags before checking free-form messages."""
-        tag = _LOG_STEAM_RUNTIME_LEVEL_RE.search(line)
-        if tag:
-            return "error" if tag.group(1) == "E" else "warning"
-        low = line.lower()
-        if any(
-                k in low for k in
-                ("error", "failed", "failure", "fatal", "exception",
-                 "traceback", "[err]", "could not", "cannot ", "can't")):
-            return "error"
-        if any(k in low for k in ("warn", "[warning]", "deprecat")):
-            return "warning"
-        return ""
-
     def _log_line_html(self, line: str, severity: str, timestamp: str = "") -> str:
         """Escaped, colour-tinted HTML for a single log line.
 
@@ -24446,7 +24427,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if not hasattr(self, "_log_lines"):
             self._log_lines = []
         records = [
-            (line, self._classify_log_line(line), timestamp)
+            (line, classify_log_line(line), timestamp)
             for line, timestamp in batch
         ]
         self._log_lines.extend(records)
@@ -24567,15 +24548,15 @@ class MainWindow(QMainWindow, PluginPanelControls):
     def _open_bug_report(self):
         from gui_qt.support.bug_report import BugReportOverlay
 
-        def session_log():
+        def log_records():
             self._flush_all_logs()
-            return self._log_file, tuple(getattr(self, "_log_lines", ()))
+            return tuple(getattr(self, "_log_lines", ()))
 
         def report_sent(report_id):
             if report_id:
                 self._notify(self.tr("Bug report sent. Reference {0}").format(report_id), "success")
 
-        BugReportOverlay(self.window(), session_log, on_done=report_sent)
+        BugReportOverlay(self.window(), log_records, on_done=report_sent)
 
     def _upload_log(self):
         """Upload the session log to a paste host and hand back a short URL -

@@ -4,6 +4,7 @@ py.install_sources(
   'crash_reports.py',
   'performance.py',
   'privacy.py',
+  'report_logs.py',
   'stderr.py',
   'system.py',
   subdir: 'Utils/diagnostics',

@@ -10,31 +10,21 @@ from PySide6.QtWidgets import (
 )
 
 from Utils.diagnostics.crash_reports import submit_bug_report
+from Utils.diagnostics.report_logs import format_report_log, warning_lines
 from Utils.processes.watch import redact_text
 from gui_qt.appearance.theme import active_palette, _c
 from gui_qt.dialogs.base import OverlayBase
 from gui_qt.runtime.safe_emit import safe_emit
-from gui_qt.support.log_upload import read_log_tail
 
-_MAX_LOG_BYTES = 1024 * 1024
 _MAX_REPORT_CHARS = 4000
 
 
-def _log_attachment(path, records) -> bytes:
-    text = ""
-    if path is not None:
-        try:
-            text = read_log_tail(path, _MAX_LOG_BYTES)
-        except OSError:
-            pass
-    if not text:
-        text = "\n".join(f"[{timestamp}]  {line}" for line, _severity, timestamp in records)
-    data = redact_text(text).encode("utf-8", "replace")
-    if len(data) <= _MAX_LOG_BYTES:
-        return data
-    note = b"[Earlier log content omitted]\n"
-    tail = data[-(_MAX_LOG_BYTES - len(note)):]
-    return note + tail.decode("utf-8", "ignore").encode("utf-8")
+def _log_attachment(records) -> bytes:
+    return format_report_log(
+        f"[{timestamp}] {line}"
+        for message, severity, timestamp in records if severity in ("warning", "error")
+        for line in warning_lines(message)
+    )
 
 
 class BugReportOverlay(OverlayBase):
@@ -43,9 +33,9 @@ class BugReportOverlay(OverlayBase):
     MIN_H = 320
     _submitted = Signal(str, bool)
 
-    def __init__(self, host: QWidget, session_log, on_done=None):
+    def __init__(self, host: QWidget, log_records, on_done=None):
         super().__init__(host, on_done=on_done)
-        self._session_log = session_log
+        self._log_records = log_records
         self._sending = False
         self._last_attempt = None
         self._report_id = ""
@@ -87,11 +77,11 @@ class BugReportOverlay(OverlayBase):
                 editor.setTabChangesFocus(True)
             form.addWidget(editor, int(multiline))
 
-        self._include_log = QCheckBox(self.tr("Include current session log"))
+        self._include_log = QCheckBox(self.tr("Include system information and recent warnings and errors"))
         self._include_log.setChecked(True)
         layout.addWidget(self._include_log)
 
-        self._status = QLabel(self.tr("Sends to Sentry. Large logs are limited to the most recent 1 MiB."))
+        self._status = QLabel(self.tr("Sends to Sentry."))
         self._status.setStyleSheet(f"color:{_c(palette, 'TEXT_DIM')};")
         self._status.setWordWrap(True)
         layout.addWidget(self._status)
@@ -133,7 +123,7 @@ class BugReportOverlay(OverlayBase):
             return
 
         include_log = self._include_log.isChecked()
-        path, records = self._session_log() if include_log else (None, ())
+        records = self._log_records() if include_log else ()
         attempt = message, include_log
         if attempt != self._last_attempt:
             self._last_attempt = attempt
@@ -145,7 +135,7 @@ class BugReportOverlay(OverlayBase):
 
         def send():
             try:
-                submit_bug_report(report_id, message, _log_attachment(path, records))
+                submit_bug_report(report_id, message, _log_attachment(records) if include_log else b"")
             except Exception:
                 safe_emit(self._submitted, report_id, False)
             else:

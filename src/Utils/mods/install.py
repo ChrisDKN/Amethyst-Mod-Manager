@@ -31,7 +31,9 @@ from typing import Callable, Optional
 
 from Utils.archives.budget import ArchiveProbe, probe_archive
 from Utils.archives.identify import ArchiveType, TAR_TYPES, identify_archive, may_be_zip
-from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+from Utils.diagnostics.crash_reports import (
+    Failure, built_in_component, mark_reporting_stage, report_failure, reporting_workflow,
+)
 from Utils.downloads.resources import current_work, time_phase
 from Utils.archives.process import (
     extract_zip_member, failure_kind, run_extractor as _run_extractor_cancellable,
@@ -2130,6 +2132,7 @@ def fix_flat_staging_folders(
 
 
 @install_hooks
+@reporting_workflow("mod_install")
 def finish_install(prepared: "PreparedInstall", fomod_selections, *,
                    log_fn: LogFn, progress_fn: Optional[ProgressFn] = None,
                    on_exists=None, bain_selections=None, bundle_selected=None,
@@ -2159,6 +2162,7 @@ def finish_install(prepared: "PreparedInstall", fomod_selections, *,
     prepared._version_change_dest = None
     prepared._install_created = None
     token = _install_stop.set(cancel)
+    mark_reporting_stage("stage_mod_files")
 
     def preserve_existing(dest_root):
         nonlocal backup_root, previous_root
@@ -2252,6 +2256,7 @@ def finish_install(prepared: "PreparedInstall", fomod_selections, *,
                     except Exception as exc:
                         log_fn(f"Plugin installer catalog rollback failed: {exc}")
             if previous_root is not None and not succeeded:
+                mark_reporting_stage("restore_previous_install")
                 try:
                     if previous_root.exists():
                         shutil.rmtree(previous_root)
@@ -2831,6 +2836,7 @@ def _archive_lists_fomod_config(archive_path: str) -> bool:
         archive_path, inspect_members=True).has_fomod_config
 
 
+@reporting_workflow("collection_mod_install")
 def install_collection_archive(
         archive_path: str, game, profile_dir: Path, *,
         log_fn: LogFn, progress_fn: Optional[ProgressFn] = None,
@@ -3970,6 +3976,7 @@ def _add_to_modlist(profile_dir: Path, mod_name: str, log_fn: LogFn,
     except Exception:
         default_enabled = True
     modlist_path = profile_dir / "modlist.txt"
+    mark_reporting_stage("update_modlist")
     try:
         if preserve_position:
             # Replacing an existing mod - keep its load-order position and its
@@ -3987,18 +3994,20 @@ def _add_to_modlist(profile_dir: Path, mod_name: str, log_fn: LogFn,
             prepend_mod(modlist_path, mod_name,
                         enabled=default_enabled, preserve_existing_state=True)
     except Exception as exc:
-        report_failure(Failure.MOD_INSTALL_STATE, reason="modlist_write_failed", error=exc)
         log_fn(f"modlist update failed for '{mod_name}' in {modlist_path} "
                f"({exc}).")
+        report_failure(Failure.MOD_INSTALL_STATE, reason="modlist_write_failed", stage="update_modlist",
+                       step="write_modlist", error=exc)
         return
     # The write reported success, so a missing entry here means another writer
     # clobbered it or we wrote a path nothing else reads. Silent when healthy.
     try:
         from Utils.mods.modlist import read_modlist
         if mod_name not in {e.name for e in read_modlist(modlist_path)}:
-            report_failure(Failure.MOD_INSTALL_STATE, reason="modlist_entry_missing")
             log_fn(f"WARNING: '{mod_name}' was written to {modlist_path} but "
                    f"is not there on read-back - concurrent overwrite?")
+            report_failure(Failure.MOD_INSTALL_STATE, reason="modlist_entry_missing", stage="update_modlist",
+                           step="verify_modlist_entry")
     except Exception:
         pass
 

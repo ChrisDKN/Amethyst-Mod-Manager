@@ -1480,6 +1480,8 @@ class SettingsView(ConnectionsSettingsMixin, OverlayBase):
             g, self.tr("Automatically send crash and critical error reports"),
             uc.load_crash_reporting_enabled, uc.save_crash_reporting,
             help=self.tr("Send reports to Sentry when Amethyst reopens after a crash or critical error. "
+                         "Selected reports include system information and recent warnings and errors "
+                         "that may contain mod names and paths. "
                          "Sentry receives your IP address and removes it "
                          "before Amethyst's developer can see the report."))
         self._finish_section(g)
