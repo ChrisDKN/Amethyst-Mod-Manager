@@ -2283,7 +2283,15 @@ class BaseGame(ABC):
         try:
             data = json.loads(self._deploy_state_file.read_text(encoding="utf-8"))
             return bool(data.get("deploy_active", False))
-        except (OSError, ValueError):
+        except FileNotFoundError:
+            return False
+        except (OSError, ValueError, AttributeError) as exc:
+            from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+
+            report_failure(Failure.DEPLOY_RECOVERY, component=built_in_component(self, "Games"),
+                           reason="state_read_failed", error=exc)
+            if isinstance(exc, AttributeError):
+                raise
             return False
 
     def get_last_deploy_mode(self) -> str | None:
@@ -2357,8 +2365,11 @@ class BaseGame(ABC):
                 json.dumps(data, indent=2),
                 encoding="utf-8",
             )
-        except OSError:
-            pass
+        except OSError as exc:
+            from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+
+            report_failure(Failure.DEPLOY_RECOVERY, component=built_in_component(self, "Games"),
+                           reason="state_clear_failed", error=exc)
 
     def get_last_active_profile(self) -> str:
         """Return the name of the last active profile for this game, or 'default'."""

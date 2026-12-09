@@ -31,6 +31,7 @@ from typing import Callable, Optional
 
 from Utils.archives.budget import ArchiveProbe, probe_archive
 from Utils.archives.identify import ArchiveType, TAR_TYPES, identify_archive, may_be_zip
+from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
 from Utils.downloads.resources import current_work, time_phase
 from Utils.archives.process import (
     extract_zip_member, failure_kind, run_extractor as _run_extractor_cancellable,
@@ -2265,6 +2266,9 @@ def finish_install(prepared: "PreparedInstall", fomod_selections, *,
                     _update_indexes(prepared.game, prepared.profile_dir,
                                     previous_root.name, previous_root, log_fn)
                 except OSError as exc:
+                    report_failure(Failure.MOD_INSTALL_STATE,
+                                   component=built_in_component(prepared.game, "Games"),
+                                   reason="rollback_failed", error=exc)
                     raise InstallRollbackError(
                         f"Could not restore '{previous_root}'; previous files "
                         f"are preserved at '{backup_root / 'mod'}': {exc}",
@@ -3983,6 +3987,7 @@ def _add_to_modlist(profile_dir: Path, mod_name: str, log_fn: LogFn,
             prepend_mod(modlist_path, mod_name,
                         enabled=default_enabled, preserve_existing_state=True)
     except Exception as exc:
+        report_failure(Failure.MOD_INSTALL_STATE, reason="modlist_write_failed", error=exc)
         log_fn(f"modlist update failed for '{mod_name}' in {modlist_path} "
                f"({exc}).")
         return
@@ -3991,6 +3996,7 @@ def _add_to_modlist(profile_dir: Path, mod_name: str, log_fn: LogFn,
     try:
         from Utils.mods.modlist import read_modlist
         if mod_name not in {e.name for e in read_modlist(modlist_path)}:
+            report_failure(Failure.MOD_INSTALL_STATE, reason="modlist_entry_missing")
             log_fn(f"WARNING: '{mod_name}' was written to {modlist_path} but "
                    f"is not there on read-back - concurrent overwrite?")
     except Exception:

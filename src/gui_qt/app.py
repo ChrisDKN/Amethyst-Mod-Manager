@@ -23144,10 +23144,20 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._startup_wait_for_conflicts = False
         if self._startup_plugins_pending:
             self._reload_plugins(startup_stage="initial")
-        from Utils.filegraph.models import FileGraphRecoveryRequired
-        if isinstance(error, FileGraphRecoveryRequired) \
-                and self._offer_filegraph_recovery():
-            return
+        from Utils.filegraph.models import (
+            FileGraphBusy, FileGraphCancelled, FileGraphRecoveryRequired, FileGraphStale,
+        )
+        from Utils.operations import OperationBusy, OperationCancelled
+        if isinstance(error, FileGraphRecoveryRequired):
+            if self._offer_filegraph_recovery():
+                return
+        elif isinstance(error, Exception) and not isinstance(
+                error, (FileGraphBusy, FileGraphCancelled, FileGraphStale,
+                        OperationBusy, OperationCancelled, InterruptedError)):
+            from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+
+            report_failure(Failure.FILEGRAPH_PROFILE_LOAD,
+                           component=built_in_component(self._gs.game, "Games"), error=error)
         self._notify(self.tr(
             "Could not load the profile file graph. See the log for details."),
             "error")

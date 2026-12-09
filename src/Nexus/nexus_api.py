@@ -671,14 +671,15 @@ class NexusResponseError(NexusAPIError):
 
 
 def report_api_failure(api, error: Exception, operation: str) -> None:
+    if isinstance(error, NexusAPIError) and 500 <= error.status_code < 600:
+        return
+
     from Nexus.nexus_oauth import OAuthRefreshError
     from Utils.diagnostics.crash_reports import Failure, report_failure
 
     cause = error.__cause__
-    if isinstance(error, NexusAPIError) and 500 <= error.status_code < 600:
-        report_failure(Failure.NEXUS_SERVER, component=operation, status=error.status_code)
-    elif (isinstance(error, NexusAPIError) and error.status_code == 401
-          and time.monotonic() - getattr(api, "_oauth_refreshed_at", float("-inf")) < 60):
+    if (isinstance(error, NexusAPIError) and error.status_code == 401
+            and time.monotonic() - getattr(api, "_oauth_refreshed_at", float("-inf")) < 60):
         report_failure(Failure.NEXUS_AUTH, component=operation, status=401, reason="after_refresh")
     elif any(isinstance(exc, OAuthRefreshError) and not exc.token_revoked for exc in (error, cause)):
         report_failure(Failure.NEXUS_AUTH, component=operation, reason="refresh_failed")

@@ -66,7 +66,8 @@ class Failure(Enum):
     BACKUP_RESTORE = "Profile backup restore failed"
     WABBAJACK_INSTALL = "Wabbajack installation failed"
     COLLECTION_INSTALL = "Collection installation failed"
-    NEXUS_SERVER = "Nexus server request failed"
+    MOD_INSTALL_STATE = "Mod installation state could not be saved or restored"
+    FILEGRAPH_PROFILE_LOAD = "Profile file graph could not be loaded"
     NEXUS_RESPONSE = "Nexus returned an unexpected response"
     NEXUS_AUTH = "Nexus authentication failed"
     NEXUS_REQUIREMENTS = "Nexus requirements check failed"
@@ -317,13 +318,15 @@ def _drain_pending(directory: Path, dsn: str, session: str) -> None:
                 event.update(native)
             timestamp = float(event["timestamp"])
             exception = event["exception"]
+            tags = event.get("tags")
         except BlockingIOError:
             continue
         except (FileNotFoundError, KeyError, TypeError, ValueError):
             path.unlink(missing_ok=True)
             continue
 
-        if timestamp < cutoff or not exception:
+        if (timestamp < cutoff or not exception
+                or (isinstance(tags, dict) and tags.get("operation") == "nexus_server")):
             path.unlink(missing_ok=True)
         elif dsn and attempted < _REPORTS_PER_LAUNCH:
             if client is None:
