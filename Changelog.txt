@@ -7,6 +7,7 @@
 - Added Coral Island
 - Added Dressmaker
 ## Additions
+- Added automatic diagnostic, crash and error reporting via sentry (Can be opted out)
 - Added the ability to view and cycle mod images in the Nexus browser
 - Added a Wizard to install and set up NVForever. NVForever is launched via the dropdown next to the play button
 - Added an option to delete staged mods, profiles, and other instance data when removing a game instance.
