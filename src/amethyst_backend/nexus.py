@@ -588,6 +588,30 @@ def mod_runner(session: Any, domain: str, mod_id: int) -> Callable:
     return run
 
 
+def gallery_runner(session: Any, domain: str, mod_id: int, include_adult: bool) -> Callable:
+    def run(_log: Callable, progress: Callable) -> dict[str, Any]:
+        def operation() -> dict[str, Any]:
+            progress(0, 1, "fetch_gallery")
+            api = session.require_api()
+            gallery = api.get_mod_gallery(domain, mod_id, show_adult=include_adult)
+            progress(1, 1, "fetch_gallery")
+            return {
+                "domain": domain,
+                "mod_id": mod_id,
+                "adult_content": gallery.adult_content,
+                "blurred": gallery.blurred,
+                "images": [
+                    {"title": image.title, "thumbnail_url": image.thumbnail_url,
+                     "preview_url": image.preview_url, "full_url": image.full_url or None}
+                    for image in gallery.images
+                ],
+                "rate_limits": _rate_limits(api),
+            }
+
+        return _call(operation)
+    return run
+
+
 def files_runner(session: Any, domain: str, mod_id: int) -> Callable:
     def run(_log: Callable, progress: Callable) -> dict[str, Any]:
         def operation() -> dict[str, Any]:

@@ -941,6 +941,7 @@ class AmethystService:
                     "credentials_exposed": False,
                     "download_modes": ["premium", "nxm"],
                     "catalogue": {
+                        "gallery": True,
                         "query_modes": list(_NEXUS_QUERY_MODES),
                         "sorts": list(_NEXUS_QUERY_SORTS),
                         "maximum_page_size": 50,
@@ -5096,6 +5097,24 @@ class AmethystService:
             None,
             {"domain": domain, "mod_id": mod_id},
             runner=mod_runner(self._nexus_session, domain, mod_id),
+        )
+        return {"job": job}
+
+    def _start_nexus_gallery(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_idle_state()
+        self._check_params(params, {"game", "domain", "mod_id", "include_adult"},
+                           {"game", "mod_id"})
+        game, domain = self._resolve_nexus_domain(params)
+        mod_id = self._positive_integer(params, "mod_id")
+        include_adult = params.get("include_adult", False)
+        if not isinstance(include_adult, bool):
+            raise ServiceError(-32602, "invalid_params", "'include_adult' must be a boolean.",
+                               {"parameter": "include_adult"})
+        from .nexus import gallery_runner
+        job = self._jobs.submit(
+            "nexus.mods.gallery", game, self._canonical_game(game), None,
+            {"domain": domain, "mod_id": mod_id, "include_adult": include_adult},
+            runner=gallery_runner(self._nexus_session, domain, mod_id, include_adult),
         )
         return {"job": job}
 

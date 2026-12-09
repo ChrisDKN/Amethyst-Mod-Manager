@@ -8,22 +8,21 @@ off the UI thread by the shared `ThumbnailLoader` and delivered back via a Qt si
 mod_id), with a small in-memory LRU cache shared across the browser (mirrors the Tk
 `IMG_CACHE_MAX`).
 
-All displayed fields come from the single GraphQL list call (NexusModInfo) - no
-extra per-card API request, so the card is rate-limit-free.
+The gallery loads when a gallery arrow is used.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from PySide6.QtCore import Qt, QEvent, QCoreApplication
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import Qt, QEvent, QCoreApplication, QSize
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
-    QCheckBox,
+    QAbstractButton, QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
+    QPushButton, QFrame, QCheckBox, QStyle, QToolButton, QToolTip,
 )
 
-from gui_qt.appearance.theme import active_palette, _c, contrast_text
+from gui_qt.appearance.theme import active_palette, bind_theme_icon, _c, contrast_text
 from Utils.ui import config as uc
 from gui_qt.widgets.card_helpers import (
     CARD_W, CARD_H, IMG_W, IMG_H, _TwoLineLabel, _fmt_count, cap_summary, wrap_tooltip,
@@ -98,7 +97,8 @@ class NexusModCard(QFrame):
 
     def __init__(self, entry, on_view, on_install, on_context=None,
                  is_installed: bool = False, download_only: bool = False,
-                 on_select=None, selected: bool = False, parent=None):
+                 on_select=None, selected: bool = False, parent=None, *,
+                 gallery_loader=None, gallery_key=None, on_expand=None):
         super().__init__(parent)
         self.setObjectName("GameCard")
         self.setFixedSize(CARD_W, CARD_H)
@@ -107,6 +107,14 @@ class NexusModCard(QFrame):
         self._installed = bool(is_installed)
         self._watching = False
         self._download_only = bool(download_only)
+        self._gallery_loader = gallery_loader
+        self._gallery_key = gallery_key
+        self._gallery = None
+        self._gallery_adult = bool(getattr(entry, "contains_adult_content", False))
+        self._gallery_index = 0
+        self._shown_gallery_index = 0
+        self._gallery_step = None
+        self._gallery_image_url = ""
         p = active_palette()
         self._pal = p
 
@@ -123,6 +131,20 @@ class NexusModCard(QFrame):
         self._img.setFixedSize(IMG_W, IMG_H)
         self._img.setText("…")
         v.addWidget(self._img)
+        if gallery_loader is not None:
+            self._gallery_arrows = (
+                self._gallery_arrow("left.png", self.tr("Previous image"), -1),
+                self._gallery_arrow("right.png", self.tr("Next image"), 1),
+            )
+            gallery_loader.ready.connect(self._on_gallery_ready)
+            gallery_loader.invalidated.connect(self._on_gallery_invalidated)
+            gallery_loader.thumbnails.finished.connect(self._on_gallery_image)
+        if on_expand is not None:
+            expand = self._image_button(self.tr("Open image viewer"), 30, 30)
+            expand.move(IMG_W - expand.width() - 8, 8)
+            expand.setIcon(QIcon.fromTheme(
+                "view-fullscreen", expand.style().standardIcon(QStyle.SP_TitleBarMaxButton)))
+            expand.clicked.connect(lambda: on_expand(entry, self._shown_gallery_index))
         self._select_cb = None
         self._select_press_pos = None
         if on_select is not None:
@@ -217,7 +239,7 @@ class NexusModCard(QFrame):
         if on_select is not None:
             self.setCursor(Qt.PointingHandCursor)
             for child in self.findChildren(QWidget):
-                if not isinstance(child, (QPushButton, QCheckBox)):
+                if not isinstance(child, QAbstractButton):
                     child.installEventFilter(self)
 
     def refresh_date_format(self):
@@ -322,9 +344,100 @@ class NexusModCard(QFrame):
                 self._install_btn.setStyleSheet("")
 
     def set_thumbnail(self, pm: QPixmap) -> None:
-        if pm is not None and not pm.isNull():
-            self._img.setText("")
+        if self._gallery_loader is not None and self._gallery_adult and not self._gallery_loader.show_adult:
+            self._img.setText(self.tr("Adult images hidden"))
+            return
+        if not self._gallery_image_url and pm is not None and not pm.isNull():
             self._img.setPixmap(pm)
+
+    def _image_button(self, label: str, width: int, height: int) -> QToolButton:
+        button = QToolButton(self._img)
+        button.setObjectName("NexusCardImageButton")
+        button.setToolTip(label)
+        button.setAccessibleName(label)
+        button.setCursor(Qt.PointingHandCursor)
+        button.setIconSize(QSize(16, 16))
+        button.setFixedSize(width, height)
+        return button
+
+    def _gallery_arrow(self, icon_name: str, label: str, step: int) -> QToolButton:
+        button = self._image_button(label, 30, 54)
+        bind_theme_icon(button, icon_name, 16, "DROPDOWN_ARROW")
+        x = 6 if step < 0 else IMG_W - button.width() - 6
+        button.move(x, (IMG_H - button.height()) // 2)
+        button.clicked.connect(lambda: self._cycle_gallery(step))
+        return button
+
+    def _cycle_gallery(self, step: int) -> None:
+        if self._gallery is None:
+            self._request_gallery(step)
+        elif self._gallery:
+            self._show_gallery_image((self._gallery_index + step) % len(self._gallery))
+
+    def _request_gallery(self, step: int) -> None:
+        self._gallery_step = step
+        for button in self._gallery_arrows:
+            button.setEnabled(False)
+        self._gallery_loader.request(self._gallery_key)
+
+    def _on_gallery_invalidated(self, all_galleries: bool) -> None:
+        pending = self._gallery_step
+        if not (all_galleries or self._gallery_adult or pending is not None):
+            return
+        had_gallery = self._gallery is not None
+        if self._gallery_image_url:
+            self._img.setText(self.tr("Loading image…"))
+            self._gallery_image_url = ""
+        self._gallery = None
+        self._gallery_step = None
+        hidden = self._gallery_adult and not self._gallery_loader.show_adult
+        if hidden:
+            self._img.setText(self.tr("Adult images hidden"))
+        for button in self._gallery_arrows:
+            button.setVisible(not hidden)
+            button.setEnabled(True)
+        if not hidden and self.isVisible() and (had_gallery or pending is not None):
+            self._request_gallery(pending or 0)
+
+    def _on_gallery_ready(self, key, gallery) -> None:
+        if key != self._gallery_key or self._gallery_step is None:
+            return
+        step, self._gallery_step = self._gallery_step, None
+        images = gallery.images if gallery is not None else None
+        self._gallery = images
+        if gallery is not None:
+            self._gallery_adult = gallery.adult_content
+        for button in self._gallery_arrows:
+            button.setEnabled(True)
+            button.setVisible(images is None or len(images) > 1)
+        if images is None:
+            self._show_gallery_error(self.tr("Could not load the gallery."))
+        elif step == 0 and images:
+            self._show_gallery_image(min(self._gallery_index, len(images) - 1))
+        elif images and not getattr(self.entry, "picture_url", ""):
+            self._show_gallery_image(0)
+        elif images and len(images) > 1:
+            self._cycle_gallery(step)
+        elif self._gallery_adult and not images:
+            self._img.setText(self.tr("No gallery images available."))
+
+    def _show_gallery_image(self, index: int) -> None:
+        self._gallery_index = index
+        self._gallery_image_url = self._gallery[index].preview_url
+        self._gallery_loader.thumbnails.request(0, self._gallery_image_url)
+
+    def _on_gallery_image(self, url: str, pixmap) -> None:
+        if url != self._gallery_image_url:
+            return
+        if pixmap is None:
+            self._show_gallery_error(self.tr("Could not load this image."))
+        else:
+            self._shown_gallery_index = self._gallery_index
+            self._img.setPixmap(pixmap)
+
+    def _show_gallery_error(self, message: str) -> None:
+        if self._img.isVisible():
+            QToolTip.showText(self._img.mapToGlobal(self._img.rect().center()), message, self._img)
 
     def contextMenuEvent(self, event):
         if self._on_context is not None:

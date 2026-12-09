@@ -474,6 +474,13 @@ def _build_mod_menu(view, model, row, entry, sel_mods, multi, act, stub, divider
             (_mt("Track Mod"), lambda: _track(view, [name])))
     nexus_page = _mod_nexus_url(view, name)
     if nexus_page:
+        open_in_browser = getattr(view, "on_open_in_nexus_browser", None)
+        if open_in_browser is not None:
+            page = _nexus_browser_page(view, name, nexus_page)
+            if page is not None:
+                _nexus_items.append(
+                    (_mt("Open in Nexus browser"),
+                     lambda: open_in_browser(page["domain"], int(page["mod_id"]))))
         _nexus_items.append(
             (_mt("Open on Nexus"), lambda: _open_on_nexus(view, name)))
         comments_url = _nexus_comments_url(nexus_page)
@@ -1173,10 +1180,24 @@ def _mod_nexus_url(view, name: str) -> str:
         return ""
 
 
-def _nexus_comments_url(page_url: str) -> str:
-    page = re.fullmatch(
-        r"https?://(?:www\.)?nexusmods\.com/([a-z0-9_-]+/mods/[1-9][0-9]*)/?(?:[?#].*)?",
+def _match_nexus_mod_page(page_url: str) -> re.Match[str] | None:
+    return re.fullmatch(
+        r"https?://(?:www\.)?nexusmods\.com/((?P<domain>[a-z0-9_-]+)/mods/"
+        r"(?P<mod_id>[1-9][0-9]*))/?(?:[?#].*)?",
         page_url, re.IGNORECASE)
+
+
+def _nexus_browser_page(view, name: str, page_url: str) -> re.Match[str] | None:
+    meta = _read_mod_meta(view, name)
+    if meta is not None and not meta.game_domain:
+        saved = _match_nexus_mod_page(meta.nexus_url)
+        if saved is not None and (meta.mod_id <= 0 or str(meta.mod_id) == saved["mod_id"]):
+            return saved
+    return _match_nexus_mod_page(page_url)
+
+
+def _nexus_comments_url(page_url: str) -> str:
+    page = _match_nexus_mod_page(page_url)
     return f"https://www.nexusmods.com/{page[1]}?tab=posts" if page else ""
 
 
@@ -2386,6 +2407,7 @@ _TR_MARKERS = (
     QT_TRANSLATE_NOOP("ModListMenu", "Open on Nexus ({0})"),
     QT_TRANSLATE_NOOP("ModListMenu", "View Comments"),
     QT_TRANSLATE_NOOP("ModListMenu", "View Comments ({0})"),
+    QT_TRANSLATE_NOOP("ModListMenu", "Open in Nexus browser"),
     QT_TRANSLATE_NOOP("ModListMenu", "Open on mod.io"),
     QT_TRANSLATE_NOOP("ModListMenu", "Open on Thunderstore"),
     QT_TRANSLATE_NOOP("ModListMenu", "Open on Steam Workshop"),

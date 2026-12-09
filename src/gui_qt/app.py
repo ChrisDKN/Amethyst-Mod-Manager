@@ -896,6 +896,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # revealed: importing OAuth/keyring/HTTP modules off-thread can still
         # contend for the GIL with Qt's first layout and paint callbacks.
         self._nexus_api = None
+        self._nexus_galleries = None
         self._nexus_api_init_running = False
         self._nexus_api_init_deferred = True
         self._nexus_api_initialized.connect(self._on_nexus_api_initialized)
@@ -4278,6 +4279,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # startup worker was finishing. Keep the already-shared instance.
         if self._nexus_api is None:
             self._nexus_api = api
+            if self._nexus_galleries is not None:
+                self._nexus_galleries.set_api(api)
             self._start_nexus_validation(api)
         return self._nexus_api
 
@@ -6374,7 +6377,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         game with a Nexus domain and existing OAuth tokens (login UI deferred)."""
         if self._tabs.has_key("nexus_browser"):
             self._tabs.focus_key("nexus_browser")
-            return
+            return self._tabs.content_for_key("nexus_browser")
         game = self._gs.game
         if game is None or not game.is_configured():
             self._notify(self.tr("No configured game selected."), "warning")
@@ -6392,16 +6395,31 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._append_log("[nexus] no OAuth tokens - login required")
             return
         from gui_qt.nexus.browser import NexusBrowserView
+        from gui_qt.nexus.media import NexusGalleryLoader
+        if self._nexus_galleries is None:
+            self._nexus_galleries = NexusGalleryLoader(api, self)
         with _perftrace.span("nexus.browser.construct"):
             view = NexusBrowserView(api, domain, game,
                                     install_fn=self._deliver_download,
                                     log_fn=self._append_log,
-                                    progress_fn=self._nexus_download_progress)
+                                    progress_fn=self._nexus_download_progress,
+                                    tabs=self._tabs, gallery_loader=self._nexus_galleries)
         self._nexus_view = view
+        view.mod_lookup_failed.connect(lambda message: self._notify(message, "warning"))
         # Drop the reference when the tab/window is gone so we stop refreshing it.
-        view.destroyed.connect(lambda *_: setattr(self, "_nexus_view", None))
+        def forget_view(*_):
+            if self._nexus_view is view:
+                self._nexus_view = None
+
+        view.destroyed.connect(forget_view)
         with _perftrace.span("nexus.browser.tab_open"):
             self._tabs.open_tab(view, self.tr("Nexus"), key="nexus_browser")
+        return view
+
+    def _open_installed_nexus_mod(self, domain: str, mod_id: int) -> None:
+        view = self._open_nexus_browser_tab()
+        if view is not None:
+            view.open_mod(domain, mod_id)
 
     def _open_wabbajack_tab(self, *, from_collection=False):
         if not from_collection and not self._wabbajack_available():
@@ -9019,6 +9037,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
         generation = self._nexus_auth_generation
         client, self._oauth_client = self._oauth_client, None
         self._nexus_api = None
+        if self._nexus_galleries is not None:
+            self._nexus_galleries.set_api(None)
         if hasattr(self, "_nexus_footer"):
             self._nexus_footer.set_username(None)
         import threading
@@ -9131,6 +9151,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._nexus_auth_url = ""
             self._nexus_copy_link_pending = False
             self._nexus_api = None
+            if self._nexus_galleries is not None:
+                self._nexus_galleries.set_api(None)
             self._nexus_api_reload_pending = True
             self._start_nexus_api_init()
             self._notify(self.tr("Logged in to Nexus Mods."), "info")
@@ -20403,6 +20425,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._modlist_view.on_check_updates = self._on_check_updates
         # Change Version: right-click item + clicking the update flag icon.
         self._modlist_view.on_change_version = self._open_change_version_tab
+        self._modlist_view.on_open_in_nexus_browser = self._open_installed_nexus_mod
         self._modlist_view.on_provider_versions = self._open_provider_versions
         self._modlist_view.on_provider_quick_update = self._open_provider_quick_update
         # Link to source: right-click item on a single mod.

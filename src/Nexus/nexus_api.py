@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import quote
 
 import keyring
 import requests
@@ -214,6 +215,21 @@ class NexusModInfo:
     created_at: str = ""        # ISO-8601 string (GraphQL createdAt), "" if absent
     updated_at: str = ""        # ISO-8601 string (GraphQL updatedAt), "" if absent
     file_size_kb: int = 0       # primary file size in KB (GraphQL fileSize), 0 if absent
+
+
+@dataclass(frozen=True)
+class NexusModImage:
+    title: str
+    thumbnail_url: str
+    preview_url: str
+    full_url: str = ""
+
+
+@dataclass(frozen=True)
+class NexusModGallery:
+    images: tuple[NexusModImage, ...] = ()
+    adult_content: bool = False
+    blurred: bool = False
 
 
 @dataclass
@@ -1284,6 +1300,53 @@ class NexusAPI:
         return {"op": "AND", "filter": clauses}
 
     # -- Mods ---------------------------------------------------------------
+
+    def get_mod_gallery(self, game_domain: str, mod_id: int, *,
+                        show_adult: bool = False) -> NexusModGallery:
+        domain = quote(game_domain, safe="")
+        data = self._request_v3("GET", f"/games/{domain}/mods/{int(mod_id)}")
+        primary = data.get("primary_image") or {}
+        gallery = data.get("gallery_images") or []
+        adult = bool(data.get("adult_content"))
+        if not (primary or gallery) or (adult and not show_adult):
+            return NexusModGallery(adult_content=adult)
+
+        blur = False
+        if adult:
+            try:
+                settings = self._request_v3("GET", "/content-settings")
+            except NexusAPIError:
+                settings = {}
+            if settings.get("adult") is False:
+                return NexusModGallery(adult_content=True)
+            blur = settings.get("blur_adult_images") is not False
+
+        # Keep the cover first, using the gallery entry's title if it matches.
+        primary_url = primary.get("url")
+        if primary_url:
+            cover = next((image for image in gallery if image.get("url") == primary_url),
+                         primary)
+            gallery = [cover, *gallery]
+
+        thumbnail_key = "blurred_thumbnail_url" if blur else "thumbnail_url"
+        preview_key = "blurred_large_thumbnail_url" if blur else "large_thumbnail_url"
+        seen = set()
+        images = []
+        for image in gallery:
+            url = image.get("url")
+            thumbnail = image.get(thumbnail_key)
+            preview = image.get(preview_key) or thumbnail or (url if not blur else "")
+            if not isinstance(preview, str) or not preview.startswith("https://"):
+                continue
+            identity = url or preview
+            if identity in seen:
+                continue
+            seen.add(identity)
+            if not isinstance(thumbnail, str) or not thumbnail.startswith("https://"):
+                thumbnail = preview
+            full_url = url if not blur and isinstance(url, str) and url.startswith("https://") else ""
+            images.append(NexusModImage(image.get("title") or "", thumbnail, preview, full_url))
+        return NexusModGallery(tuple(images), adult_content=adult, blurred=blur)
 
     def get_mod(self, game_domain: str, mod_id: int) -> NexusModInfo:
         """Retrieve details about a specific mod."""

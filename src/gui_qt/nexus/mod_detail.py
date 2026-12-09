@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 from gui_qt.widgets.eliding_label import ElidingLabel
 from gui_qt.widgets.card_helpers import ThumbnailLoader, _fmt_count
 from gui_qt.nexus.bbcode import nexus_bbcode_to_html
+from gui_qt.nexus.media import NexusGalleryLoader, NexusMediaTab
 from gui_qt.appearance.theme import _c, active_palette, contrast_text
 from gui_qt.runtime.worker import run_in_worker
 from Utils.collections.manifest import fmt_size
@@ -262,9 +263,6 @@ def _category_label(category: str) -> str:
 
 
 class NexusModDetailView(QWidget):
-    """A native detail page shown over :class:`NexusBrowserView`."""
-
-    back_requested = Signal()
     _info_ready = Signal(object, str)
     _files_ready = Signal(object, str)
 
@@ -274,7 +272,7 @@ class NexusModDetailView(QWidget):
     def __init__(self, api, entry, *, domain: str, on_install=None,
                  on_install_file=None, installed_file_ids=None,
                  is_installed: bool = False, download_only: bool = False,
-                 log_fn=None, parent=None):
+                 log_fn=None, parent=None, gallery_loader=None, gallery_key=None):
         super().__init__(parent)
         self._api = api
         self._entry = entry
@@ -294,7 +292,9 @@ class NexusModDetailView(QWidget):
 
         self.setObjectName("NexusModDetailView")
         self.setAutoFillBackground(True)
-        self._build()
+        gallery_loader = gallery_loader or NexusGalleryLoader(api, self)
+        gallery_key = gallery_key or (self._domain.lower(), int(entry.mod_id))
+        self._build(gallery_loader, gallery_key)
         self._info_ready.connect(self._on_info_ready)
         self._files_ready.connect(self._on_files_ready)
 
@@ -305,7 +305,7 @@ class NexusModDetailView(QWidget):
         self._set_info(entry)
         self._load_remote_data()
 
-    def _build(self) -> None:
+    def _build(self, gallery_loader, gallery_key) -> None:
         p = active_palette()
         self.setStyleSheet(
             f"#NexusModDetailView{{background:{_c(p, 'BG_MAIN')};}}"
@@ -320,13 +320,6 @@ class NexusModDetailView(QWidget):
         hl = QHBoxLayout(header)
         hl.setContentsMargins(10, 6, 10, 6)
         hl.setSpacing(8)
-
-        back = QToolButton()
-        back.setText(self.tr("← Back to mods"))
-        back.setObjectName("ActionButton")
-        back.setCursor(Qt.PointingHandCursor)
-        back.clicked.connect(self.back_requested)
-        hl.addWidget(back)
 
         self._header_title = ElidingLabel()
         self._header_title.setStyleSheet(
@@ -446,6 +439,10 @@ class NexusModDetailView(QWidget):
             fh.setSectionResizeMode(column, QHeaderView.ResizeToContents)
         fv.addWidget(self._files, 1)
         tabs.addTab(files_page, self.tr("Files"))
+
+        media = NexusMediaTab(gallery_loader, gallery_key)
+        media_index = tabs.addTab(media, self.tr("Media"))
+        tabs.currentChanged.connect(lambda index: media.load() if index == media_index else None)
 
         comments = QToolButton()
         comments.setText(self.tr("Comments ↗"))

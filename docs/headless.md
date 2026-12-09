@@ -453,6 +453,7 @@ The response describes the protocol and available features:
         "credentials_exposed": false,
         "download_modes": ["premium", "nxm"],
         "catalogue": {
+          "gallery": true,
           "query_modes": ["browse", "name", "author", "uploader_id", "trending"],
           "sorts": ["downloads", "endorsements", "created", "updated"],
           "maximum_page_size": 50,
@@ -622,6 +623,7 @@ The response describes the protocol and available features:
         "nexus.mods.filters.start",
         "nexus.mods.search.start",
         "nexus.mods.get.start",
+        "nexus.mods.gallery.start",
         "nexus.mods.files.start",
         "nexus.files.get.start",
         "nexus.download.start",
@@ -920,6 +922,7 @@ Result schemas allow additional properties for compatible additions.
 | `nexus.mods.filters.start` | `game` string, `domain` string (optional) | Fetch category and tag facets for Nexus catalogue queries. |
 | `nexus.mods.search.start` | `game` string plus query options | Browse or search the paged Nexus mod catalogue. |
 | `nexus.mods.get.start` | `game` string, `mod_id` integer, `domain` string (optional) | Fetch one Nexus mod by exact ID. |
+| `nexus.mods.gallery.start` | `game` string, `mod_id` integer, `domain` string and `include_adult` boolean (optional) | Fetch the ordered image gallery for one Nexus mod. |
 | `nexus.mods.files.start` | `game` string, `mod_id` integer, `domain` string (optional) | Fetch the files and update chain for one Nexus mod. |
 | `nexus.files.get.start` | `game` string, `mod_id` integer, `file_id` integer, `domain` string (optional) | Fetch one exact Nexus file. |
 | `nexus.download.start` | `game` string plus either exact IDs or `nxm_url` string | Download one Nexus archive into Amethyst's managed game cache. |
@@ -4219,6 +4222,21 @@ These network calls are jobs. Poll them like deployment jobs and inspect their
 structured final errors. Expected Nexus errors include
 `nexus_not_authenticated`, `nexus_auth_expired`, `nexus_auth_unavailable`,
 `nexus_rate_limited`, and `nexus_request_failed`.
+
+Request the image gallery when a user opens it:
+
+```json
+{"jsonrpc":"2.0","id":"nexus-gallery","method":"nexus.mods.gallery.start","params":{"game":"cyberpunk_2077","mod_id":6198}}
+```
+
+The result includes `domain`, `mod_id`, `adult_content`, `blurred`,
+`rate_limits`, and an ordered `images` array. Entries provide `title`,
+`thumbnail_url`, `preview_url`, and `full_url` when available. The primary image
+appears first, followed by the gallery order. Clients can fetch those image
+URLs directly. `include_adult` defaults to `false`. Nexus account visibility and
+blur preferences apply when it is `true`. A hidden or empty gallery can return
+an empty `images` array, and Nexus access errors retain their HTTP status in
+the job error details. A blurred image has a `null` `full_url`.
 
 Download an exact file by ID:
 

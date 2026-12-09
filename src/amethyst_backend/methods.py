@@ -350,6 +350,8 @@ REGISTRY = MappingProxyType({
         lambda service, params: service._start_nexus_search(params)),
     'nexus.mods.get.start': Method('game mod_id', 'domain', 'Fetch one Nexus mod by exact ID.',
         lambda service, params: service._start_nexus_mod(params)),
+    'nexus.mods.gallery.start': Method('game mod_id', 'domain include_adult', 'Fetch the ordered image gallery for one Nexus mod.',
+        lambda service, params: service._start_nexus_gallery(params)),
     'nexus.mods.files.start': Method('game mod_id', 'domain', 'Fetch the files and update chain for one Nexus mod.',
         lambda service, params: service._start_nexus_files(params)),
     'nexus.files.get.start': Method('file_id game mod_id', 'domain', 'Fetch one exact Nexus file.',

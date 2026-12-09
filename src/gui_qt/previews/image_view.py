@@ -31,7 +31,10 @@ class ImageView(QWidget):
         v.addWidget(self._canvas)
 
         if pixmap is not None:
-            self._canvas.set_image(pixmap)
+            self.set_image(pixmap)
             return
         qi = _load_qimage(Path(image_path)) if image_path is not None else None
-        self._canvas.set_image(QPixmap.fromImage(qi) if qi is not None else None)
+        self.set_image(QPixmap.fromImage(qi) if qi is not None else None)
+
+    def set_image(self, pixmap: QPixmap | None) -> None:
+        self._canvas.set_image(pixmap)

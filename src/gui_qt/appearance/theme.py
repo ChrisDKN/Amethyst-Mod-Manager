@@ -750,6 +750,13 @@ def build_qss(pal: dict | None = None) -> str:
         background: {c('BG_DEEP')}; color: {c('TEXT_DIM')};
         border-top-left-radius: 8px; border-top-right-radius: 8px;
     }}
+    QToolButton#NexusCardImageButton {{
+        background: {c('BG_PANEL')}; border: 1px solid {c('BORDER')};
+        border-radius: 5px; padding: 0;
+    }}
+    QToolButton#NexusCardImageButton:hover, QToolButton#NexusCardImageButton:focus {{
+        background: {c('BG_ROW_HOVER')}; border-color: {c('ACCENT')};
+    }}
     #NexusCardTitle {{ color: {c('TEXT_MAIN')}; font-weight: 600; font-size: 13px; }}
     #NexusCardAuthor {{ color: {c('TEXT_DIM')}; font-size: 11px; }}
     #NexusCardCategory {{ color: {c('ACCENT')}; font-size: 11px; }}

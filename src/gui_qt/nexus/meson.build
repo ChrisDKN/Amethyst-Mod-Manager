@@ -6,6 +6,7 @@ py.install_sources(
   'change_version.py',
   'file_chooser.py',
   'footer.py',
+  'media.py',
   'mod_card.py',
   'mod_detail.py',
   'nxm_routing.py',

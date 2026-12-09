@@ -35,6 +35,7 @@ from gui_qt.widgets.flow_layout import FlowLayout
 from gui_qt.runtime.safe_emit import safe_emit
 from gui_qt.runtime.worker import run_in_worker
 from gui_qt.widgets.selector_button import SelectorButton
+from gui_qt.nexus.media import NexusGalleryLoader, NexusMediaTab
 from gui_qt.nexus.mod_card import NexusModCard
 from gui_qt.widgets.card_helpers import ThumbnailLoader, CARD_W
 from gui_qt.runtime.mouse_navigation import MouseNavigationFilter
@@ -144,11 +145,16 @@ class NexusBrowserView(QWidget):
     _download_progress = Signal(object, object, "qlonglong", "qlonglong")  # (dl_key, name, downloaded, total bytes; 64-bit: >2GB)
     _install_all_ready = Signal(object)
     _batch_ready = Signal(object, object, int)
+    mod_lookup_failed = Signal(str)
+    _mod_lookup_ready = Signal(object, object, object)
 
     def __init__(self, api, domain, game, install_fn=None, log_fn=None,
-                 progress_fn=None, parent=None):
+                 progress_fn=None, parent=None, *, tabs, gallery_loader=None):
         super().__init__(parent)
         self._api = api
+        self._tabs = tabs
+        self._detail_tabs = {}
+        self._mod_lookups = {}
         domains = tuple(getattr(game, "nexus_game_domains", ()) or ())
         self._domains = domains or tuple(
             d for d in ((domain or "").strip(),) if d)
@@ -225,9 +231,12 @@ class NexusBrowserView(QWidget):
 
         self._thumbs = ThumbnailLoader(self)
         self._thumbs.loaded.connect(self._on_thumb)
+        self._galleries = gallery_loader if gallery_loader is not None else NexusGalleryLoader(api)
+        self._galleries.set_show_adult(self._adult is not False)
         self._results_ready.connect(self._on_results)
         self._cats_ready.connect(self._on_cats)
         self._tags_ready.connect(self._on_tags_ready)
+        self._mod_lookup_ready.connect(self._on_mod_lookup_ready)
         self._premium_checked.connect(self._on_premium_checked)
         self._file_premium_checked.connect(self._on_file_premium_checked)
         self._files_ready.connect(self._on_files_ready)
@@ -242,6 +251,7 @@ class NexusBrowserView(QWidget):
         self._installing = False        # serialise the prep phase (premium
         #                                 check → file chooser) of one install;
         #                                 released once the download starts
+        self._install_from_detail = False
         # mod_id → (ManualDownloadWatcher, dl_key): non-premium installs
         # waiting for a browser ("Slow") download to land in the download
         # folders. The destroyed hook must not touch self (C++ side is gone
@@ -301,7 +311,7 @@ class NexusBrowserView(QWidget):
             self._build()
         self._rebuild_tag_chips()
         self._mouse_navigation = MouseNavigationFilter(
-            self, self._mouse_back, self._mouse_forward)
+            self, self._prev_page, self._next_page)
         self._update_section_buttons()
         self._update_browse_controls_visibility()
         self._load_categories()
@@ -1155,9 +1165,11 @@ class NexusBrowserView(QWidget):
         # them let the stored preference drift out of sync with the UI. The
         # stored flag is the legacy "show adult" boolean: only an explicit
         # "Hide adult content" counts as hidden.
+        show_adult = self._adult is not False
+        self._galleries.set_show_adult(show_adult)
         try:
             from Utils.ui.config import save_nexus_show_adult
-            save_nexus_show_adult(self._adult is not False)
+            save_nexus_show_adult(show_adult)
         except Exception:
             pass
 
@@ -1282,18 +1294,6 @@ class NexusBrowserView(QWidget):
             self._scroll.verticalScrollBar().setValue(0)
             self._reload()
 
-    def _mouse_back(self):
-        """Mouse 4: leave a mod detail page, otherwise go back one page."""
-        if getattr(self, "_detail_view", None) is not None:
-            self._close_detail()
-        else:
-            self._prev_page()
-
-    def _mouse_forward(self):
-        """Mouse 5: advance the listing, but never page behind a detail view."""
-        if getattr(self, "_detail_view", None) is None:
-            self._next_page()
-
     def _jump_to_page(self):
         txt = self._page_edit.text().strip()
         if txt.isdigit():
@@ -1311,7 +1311,10 @@ class NexusBrowserView(QWidget):
 
     def _retarget_domain(self, domain: str):
         """Reset domain-scoped state and fetch the selected Nexus game."""
-        self._close_detail()
+        self._mod_lookups.clear()
+        for key in tuple(self._detail_tabs):
+            self._tabs.close_tab(key)
+        self._detail_tabs.clear()
         # Pending browser-download watches would install into the NEW game's
         # modlist - stop them (and their progress cards) instead.
         self._stop_manual_batch()
@@ -1551,50 +1554,28 @@ class NexusBrowserView(QWidget):
         return [e for e in self._entries
                 if bool(getattr(e, "contains_adult_content", False)) == want_adult]
 
-    def _installed_ids(self) -> set:
-        """Nexus mod IDs already installed in the active profile's staging for
-        this game's domain. Recomputed each card rebuild / profile change."""
+    def _installed_file_index(self) -> dict[int, set[int]]:
         game = self._game
         if game is None or not getattr(game, "is_configured", lambda: False)():
-            return set()
+            return {}
         try:
             from pathlib import Path
-            from Nexus.nexus_meta import scan_installed_mods
+            from Nexus.nexus_meta import normalise_game_domain, scan_installed_mods
             staging = game.get_effective_mod_staging_path()
             if not staging or not Path(staging).is_dir():
-                return set()
-            domain = (self._domain or "").lower()
-            primary = (getattr(game, "nexus_game_domain", "") or "").lower()
-            return {
-                m.mod_id for m in scan_installed_mods(Path(staging))
-                if m.mod_id > 0
-                and (not domain
-                     or ((m.game_domain or "").lower() or primary) == domain)
-            }
+                return {}
+            domain = normalise_game_domain(self._domain)
+            primary = normalise_game_domain(getattr(game, "nexus_game_domain", ""))
+            installed = {}
+            for meta in scan_installed_mods(Path(staging)):
+                if domain and (normalise_game_domain(meta.game_domain) or primary) != domain:
+                    continue
+                file_ids = installed.setdefault(meta.mod_id, set())
+                if meta.file_id > 0:
+                    file_ids.add(meta.file_id)
+            return installed
         except Exception:
-            return set()
-
-    def _installed_file_ids(self, mod_id: int) -> set[int]:
-        """Installed Nexus file IDs for one mod in the active profile/domain."""
-        game = self._game
-        if game is None or not getattr(game, "is_configured", lambda: False)():
-            return set()
-        try:
-            from pathlib import Path
-            from Nexus.nexus_meta import scan_installed_mods
-            staging = game.get_effective_mod_staging_path()
-            if not staging or not Path(staging).is_dir():
-                return set()
-            domain = (self._domain or "").lower()
-            primary = (getattr(game, "nexus_game_domain", "") or "").lower()
-            return {
-                int(meta.file_id) for meta in scan_installed_mods(Path(staging))
-                if meta.mod_id == int(mod_id or 0) and int(meta.file_id or 0) > 0
-                and (not domain
-                     or ((meta.game_domain or "").lower() or primary) == domain)
-            }
-        except Exception:
-            return set()
+            return {}
 
     def _rebuild_cards(self):
         with perftrace.span("nexus.cards.rebuild"):
@@ -1604,9 +1585,10 @@ class NexusBrowserView(QWidget):
             with perftrace.span("nexus.cards.remove"):
                 for c in self._cards:
                     c.setParent(None)
+                    c.deleteLater()
                 self._cards.clear()
             with perftrace.span("nexus.cards.installed_scan"):
-                self._card_installed = self._installed_ids()
+                self._card_installed = self._installed_file_index()
             self._card_dl_only = self._download_only()
             self._card_entries = list(self._visible_entries())
             self._card_next = 0
@@ -1626,7 +1608,10 @@ class NexusBrowserView(QWidget):
                                     is_installed=e.mod_id in self._card_installed,
                                     download_only=self._card_dl_only,
                                     on_select=self._on_card_selected,
-                                    selected=e.mod_id in self._selected_mods)
+                                    selected=e.mod_id in self._selected_mods,
+                                    gallery_loader=self._galleries,
+                                    gallery_key=self._gallery_key(e),
+                                    on_expand=self._open_gallery)
                 if e.mod_id in self._manual_watchers:
                     card.set_watching(True)
                 self._cards.append(card)
@@ -1660,20 +1645,18 @@ class NexusBrowserView(QWidget):
     def refresh_installed(self):
         """Recompute installed IDs and flip card buttons. Call on profile change
         and after an install completes - the browser tab persists across both."""
-        installed = self._installed_ids()
+        installed = self._installed_file_index()
         self._card_installed = installed
         for card in self._cards:
             card.set_installed(card.entry.mod_id in installed)
-        detail = getattr(self, "_detail_view", None)
-        if detail is not None:
+        for detail in self._detail_tabs.values():
             detail.set_installed(detail.mod_id in installed)
-            detail.set_installed_files(self._installed_file_ids(detail.mod_id))
+            detail.set_installed_files(installed.get(detail.mod_id, ()))
 
     def refresh_date_format(self):
         for card in self._cards:
             card.refresh_date_format()
-        detail = getattr(self, "_detail_view", None)
-        if detail is not None:
+        for detail in self._detail_tabs.values():
             detail.refresh_date_format()
 
     @staticmethod
@@ -1691,8 +1674,7 @@ class NexusBrowserView(QWidget):
         self._card_dl_only = flag
         for card in self._cards:
             card.set_download_only(flag)
-        detail = getattr(self, "_detail_view", None)
-        if detail is not None:
+        for detail in self._detail_tabs.values():
             detail.set_download_only(flag)
 
     def _cols_for_width(self) -> int:
@@ -1732,41 +1714,116 @@ class NexusBrowserView(QWidget):
                 self._relayout_timer.start(0)
         return super().eventFilter(obj, event)
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        detail = getattr(self, "_detail_view", None)
-        if detail is not None:
-            detail.setGeometry(self.rect())
-
     # -- card actions -------------------------------------------------------
     def _mod_url(self, entry) -> str:
         dom = getattr(entry, "domain_name", "") or self._domain
         return f"https://www.nexusmods.com/{dom}/mods/{entry.mod_id}"
 
+    def _gallery_key(self, entry) -> tuple[str, int]:
+        domain = getattr(entry, "domain_name", "") or self._domain
+        return domain.strip().lower(), int(entry.mod_id)
+
+    def _open_gallery(self, entry, row: int) -> None:
+        gallery_key = self._gallery_key(entry)
+        domain, mod_id = gallery_key
+        key = f"nexus_gallery:{domain}:{mod_id}"
+        view = self._tabs.content_for_key(key)
+        if view is not None and not view.uses_gallery(self._galleries, gallery_key):
+            self._tabs.close_tab(key)
+            view = None
+        if view is None:
+            view = NexusMediaTab(self._galleries, gallery_key, expanded=True)
+            name = entry.name or self.tr("Mod {0}").format(mod_id)
+            self._tabs.open_tab(view, self.tr("Images: {0}").format(name), key=key)
+        else:
+            self._tabs.focus_key(key)
+        view.open_at(row)
+
+    @staticmethod
+    def _detail_tab_key(domain: str, mod_id: int) -> str:
+        return f"nexus_mod:{domain.lower()}:{mod_id}"
+
+    def open_mod(self, domain: str, mod_id: int) -> None:
+        from Nexus.nexus_meta import normalise_game_domain
+        wanted = normalise_game_domain(domain)
+        domain = next((value for value in self._domains
+                       if normalise_game_domain(value) == wanted), "")
+        if not domain:
+            self.mod_lookup_failed.emit(self.tr("This Nexus mod belongs to another game."))
+            return
+        key = self._detail_tab_key(domain, mod_id)
+        if self._tabs.has_key(key):
+            self._tabs.focus_key(key)
+            return
+        if domain != self._domain:
+            self._domain_sel.set_current(domain)
+            self._retarget_domain(domain)
+        for entry in self._entries:
+            if self._gallery_key(entry) == (domain.lower(), mod_id):
+                self._on_view(entry)
+                return
+        target = (domain, mod_id)
+        if target not in self._mod_lookups:
+            token = object()
+            self._mod_lookups[target] = token
+            api = self._api
+            run_in_worker(lambda: (target, token, api.get_mod(domain, mod_id)),
+                          self._mod_lookup_ready, name="nexus-mod-lookup", unpack=True,
+                          error_result=(target, token, None))
+
+    def _on_mod_lookup_ready(self, target, token, entry) -> None:
+        if self._mod_lookups.get(target) is not token:
+            return
+        self._mod_lookups.pop(target)
+        domain, mod_id = target
+        if entry is None:
+            self.mod_lookup_failed.emit(self.tr("Could not open Nexus mod {0}.").format(mod_id))
+            return
+        entry.domain_name = domain
+        self._on_view(entry)
+
     def _on_view(self, entry):
-        """Open a native detail page inside the existing Nexus browser tab."""
-        self._close_detail()
+        domain, mod_id = self._gallery_key(entry)
+        key = self._detail_tab_key(domain, mod_id)
+        if self._tabs.has_key(key):
+            self._tabs.focus_key(key)
+            return
         from gui_qt.nexus.mod_detail import NexusModDetailView
+        installed = self._installed_file_index()
         detail = NexusModDetailView(
             self._api, entry, domain=self._domain,
-            on_install=self._on_install, on_install_file=self._on_install_file,
-            installed_file_ids=self._installed_file_ids(entry.mod_id),
-            is_installed=entry.mod_id in self._installed_ids(),
+            on_install=lambda mod: self._on_install(mod, from_detail=True),
+            on_install_file=self._on_install_file,
+            installed_file_ids=installed.get(mod_id, ()),
+            is_installed=mod_id in installed,
             download_only=self._download_only(), log_fn=self._log,
-            parent=self)
-        detail.back_requested.connect(self._close_detail)
-        detail.setGeometry(self.rect())
-        detail.show()
-        detail.raise_()
-        detail.setFocus()
-        self._detail_view = detail
+            gallery_loader=self._galleries,
+            gallery_key=self._gallery_key(entry))
+        detail.set_watching(entry.mod_id in self._manual_watchers)
+        self._detail_tabs[key] = detail
+        details = self._detail_tabs
 
-    def _close_detail(self):
-        detail = getattr(self, "_detail_view", None)
-        self._detail_view = None
-        if detail is not None:
-            detail.hide()
-            detail.deleteLater()
+        def forget(*_):
+            if details.get(key) is detail:
+                details.pop(key)
+
+        detail.destroyed.connect(forget)
+        MouseNavigationFilter(detail, lambda: self._tabs.focus_key("nexus_browser"), lambda: None)
+        title = entry.name or self.tr("Mod {0}").format(entry.mod_id)
+        self._tabs.open_tab(detail, title, key=key)
+
+    def tab_closing(self) -> None:
+        self._mod_lookups.clear()
+        tabs = self._tabs
+        details = tuple(self._detail_tabs.items())
+
+        def close_details():
+            for key, detail in details:
+                if tabs.content_for_key(key) is detail:
+                    tabs.close_tab(key)
+
+        # Closing a different tab can shift the index of this one.
+        QTimer.singleShot(0, tabs, close_details)
 
     def _open_on_nexus(self, entry):
         from Utils.environment.xdg import open_url
@@ -2325,7 +2382,7 @@ class NexusBrowserView(QWidget):
                 premium = False
         return premium
 
-    def _on_install(self, entry):
+    def _on_install(self, entry, *, from_detail: bool = False):
         if entry.mod_id in self._manual_watchers:
             # Waiting for this mod's browser download - the click cancels the
             # watch (e.g. it can't recognise the file). Click again to retry.
@@ -2337,6 +2394,7 @@ class NexusBrowserView(QWidget):
             self._log("Nexus: an install is already in progress.")
             return
         self._installing = True
+        self._install_from_detail = from_detail
         mod_id = entry.mod_id
         name = entry.name or f"Mod {mod_id}"
         self._log(f"Nexus: preparing install for {name}…")
@@ -2414,8 +2472,8 @@ class NexusBrowserView(QWidget):
         if len(picks) > 1:
             def _picked(chosen):
                 if chosen is None:
-                    self._log("Nexus: install cancelled.")
                     self._installing = False
+                    self._log("Nexus: install cancelled.")
                     return
                 if isinstance(chosen, list):
                     self._installing = False
@@ -2424,7 +2482,7 @@ class NexusBrowserView(QWidget):
                     self._open_manual_file(entry, chosen)
 
             NexusFileChooser.show_over(
-                self, entry.name or f"Mod {entry.mod_id}", picks, _picked)
+                self._file_chooser_host(entry), entry.name or f"Mod {entry.mod_id}", picks, _picked)
         else:
             self._open_manual_file(entry, picks[0])
 
@@ -2531,9 +2589,17 @@ class NexusBrowserView(QWidget):
         for card in self._cards:
             if card.entry.mod_id == mod_id:
                 card.set_watching(watching)
-        detail = getattr(self, "_detail_view", None)
-        if detail is not None and detail.mod_id == mod_id:
-            detail.set_watching(watching)
+        for detail in self._detail_tabs.values():
+            if detail.mod_id == mod_id:
+                detail.set_watching(watching)
+
+    def _file_chooser_host(self, entry):
+        if self._install_from_detail:
+            domain, mod_id = self._gallery_key(entry)
+            detail = self._tabs.content_for_key(self._detail_tab_key(domain, mod_id))
+            if detail is not None:
+                return detail
+        return self
 
     def _on_files_ready(self, entry, files):
         """UI thread: pick the file to install. Main/optional/misc; >1 → chooser."""
@@ -2546,8 +2612,8 @@ class NexusBrowserView(QWidget):
         if len(picks) > 1:
             def _picked(chosen):
                 if chosen is None:
-                    self._log("Nexus: install cancelled.")
                     self._installing = False
+                    self._log("Nexus: install cancelled.")
                     return
                 if isinstance(chosen, list):
                     self._installing = False
@@ -2556,7 +2622,7 @@ class NexusBrowserView(QWidget):
                     self._start_download(entry, chosen)
 
             NexusFileChooser.show_over(
-                self, entry.name or f"Mod {entry.mod_id}", picks, _picked)
+                self._file_chooser_host(entry), entry.name or f"Mod {entry.mod_id}", picks, _picked)
         else:
             self._start_download(entry, picks[0])
 

@@ -2417,6 +2417,13 @@ them. Explicit target overrides must match that target. Metadata reads also
 default `plugin_id` to this plugin's ID and reject other namespaces. Parameters
 are detached finite JSON and limited to 1 MiB.
 
+To display a Nexus mod gallery, declare `nexus.mods.gallery.start` in `methods`
+or `optional_methods` and pass the `mod_id` and applicable `domain` from the
+`nexus_mod` menu item. A Qt plugin can use `read_async`, and a script plugin can
+submit the same method and poll its job. Use `images` in the final result for
+thumbnail, preview, and original image URLs. The method shares the Headless
+gallery's adult-content settings and defaults.
+
 For synchronous backend reads, the result callback receives the normal response.
 For `.start` reads, the host polls the accepted job to a terminal state and
 delivers its final `result`, rather than the submission response. Optional

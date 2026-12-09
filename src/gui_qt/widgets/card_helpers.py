@@ -75,12 +75,14 @@ class ThumbnailLoader(QObject):
     the whole image inside those bounds instead of cover-cropping it."""
 
     loaded = Signal(int, object)         # (mod_id, QPixmap)
+    finished = Signal(str, object)       # (url, QPixmap | None)
     # Fetch worker → GUI thread: the decoded + cropped QImage. The QPixmap
     # conversion happens in the slot - QPixmap is GUI-thread-only.
     _img_ready = Signal(int, str, object)
 
     def __init__(self, parent=None, crop_w: int = IMG_W, crop_h: int = IMG_H,
-                 fit: bool = False):
+                 fit: bool = False, *, cache_size: int = IMG_CACHE_MAX,
+                 upscale: bool = True, max_workers: int = IMG_WORKERS_MAX):
         super().__init__(parent)
         self._cache: "OrderedDict[str, QPixmap]" = OrderedDict()
         self._inflight: set[str] = set()
@@ -91,6 +93,9 @@ class ThumbnailLoader(QObject):
         self._crop_w = crop_w
         self._crop_h = crop_h
         self._fit = fit
+        self._cache_size = cache_size
+        self._upscale = upscale
+        self._max_workers = max_workers
         self._img_ready.connect(self._on_img_ready)
         def stop(*_, pending=self._pending, lock=self._lock,
                  state=self._worker_state):
@@ -112,13 +117,14 @@ class ThumbnailLoader(QObject):
         cached = self.cached(url)
         if cached is not None:
             self.loaded.emit(mod_id, cached)
+            self.finished.emit(url, cached)
             return
         with self._lock:
             if self._worker_state["closed"] or url in self._inflight:
                 return
             self._inflight.add(url)
             self._pending.append((mod_id, url))
-            if self._workers >= IMG_WORKERS_MAX:
+            if self._workers >= self._max_workers:
                 return
             self._workers += 1
         threading.Thread(target=self._drain, daemon=True,
@@ -156,34 +162,39 @@ class ThumbnailLoader(QObject):
                 img = QImage.fromData(resp.content)
                 if not img.isNull():
                     if self._fit:
-                        img = img.scaled(
-                            self._crop_w, self._crop_h, Qt.KeepAspectRatio,
-                            Qt.SmoothTransformation)
+                        if self._upscale or img.width() > self._crop_w or img.height() > self._crop_h:
+                            img = img.scaled(
+                                self._crop_w, self._crop_h, Qt.KeepAspectRatio,
+                                Qt.SmoothTransformation)
                     else:
                         img = _cover_scale(img, self._crop_w, self._crop_h)
                 if tracing:
                     perftrace.record("nexus.thumbnail.decode_scale", time.perf_counter() - started)
         except Exception:
             img = QImage()
-        with self._lock:
-            self._inflight.discard(url)
-        if not img.isNull():
-            try:
-                self._img_ready.emit(mod_id, url, img)
-            except RuntimeError:
-                pass        # view/loader was destroyed while the fetch was in flight
+        try:
+            self._img_ready.emit(mod_id, url, img)
+        except RuntimeError:
+            pass        # view/loader was destroyed while the fetch was in flight
 
     def _on_img_ready(self, mod_id: int, url: str, img: QImage) -> None:
         """GUI thread: convert the fetched QImage, cache, notify the cards."""
         started = time.perf_counter() if perftrace.is_enabled() else 0.0
+        with self._lock:
+            self._inflight.discard(url)
+        if img.isNull():
+            self.finished.emit(url, None)
+            return
         pm = QPixmap.fromImage(img)
         if pm.isNull():
+            self.finished.emit(url, None)
             return
         with self._lock:
             self._cache[url] = pm
-            while len(self._cache) > IMG_CACHE_MAX:
+            while len(self._cache) > self._cache_size:
                 self._cache.popitem(last=False)
         self.loaded.emit(mod_id, pm)
+        self.finished.emit(url, pm)
         if started:
             perftrace.record("nexus.thumbnail.apply", time.perf_counter() - started)
 

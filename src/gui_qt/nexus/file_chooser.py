@@ -81,8 +81,22 @@ class NexusFileChooser(QWidget):
     def __init__(self, host: QWidget, mod_name: str, files: list, on_pick):
         super().__init__(host)
         self._host = host
-        self._on_pick = on_pick
         self._done = False
+
+        def complete(result):
+            nonlocal on_pick
+            callback, on_pick = on_pick, None
+            if callback is not None:
+                callback(result)
+
+        def cancel_on_destroy(*_):
+            try:
+                complete(None)
+            except RuntimeError:
+                pass
+
+        self._complete = complete
+        self.destroyed.connect(cancel_on_destroy)
         p = active_palette()
 
         # Full-host dimmed backdrop (absorbs clicks → cancel). Scope the
@@ -265,11 +279,9 @@ class NexusFileChooser(QWidget):
             return
         self._done = True
         self._host.removeEventFilter(self)
-        cb = self._on_pick
         self.hide()
         self.deleteLater()
-        if cb is not None:
-            cb(result)
+        self._complete(result)
 
     def mousePressEvent(self, event):
         # Click on the dim backdrop (outside the card) cancels.
