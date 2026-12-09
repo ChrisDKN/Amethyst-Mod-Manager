@@ -670,6 +670,8 @@ class DetachableTabWidget(QTabWidget):
 
     def focus_key(self, key: str):
         w = self._keys.get(key)
+        if w is None:
+            w = self.content_for_key(key)
         if w is not None:
             self._focus(w)
 

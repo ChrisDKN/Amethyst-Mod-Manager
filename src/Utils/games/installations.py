@@ -73,6 +73,7 @@ def matching_executables(game, folder):
 
 def discover_installations(
     game: Any, log_fn: Callable[[str], None] | None = None,
+    *, plugin_entries: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     log = log_fn or (lambda message: None)
     candidates: list[dict[str, Any]] = []
@@ -196,7 +197,9 @@ def discover_installations(
     except Exception as exc:
         log(f"[Configure Game] Scan failed: {exc}\n{traceback.format_exc()}")
     from amethyst_plugins.launchers import list_entries, matches
-    for entry in list_entries(log=log)["entries"]:
+    if plugin_entries is None:
+        plugin_entries = list_entries(log=log)["entries"]
+    for entry in plugin_entries:
         if matches(game, entry) and accept_install(Path(entry["game_path"])):
             add("plugin", Path(entry["game_path"]),
                 Path(entry["prefix_path"]) if entry["prefix_path"] else None,

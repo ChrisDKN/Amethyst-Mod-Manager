@@ -91,6 +91,11 @@ class InstalledIndex:
         from amethyst_plugins.launchers import list_entries
         self._plugin_entries = list_entries(log=self._log)["entries"]
 
+    @property
+    def provider_badges(self) -> dict[str, tuple[str, str | None]]:
+        return {entry["provider_id"]: (entry["provider_label"], entry["provider_icon"])
+                for entry in self._plugin_entries}
+
     # ------------------------------------------------------------------
     # Steam
     # ------------------------------------------------------------------
@@ -357,7 +362,8 @@ class InstalledIndex:
             return tuple(dict.fromkeys(
                 ("plugin:" + row["provider_id"] if row["source"] == "plugin"
                  else "steam" if row["source"] == "shortcut" else row["source"])
-                for row in discover_installations(game, log_fn=self._log)))
+                for row in discover_installations(
+                    game, log_fn=self._log, plugin_entries=self._plugin_entries)))
         launchers = []
         exe_name = getattr(game, "exe_name", "") or ""
         all_exe = [e for e in

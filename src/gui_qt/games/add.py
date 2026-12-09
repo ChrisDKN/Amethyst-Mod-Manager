@@ -18,7 +18,11 @@ The view embeds as a detachable tab. It calls back:
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal, QSize
+import threading
+import time
+import traceback
+
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal, QSize
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QLineEdit,
@@ -45,14 +49,15 @@ def _game_logo(game_id: str, size: int) -> QPixmap | None:
     names = [f"games/{game_id}.png", f"games/{game_id.lower()}.png"]
     candidates = [path for name in names if (path := icon_override(name)) is not None]
     candidates.extend(icon_path(name) for name in names)
-    try:
-        from Utils.config_paths import get_custom_game_images_dir
-        candidates.append(get_custom_game_images_dir() / f"{game_id}.png")
-    except Exception:
-        pass
     path = next((p for p in candidates if p.is_file()), None)
     if path is None:
-        return None
+        try:
+            from Utils.config_paths import get_custom_game_images_dir
+            path = get_custom_game_images_dir() / f"{game_id}.png"
+            if not path.is_file():
+                return None
+        except Exception:
+            return None
     pm = QPixmap(str(path))
     if pm.isNull():
         return None
@@ -87,7 +92,7 @@ class _GameCard(QFrame):
         self._logo = QLabel()
         self._logo.setAlignment(Qt.AlignCenter)
         self._logo.setFixedHeight(IMG_SQ)
-        self.reload_logo()
+        self._logo_loaded = False
         v.addWidget(self._logo)
 
         # Name (wraps, centered).
@@ -160,9 +165,8 @@ class _GameCard(QFrame):
             self._launcher_badges.append(badge)
 
     def reload_logo(self) -> None:
-        """(Re)load the logo pixmap from disk, falling back to a '?' placeholder.
-        Called once at build and again when a background image download lands."""
         pm = _game_logo(self._game_id, IMG_SQ)
+        self._logo_loaded = True
         if pm is not None:
             self._logo.setText("")
             self._logo.setStyleSheet("")
@@ -178,8 +182,7 @@ class _GameCard(QFrame):
 class AddGameView(QWidget):
     """The reflowing card grid. *on_select(name)* / *on_add(name)* are required."""
 
-    # Emitted from the scan worker with each installed game's launchers.
-    _installed_scanned = Signal(dict)
+    _installed_scanned = Signal(int, dict, dict)
 
     # game_id whose freshly-downloaded logo just landed → refresh its card.
     _image_ready = Signal(str)
@@ -194,31 +197,36 @@ class AddGameView(QWidget):
         self._game_sources_overlay = None
         self._repositories_busy = False
         self._repositories_synced.connect(self._on_repositories_synced)
-        self._games = games
         self._on_select = on_select
         self._on_add = on_add
         self._on_unavailable = on_unavailable
         self._on_configure = on_configure
         self._cards: list[tuple[str, _GameCard]] = []   # (search_text, card)
         self._cols = 0
-        # Installed-only filter state. None = not yet scanned.
         self._installed_game_names: set[str] | None = None
+        self._scan_generation = 0
+        self._scan_running = False
         self._installed_scanned.connect(self._on_installed_scanned)
         self._image_ready.connect(self._on_image_ready)
+        self._logo_timer = QTimer(self)
+        self._logo_timer.setSingleShot(True)
+        self._logo_timer.timeout.connect(self._load_visible_logos)
         self._build()
-        self._populate()
+        self.refresh_games(games)
 
     def refresh_games(self, games: dict) -> None:
-        """Rebuild the card grid from *games* in place (e.g. after a background
-        handler sync downloaded new definitions). Keeps the view alive so no
-        running scan/image thread emits on a deleted signal."""
-        self._games = games
+        self._games = dict(games)
         for _s, card in self._cards:
-            card.setParent(None)
+            self._grid.removeWidget(card)
+            card.hide()
             card.deleteLater()
         self._cards.clear()
         self._installed_game_names = None
-        self._populate()
+        self._scan_generation += 1
+        if not self._installed_only:
+            self._populate(self._games)
+        self._relayout()
+        self._start_installed_scan()
 
     def on_image_downloaded(self, game_id: str) -> None:
         """Worker-thread callback from download_missing_custom_game_images -
@@ -228,9 +236,21 @@ class AddGameView(QWidget):
 
     def _on_image_ready(self, game_id: str) -> None:
         for _s, card in self._cards:
-            if getattr(card, "_game_id", "") == game_id:
+            if card._game_id == game_id:
+                card._logo_loaded = False
+        self._logo_timer.start()
+
+    def _load_visible_logos(self) -> None:
+        if not self.isVisible():
+            return
+        if self._cols_for_width() != self._cols:
+            self._relayout()
+            return
+        viewport = self._scroll.viewport().rect().translated(-self._grid_host.pos())
+        for _search, card in self._cards:
+            if (not card._logo_loaded and card.isVisible()
+                    and viewport.intersects(card.geometry())):
                 card.reload_logo()
-                break
 
     def _build(self):
         outer = QVBoxLayout(self)
@@ -251,7 +271,7 @@ class AddGameView(QWidget):
         self._installed_cb = QCheckBox(self.tr("Show only installed"))
         self._installed_cb.setChecked(self._installed_only)
         self._installed_cb.setCursor(Qt.PointingHandCursor)
-        self._installed_cb.toggled.connect(self._on_installed_filter_toggle)
+        self._installed_cb.toggled.connect(self._relayout)
         hb.addWidget(self._installed_cb)
         self._installed_cb.setVisible(not self._installed_only)
         self._search = QLineEdit()
@@ -259,7 +279,7 @@ class AddGameView(QWidget):
         self._search.setClearButtonEnabled(True)
         if not self._installed_only:
             self._search.setFixedWidth(260)
-        self._search.textChanged.connect(self._apply_search)
+        self._search.textChanged.connect(self._relayout)
         hb.addWidget(self._search)
         self._repositories_button = QPushButton(self.tr("Repositories…"), header)
         self._repositories_button.clicked.connect(self._repositories)
@@ -287,12 +307,17 @@ class AddGameView(QWidget):
         self._grid.setSpacing(12)
         self._grid.setAlignment(Qt.AlignTop)
         self._scroll.setWidget(self._grid_host)
-        # Reflow when the scroll area itself resizes (covers detach into a
-        # narrower/wider window, not just the outer view's resizeEvent).
-        self._scroll.installEventFilter(self)
+        self._scroll.verticalScrollBar().valueChanged.connect(
+            lambda _value: self._logo_timer.start())
+        self._scroll.viewport().installEventFilter(self)
         from gui_qt.dialogs.loading import LoadingOverlay
         self._loading_overlay = LoadingOverlay(self._scroll)
+        scan_text = self.tr("Detecting installed games…")
+        self._loading_overlay.set_text(scan_text)
         outer.addWidget(self._scroll, 1)
+        self._scan_status = QLabel(scan_text)
+        self._scan_status.setContentsMargins(12, 4, 12, 4)
+        outer.addWidget(self._scan_status)
 
     def _repositories(self):
         if self._repositories_overlay is not None or self._repositories_busy:
@@ -344,29 +369,18 @@ class AddGameView(QWidget):
             self._game_sources()
 
     def eventFilter(self, obj, event):
-        from PySide6.QtCore import QEvent
-        if obj is self._scroll and event.type() == QEvent.Resize:
-            slot = CARD_W + self._grid.spacing()
-            cols = max(1, (self._scroll.viewport().width() - 32) // slot)
-            if cols != self._cols:
-                self._relayout()
+        if obj is self._scroll.viewport() and event.type() == QEvent.Resize:
+            self._logo_timer.start()
         return super().eventFilter(obj, event)
 
-    def _populate(self):
-        for name in sorted(self._games, key=str.lower):
+    def _populate(self, names):
+        for name in sorted(names, key=str.lower):
             game = self._games[name]
             card = _GameCard(name, game, self._on_select, self._on_add,
                              self._on_unavailable, self._on_configure,
                              parent=self._grid_host)
             search = self._search_text(name, game)
             self._cards.append((search, card))
-        self._relayout()
-        # Detect installed games up front so we can split into sections. Runs on
-        # a worker thread; results marshaled back via _installed_scanned. Show a
-        # spinner over the grid while the launcher scan runs.
-        self._loading_overlay.show_over()
-        import threading
-        threading.Thread(target=self._scan_installed_games, daemon=True).start()
 
     @staticmethod
     def _search_text(name: str, game) -> str:
@@ -380,20 +394,19 @@ class AddGameView(QWidget):
 
     def _matching_cards(self) -> list[_GameCard]:
         """Cards matching the current search query (section split happens later)."""
-        q = self._search.text().strip().lower() if hasattr(self, "_search") else ""
+        q = self._search.text().strip().lower()
         return [c for s, c in self._cards if not q or q in s]
 
-    # ------------------------------------------------------------------
-    # Installed-only filter
-    # ------------------------------------------------------------------
+    def _start_installed_scan(self):
+        if self._scan_running:
+            return
+        self._scan_running = True
+        threading.Thread(target=self._scan_installed_games, daemon=True,
+                         args=(self._scan_generation, self._games,
+                               self._installed_scanned)).start()
 
-    def _on_installed_filter_toggle(self, _checked: bool):
-        # The scan runs on load, so toggling just re-lays out the sections
-        # (hiding / showing the "Not Installed" section).
-        self._relayout()
-
-    def _scan_installed_games(self):
-        """Collect launcher matches using one shared index in a worker thread."""
+    @staticmethod
+    def _scan_installed_games(generation, games, result_signal):
         from gui_qt.runtime.safe_emit import safe_emit
 
         def _log(msg: str) -> None:
@@ -404,49 +417,43 @@ class AddGameView(QWidget):
                 pass
 
         installed: dict[str, tuple[str, ...]] = {}
-        # Outer guard: no matter what fails below, we always emit the result so
-        # the loading overlay is cleared and the user can still add games.
+        badges = {}
         try:
-            import time
-            t0 = time.monotonic()
-            try:
-                from Utils.launchers.installed import InstalledIndex
-                index = InstalledIndex(log=_log)
-            except Exception as exc:
-                import traceback
-                _log(f"index build failed, skipping detection: {exc}\n"
-                     f"{traceback.format_exc()}")
-                safe_emit(self._installed_scanned, {})
-                return
+            from Utils.launchers.installed import InstalledIndex
 
-            for name, game in self._games.items():
+            t0 = time.monotonic()
+            index = InstalledIndex(log=_log)
+            badges = index.provider_badges
+            for name, game in games.items():
                 # Per-game guard: one malformed game definition (e.g. a synced
                 # custom handler missing exe_name) must not abort the whole scan.
                 try:
                     launchers = index.game_launchers(game)
                 except Exception as exc:
-                    import traceback
                     _log(f"detection failed for game '{name}', treating as "
                          f"not installed: {exc}\n{traceback.format_exc()}")
                     launchers = ()
                 if launchers:
                     installed[name] = launchers
-            _log(f"scanned {len(self._games)} games in "
+            _log(f"scanned {len(games)} games in "
                  f"{time.monotonic() - t0:.2f}s - {len(installed)} installed")
         except Exception as exc:
-            import traceback
             _log(f"scan aborted unexpectedly: {exc}\n{traceback.format_exc()}")
 
-        safe_emit(self._installed_scanned, installed)
+        safe_emit(result_signal, generation, installed, badges)
 
-    def _on_installed_scanned(self, installed: dict):
-        from amethyst_plugins.launchers import providers
-        badges = {identity: (provider.label, provider.icon)
-                  for identity, _plugin, provider in providers()[0]}
+    def _on_installed_scanned(self, generation: int, installed: dict, badges: dict):
+        self._scan_running = False
+        if generation != self._scan_generation:
+            # A refresh arrived while the previous catalogue was being scanned.
+            self._start_installed_scan()
+            return
         self._installed_game_names = set(installed)
+        if self._installed_only:
+            self._populate(installed)
         for _search, card in self._cards:
-            card.set_launchers(installed.get(card._name, ()), badges)
-        self._loading_overlay.hide_overlay()
+            if card._name in installed:
+                card.set_launchers(installed[card._name], badges)
         self._relayout()
 
     def _cols_for_width(self) -> int:
@@ -472,44 +479,49 @@ class AddGameView(QWidget):
                 Qt.AlignTop | Qt.AlignHCenter)
             card.show()
         rows = (len(cards) + cols - 1) // cols
-        return start_row + max(rows, 0)
+        return start_row + rows
 
     def _relayout(self):
         cols = self._cols_for_width()
-        # Clear the grid (without deleting the cards) and drop old section
-        # headers (those are owned by the grid, so deleteLater them).
+        pending = self._installed_game_names is None
+        show_only_installed = self._installed_cb.isChecked()
+        self._scan_status.setVisible(pending and not show_only_installed)
+        matching = self._matching_cards()
+        if pending and show_only_installed:
+            matching = []
+            if self._loading_overlay.isHidden():
+                self._loading_overlay.show_over()
+        else:
+            self._loading_overlay.hide_overlay()
+
+        if not pending:
+            installed = [c for c in matching if c._name in self._installed_game_names]
+            not_installed = ([] if show_only_installed else
+                             [c for c in matching if c._name not in self._installed_game_names])
+            matching = installed + not_installed
+        visible_cards = set(matching)
         while self._grid.count():
             item = self._grid.takeAt(0)
             w = item.widget()
             if isinstance(w, QLabel):   # section header (cards are _GameCard)
                 w.deleteLater()
-        for c in self._cards:
-            c[1].hide()
+            if w not in visible_cards:
+                w.hide()
 
-        matching = self._matching_cards()
-        scanned = self._installed_game_names is not None
-        show_only_installed = self._installed_cb.isChecked()
-
-        if not scanned:
-            # Scan not finished yet - render everything flat (no headers).
-            row = self._add_card_run(
-                [] if self._installed_only else matching, cols, 0)
+        if pending:
+            self._add_card_run(matching, cols, 0)
         else:
-            installed = [c for c in matching if c._name in self._installed_game_names]
-            not_installed = [c for c in matching
-                             if c._name not in self._installed_game_names]
             row = 0
             # Only show the "Installed" header when the other section is present
             # too (otherwise a lone header is just noise).
-            show_headers = bool(installed) and bool(not_installed) \
-                and not show_only_installed
+            show_headers = bool(installed and not_installed)
             if installed:
                 if show_headers:
                     self._grid.addWidget(
                         self._make_section_header(self.tr("Installed")), row, 1, 1, cols)
                     row += 1
                 row = self._add_card_run(installed, cols, row)
-            if not_installed and not show_only_installed:
+            if not_installed:
                 if show_headers:
                     self._grid.addWidget(
                         self._make_section_header(self.tr("Not Installed")), row, 1, 1, cols)
@@ -530,18 +542,8 @@ class AddGameView(QWidget):
         self._grid.setColumnStretch(0, 1)
         self._grid.setColumnStretch(cols + 1, 1)
         self._cols = cols
-
-    def _apply_search(self, _text=None):
-        self._relayout()
+        self._logo_timer.start()
 
     def showEvent(self, event):
         super().showEvent(event)
-        # Reparented (e.g. detached into a new window) → the viewport width may
-        # have changed; reflow once the geometry settles.
-        from PySide6.QtCore import QTimer
-        QTimer.singleShot(0, self._relayout)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if self._cols_for_width() != self._cols:
-            self._relayout()
+        self._logo_timer.start()

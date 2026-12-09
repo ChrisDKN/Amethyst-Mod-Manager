@@ -4131,9 +4131,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 self._reload_plugins()
         except Exception:
             return
-        # Refresh an open Add-Game tab IN PLACE (don't close+reopen - that
-        # deletes the view while its scan/image threads may still emit).
-        view = self._tabs._keys.get("add_game") if hasattr(self._tabs, "_keys") else None
+        view = self._tabs.content_for_key("add_game")
         for picker in (view, getattr(self, "_onboarding_view", None)):
             if picker is not None and hasattr(picker, "refresh_games"):
                 try:
@@ -4191,15 +4189,16 @@ class MainWindow(QMainWindow, PluginPanelControls):
         selector = getattr(self, "_game_selector", None)
         if selector is not None:
             selector.set_item_icons({})
-        view = (self._tabs._keys.get("add_game")
-                if hasattr(self, "_tabs") and hasattr(self._tabs, "_keys")
-                else None)
+        view = self._tabs.content_for_key("add_game")
         for picker in (view, getattr(self, "_onboarding_view", None)):
             if picker is not None and hasattr(picker, "on_image_downloaded"):
                 picker.on_image_downloaded(game_id)
 
     def _open_add_game_tab(self):
         """Open the Add Game card-grid picker as a (detachable) tab."""
+        if self._tabs.has_key("add_game"):
+            self._tabs.focus_key("add_game")
+            return
         from gui_qt.games.add import AddGameView
         from Utils.games.registry import _load_games, _GAMES
         self._gs.game_names = _load_games()
@@ -4215,7 +4214,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._tabs.open_tab(page, self.tr("Add game"), key="add_game")
         # Pull down any custom-game banner images still missing on disk (e.g.
         # handlers synced on a previous run but their images never fetched).
-        self._download_custom_game_images()
+        QTimer.singleShot(0, page, self._download_custom_game_images)
 
     @staticmethod
     def _load_saved_nexus_api() -> dict:
