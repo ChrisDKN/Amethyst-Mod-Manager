@@ -26,7 +26,7 @@ def group_edit_state(modlist_path):
         yield raw, state, entries, original
 
 
-def save_group_edit(modlist_path, raw, state, entries, groups):
+def save_group_edit(modlist_path, raw, state, entries, groups, *, validate=None):
     from Utils.atomic_write import write_atomic
     from Utils.mods.modlist import parse_modlist_text, write_modlist
     from Utils.profiles import state as profile_state
@@ -39,6 +39,8 @@ def save_group_edit(modlist_path, raw, state, entries, groups):
     groups_changed = groups != profile_state.read_mod_groups(modlist_path.parent, state)
     existed = modlist_path.exists()
     if order_changed:
+        if validate is not None:
+            validate(old_entries, entries)
         write_modlist(modlist_path, entries)
     try:
         if groups_changed:

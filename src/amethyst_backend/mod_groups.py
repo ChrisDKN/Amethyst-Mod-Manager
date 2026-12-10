@@ -58,6 +58,7 @@ def _edit(entries, groups, options):
 
     action = options["action"]
     selected = deepcopy(groups)
+    moving = None
     group = options.get("group")
     if group is not None and group not in groups:
         raise JobError("mod_group_not_found", "The selected mod group is unavailable.",
@@ -106,6 +107,7 @@ def _edit(entries, groups, options):
         updated, selected = grouping.move_into_group(entries, groups, options["mods"], group, slot)
     elif action == "ungroup":
         _selection(entries, groups, options["mods"])
+        moving = options["mods"]
         updated, selected = grouping.ungroup(entries, groups, options["mods"])
         old = {entry.name: index for index, entry in enumerate(entries)}
         for index, entry in enumerate(updated):
@@ -120,6 +122,7 @@ def _edit(entries, groups, options):
         selected = grouping.promote(groups, group, leader)
         updated = entries
         group = leader
+        moving = [leader]
     elif action == "rename":
         if "title" not in groups[group]:
             raise JobError("mod_group_not_cosmetic", "Only a named header can be renamed.",
@@ -133,13 +136,16 @@ def _edit(entries, groups, options):
     else:
         selected.pop(group)
         updated = entries
-    return updated, selected, group
+    if moving is not None:
+        moving = [entry.name for entry in entries if entry.name in moving]
+    return updated, selected, group, moving
 
 
 def edit_groups(game, profile: Path, options, owner, log, progress):
     from Utils.mods import groups as grouping
     from Utils.mods.state import _reconcile_filegraph
     from Utils.operations import acquire_game_operation
+    from amethyst_plugins.guards import validate_modlist
 
     with acquire_game_operation(game, "mods.groups.edit", owner=owner):
         if not profile.is_dir() or profile.is_symlink():
@@ -155,9 +161,13 @@ def edit_groups(game, profile: Path, options, owner, log, progress):
                                current)
             groups = current["groups"]
             grouped = grouping.with_group_headers(entries, groups)
-            updated, selected, group = _edit(grouped, groups, options)
+            updated, selected, group, moving = _edit(grouped, groups, options)
+
+            def validate(previous, proposed):
+                validate_modlist(game, profile, previous, proposed, moving=moving)
+
             updated, selected, order_changed, groups_changed = grouping.save_group_edit(
-                path, raw, state, updated, selected)
+                path, raw, state, updated, selected, validate=validate)
             result = _snapshot(path, path.read_bytes() if path.is_file() else b"", updated, selected)
         old_positions = {entry.name: index for index, entry in enumerate(entries)}
         moved = [entry.name for index, entry in enumerate(updated)

@@ -183,7 +183,7 @@ def _prepare(game, profile, request, log, progress):
               "preserve_conflicts": request.get("preserve_conflicts", True), "conflicts_revision": conflicts_revision,
               "moved": [name for name in old_order if old_positions[name] != new_positions[name]],
               "changed": updated != original or next_state != state}
-    return public, updated, next_state, raw
+    return public, original, updated, next_state, raw
 
 
 def runner(game, profile, request, plan_revision=None):
@@ -193,6 +193,7 @@ def runner(game, profile, request, plan_revision=None):
         from Utils.mods.modlist import modlist_lock, write_modlist
         from Utils.mods.state import _reconcile_filegraph
         from Utils.profiles import state as profile_state
+        from amethyst_plugins.guards import validate_modlist
 
         with coordinated_game_mutation(game, "mods.layout"):
             selected = copy.copy(game)
@@ -200,13 +201,15 @@ def runner(game, profile, request, plan_revision=None):
             selected.load_paths(read_only=True)
             path = profile / "modlist.txt"
             with modlist_lock(path), profile_state._lock_for(profile), profile_state.read_only_profile_state():
-                plan, entries, state, raw = _prepare(selected, profile, request, log, progress)
+                plan, previous_entries, entries, state, raw = _prepare(
+                    selected, profile, request, log, progress)
                 if plan_revision is None:
                     return plan
                 if plan["plan_revision"] != plan_revision:
                     raise JobError("stale_layout", "The layout plan changed; preview it again.", {"plan": plan})
                 if not plan["changed"]:
                     return {**plan, "applied": True, "filegraph_reconciled": False}
+                validate_modlist(selected, profile, previous_entries, entries)
                 state_path = profile / "profile_state.json"
                 previous = state_path.read_bytes() if state_path.exists() else None
                 existed = path.exists()
