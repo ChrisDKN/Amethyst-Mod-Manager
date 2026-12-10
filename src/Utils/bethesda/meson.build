@@ -30,6 +30,7 @@ py.install_sources(
   'skyrim_together.py',
   'skygen.py',
   'snowfixer.py',
+  'staged_plugins.py',
   'strings.py',
   'synthesis.py',
   'synthesis_setup.py',
