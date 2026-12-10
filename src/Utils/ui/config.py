@@ -2295,47 +2295,47 @@ def save_restore_on_close(value: bool) -> None:
     _write_ini(parser, path)
 
 
-def _reporting_preference() -> tuple[str, bool]:
+# Older tokens could be saved by advancing onboarding with a prechecked box.
+_REPORTING_OPT_IN = _re.compile(r"on:([0-9a-f]{32})")
+
+
+def _reporting_preference() -> str:
     path = get_ui_config_path()
     try:
-        value = path.with_name("diagnostic-reporting").read_text(encoding="utf-8").strip()
+        return path.with_name("diagnostic-reporting").read_text(encoding="utf-8").strip()
     except FileNotFoundError:
         pass
     except (OSError, ValueError):
-        return "", False
-    else:
-        return value, value == "off" or bool(_re.fullmatch(r"[0-9a-f]{32}", value))
+        return ""
     try:
-        parser = _read_ini(path)
-        return (parser.get("diagnostics", "crash_reporting", fallback=""),
-                parser.getboolean("diagnostics", "reporting_reviewed", fallback=False))
+        return _read_ini(path).get("diagnostics", "crash_reporting", fallback="")
     except (OSError, ValueError, configparser.Error):
-        return "", False
+        return ""
 
 
 def load_crash_reporting_enabled() -> bool:
-    return _reporting_preference()[0] != "off"
+    return bool(load_crash_reporting_consent())
 
 
 def load_crash_reporting_consent() -> str:
-    value, _ = _reporting_preference()
-    return value if _re.fullmatch(r"[0-9a-f]{32}", value) else ""
+    match = _REPORTING_OPT_IN.fullmatch(_reporting_preference())
+    return match[1] if match else ""
 
 
 def load_reporting_notice_seen() -> bool:
-    return _reporting_preference()[1]
+    value = _reporting_preference()
+    return value == "off" or bool(_REPORTING_OPT_IN.fullmatch(value))
 
 
 def save_crash_reporting(enabled: bool) -> None:
     from uuid import uuid4
 
-    value = (load_crash_reporting_consent() or uuid4().hex) if enabled else "off"
+    value = f"on:{load_crash_reporting_consent() or uuid4().hex}" if enabled else "off"
     write_atomic_text(get_ui_config_path().with_name("diagnostic-reporting"), value + "\n")
 
 
 def load_failure_reporting_consent() -> str:
-    value, reviewed = _reporting_preference()
-    return value if reviewed and _re.fullmatch(r"[0-9a-f]{32}", value) else ""
+    return load_crash_reporting_consent()
 
 
 def save_nexus_show_adult(value: bool) -> None:

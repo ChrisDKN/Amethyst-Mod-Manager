@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import deque
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from email.utils import parsedate_to_datetime
 from enum import Enum
 import errno
 import fcntl
@@ -24,7 +25,8 @@ from Utils.config_paths import LOG_RETENTION_DAYS, get_config_dir, get_logs_dir
 from Utils.diagnostics import stderr
 from Utils.diagnostics.privacy import redact_paths
 from Utils.diagnostics.report_logs import (
-    LOG_FILENAME, MAX_LOG_BYTES, MAX_LOG_LINES, format_report_log, report_system_info, warning_lines,
+    LOG_FILENAME, MAX_LOG_BYTES, MAX_LOG_LINES, format_report_log, redact_report_text,
+    report_system_info, warning_lines,
 )
 from Utils.diagnostics.system import app_version, run_mode
 from Utils.ui.config import load_crash_reporting_consent, load_failure_reporting_consent
@@ -51,6 +53,8 @@ _NATIVE_ERRORS = {"Aborted", "Bus error", "Floating point exception", "Illegal i
 _MAX_FRAMES = 25
 _REPORTS_PER_LAUNCH = 5
 _FAILURE_INTERVAL = 86400
+_DELIVERY_RETRY_DELAY = 10
+_SENTRY_CATEGORIES = {"", "error", "attachment", "feedback"}
 _EVENT_KEYS = {"event_id", "timestamp", "level", "platform", "release", "environment",
                "tags", "exception", "extra", "fingerprint", "breadcrumbs", "sdk"}
 _SYSTEM_CONTEXT = "amethyst_system"
@@ -187,7 +191,8 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
         for key, value in (("workflow", workflow), ("stage", stage), ("step", step)):
             if _CODE.fullmatch(value):
                 tags[key] = value
-                if kind is Failure.GAME_LAUNCH and key in ("stage", "step"):
+                if ((kind is Failure.GAME_LAUNCH and key in ("stage", "step"))
+                        or (kind is Failure.COLLECTION_INSTALL and key == "stage")):
                     fingerprint.append(f"{key}:{value}")
         event = {
             "level": "error",
@@ -296,15 +301,93 @@ class _RejectedReport(OSError):
     pass
 
 
+class _RateLimited(OSError):
+    def __init__(self, retry_at: float):
+        super().__init__("Sentry rate limit reached")
+        self.retry_at = retry_at
+
+
+def _read_rate_limits(path: Path, now: float) -> dict[str, float]:
+    try:
+        limits = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(limits, dict):
+        return {}
+    return {category: until for category, until in limits.items()
+            if category in _SENTRY_CATEGORIES and type(until) in (int, float)
+            and now < until < float("inf")}
+
+
+def _response_rate_limits(response, now: float) -> dict[str, float]:
+    header = response.headers.get("X-Sentry-Rate-Limits")
+    if header:
+        limits = {}
+        for entry in header.split(","):
+            try:
+                delay, categories = entry.strip().split(":")[:2]
+                seconds = float(delay)
+            except ValueError:
+                continue
+            if 0 < seconds < float("inf"):
+                names = set(filter(None, categories.split(";"))) if categories else {""}
+                for category in _SENTRY_CATEGORIES & names:
+                    limits[category] = max(limits.get(category, 0), now + seconds)
+        return limits
+    if response.status_code != 429:
+        return {}
+    retry_after = response.headers.get("Retry-After", "")
+    try:
+        seconds = float(retry_after)
+    except ValueError:
+        try:
+            seconds = parsedate_to_datetime(retry_after).timestamp() - now
+        except (ValueError, TypeError, OSError, OverflowError):
+            seconds = 60
+    return {"": now + (seconds if 0 <= seconds < float("inf") else 60)}
+
+
+def _store_rate_limits(path: Path, updates: dict[str, float], now: float) -> dict[str, float]:
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with path.with_suffix(".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            limits = _read_rate_limits(path, now)
+            for category, until in updates.items():
+                limits[category] = max(limits.get(category, 0), until)
+            write_atomic_text(path, json.dumps(limits))
+            return limits
+    except OSError:
+        return updates
+
+
 def _post_envelope(auth, envelope) -> None:
     import requests
 
+    url = auth.get_api_url()
+    key = sha256(f"{url} {auth.public_key}".encode()).hexdigest()
+    rate_path = _report_directory() / f"sentry-rate-limits-{key}.json"
+    categories = {""} | {"feedback" if item.type == "feedback" else item.data_category
+                         for item in envelope.items}
+    now = time.time()
+    limits = _read_rate_limits(rate_path, now)
+    retry_at = max(limits.get(category, 0) for category in categories)
+    if retry_at > now:
+        raise _RateLimited(retry_at)
+
     with requests.post(
-        auth.get_api_url(), data=envelope.serialize(),
+        url, data=envelope.serialize(),
         headers={"Content-Type": "application/x-sentry-envelope",
                  "X-Sentry-Auth": auth.to_header()},
         timeout=(3, 5), allow_redirects=False,
     ) as response:
+        now = time.time()
+        updates = _response_rate_limits(response, now)
+        if updates:
+            limits = _store_rate_limits(rate_path, updates, now)
+        if response.status_code == 429:
+            raise _RateLimited(max((limits[category] for category in categories if category in limits),
+                                   default=now + 60))
         if not 200 <= response.status_code < 300:
             error = _RejectedReport if response.status_code in (400, 413, 422) else OSError
             raise error(f"Sentry rejected the report (HTTP {response.status_code})")
@@ -345,6 +428,10 @@ def _report_metadata() -> dict:
     }
 
 
+def _report_directory() -> Path:
+    return get_config_dir(create=False) / "logs" / "crash-reports"
+
+
 def submit_bug_report(report_id: str, message: str, log: bytes = b"") -> None:
     from sentry_sdk.envelope import Envelope, Item, PayloadRef
     from sentry_sdk.utils import Dsn
@@ -375,18 +462,33 @@ def _send_pending(directory: Path, dsn: str, session: str) -> None:
     try:
         with (directory / ".lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            _drain_pending(directory, dsn, session)
+            deferred = _drain_pending(directory, dsn, session)
+        while deferred:
+            time.sleep(max(0, min(deferred.values()) - time.time()))
+            now = time.time()
+            ready = [path for path, retry_at in deferred.items() if retry_at <= now]
+            if ready:
+                with (directory / ".lock").open("a") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    remaining = _drain_pending(directory, dsn, session, paths=ready)
+                if remaining:
+                    app_log("[crash reporting] Delivery deferred until the next launch.")
+                for path in ready:
+                    del deferred[path]
     except BlockingIOError:
         pass
     except Exception as exc:
         app_log(f"[crash reporting] Delivery deferred ({type(exc).__name__}).")
 
 
-def _drain_pending(directory: Path, dsn: str, session: str) -> None:
-    cutoff = time.time() - LOG_RETENTION_DAYS * 86400
+def _drain_pending(directory: Path, dsn: str, session: str, *,
+                   paths: list[Path] | None = None) -> dict[Path, float]:
+    retention = LOG_RETENTION_DAYS * 86400
+    cutoff = time.time() - retention
     client = None
     attempted = 0
-    for path in sorted(directory.glob("*.json")):
+    deferred = {}
+    for path in sorted(directory.glob("*.json") if paths is None else paths):
         if not re.fullmatch(r"(?:handled-)?[0-9a-f]{32}", path.stem):
             continue
         load_consent = (load_failure_reporting_consent if path.stem.startswith("handled-")
@@ -400,6 +502,8 @@ def _drain_pending(directory: Path, dsn: str, session: str) -> None:
                 path.unlink(missing_ok=True)
                 continue
             event = report["event"]
+            if not isinstance(event, dict):
+                raise ValueError("Invalid report event")
             if "native_pid" in report:
                 native = _read_native_crash(
                     path.stem, int(report["native_pid"]), cutoff)
@@ -413,10 +517,10 @@ def _drain_pending(directory: Path, dsn: str, session: str) -> None:
             timestamp = float(event["timestamp"])
             exception = event["exception"]
             tags = event.get("tags")
-        except BlockingIOError:
-            continue
-        except (FileNotFoundError, KeyError, TypeError, ValueError):
+        except (FileNotFoundError, AttributeError, KeyError, TypeError, ValueError):
             path.unlink(missing_ok=True)
+            continue
+        except OSError:
             continue
 
         if (timestamp < cutoff or not exception
@@ -433,7 +537,14 @@ def _drain_pending(directory: Path, dsn: str, session: str) -> None:
                     continue
             except _RejectedReport:
                 pass
+            except OSError as exc:
+                now = time.time()
+                retry_at = exc.retry_at if isinstance(exc, _RateLimited) else now + _DELIVERY_RETRY_DELAY
+                if retry_at < min(timestamp, now) + retention:
+                    deferred[path] = retry_at
+                continue
             path.unlink(missing_ok=True)
+    return deferred
 
 
 def _send_event(client, event, report):
@@ -441,7 +552,7 @@ def _send_event(client, event, report):
     if isinstance(log, str) and log:
         from sentry_sdk import Scope
 
-        data = log.encode("utf-8", "replace")
+        data = redact_report_text(log).encode("utf-8", "replace")
         if len(data) <= MAX_LOG_BYTES:
             scope = Scope()
             scope.add_attachment(bytes=data, filename=LOG_FILENAME, content_type="text/plain")
@@ -497,7 +608,7 @@ def start() -> None:
     consent = load_crash_reporting_consent()
     failure_consent = load_failure_reporting_consent()
     dsn = os.environ.get("SENTRY_DSN", _DEFAULT_DSN)
-    directory = get_config_dir(create=False) / "logs" / "crash-reports"
+    directory = _report_directory()
     session = uuid4().hex
     if (consent or failure_consent) and dsn:
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)

@@ -4369,15 +4369,14 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
         ConfirmOverlay.show_over(
             self, self.tr("Automatic diagnostic reports"),
-            self.tr("Amethyst sends crash and critical error reports to Sentry to help fix bugs. "
+            self.tr("Enable automatic reporting to send crash and critical error reports to Sentry. "
                     "Selected reports include system information and recent warnings and errors "
                     "that may contain mod names and paths. "
-                    "Sentry receives your IP address and "
-                    "removes it before Amethyst's developer can see the report.\n\n"
+                    "Sentry receives your IP address when a report is sent.\n\n"
                     "Reporting starts after your next restart. You can change this under "
                     "Settings → General → Diagnostics."),
-            choose, confirm_label=self.tr("Keep reporting on"),
-            cancel_label=self.tr("Turn off reporting"), danger=False, card_h=310)
+            choose, confirm_label=self.tr("Enable reporting"),
+            cancel_label=self.tr("Leave reporting off"), danger=False, card_h=310)
 
     def _open_onboarding_tab(self):
         """Open first-run onboarding as a fullscreen detachable tab (like the

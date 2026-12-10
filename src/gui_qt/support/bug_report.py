@@ -10,8 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from Utils.diagnostics.crash_reports import submit_bug_report
-from Utils.diagnostics.report_logs import format_report_log, warning_lines
-from Utils.processes.watch import redact_text
+from Utils.diagnostics.report_logs import format_report_log, redact_report_text, warning_lines
 from gui_qt.appearance.theme import active_palette, _c
 from gui_qt.dialogs.base import OverlayBase
 from gui_qt.runtime.safe_emit import safe_emit
@@ -37,6 +36,7 @@ class BugReportOverlay(OverlayBase):
         super().__init__(host, on_done=on_done)
         self._log_records = log_records
         self._sending = False
+        self._attachment = None
         self._last_attempt = None
         self._report_id = ""
         _card, layout = self._make_card("BugReportCard")
@@ -78,10 +78,23 @@ class BugReportOverlay(OverlayBase):
             form.addWidget(editor, int(multiline))
 
         self._include_log = QCheckBox(self.tr("Include system information and recent warnings and errors"))
-        self._include_log.setChecked(True)
+        self._include_log.toggled.connect(self._toggle_attachment)
         layout.addWidget(self._include_log)
+        self._preview_button = QPushButton(self.tr("Preview attachment"))
+        self._preview_button.setObjectName("FormButton")
+        self._preview_button.setCheckable(True)
+        self._preview_button.setEnabled(False)
+        self._preview_button.toggled.connect(self._toggle_preview)
+        layout.addWidget(self._preview_button, alignment=Qt.AlignLeft)
+        self._preview = QPlainTextEdit()
+        self._preview.setAccessibleName(self.tr("Diagnostic log attachment"))
+        self._preview.setReadOnly(True)
+        self._preview.setTabChangesFocus(True)
+        self._preview.setFixedHeight(100)
+        self._preview.hide()
+        layout.addWidget(self._preview)
 
-        self._status = QLabel(self.tr("Sends to Sentry."))
+        self._status = QLabel(self.tr("Sends to Sentry, which receives your IP address."))
         self._status.setStyleSheet(f"color:{_c(palette, 'TEXT_DIM')};")
         self._status.setWordWrap(True)
         layout.addWidget(self._status)
@@ -102,6 +115,32 @@ class BugReportOverlay(OverlayBase):
         self._present()
         self._summary.setFocus()
 
+    def _toggle_attachment(self, enabled: bool):
+        self._preview_button.setEnabled(enabled)
+        if not enabled:
+            self._preview_button.setChecked(False)
+            self._preview.clear()
+            self._attachment = None
+
+    def _toggle_preview(self, visible: bool):
+        if visible:
+            attachment = self._get_attachment()
+            if attachment is None:
+                self._preview_button.setChecked(False)
+                return
+            self._preview.setPlainText(attachment.decode("utf-8"))
+        self._preview.setVisible(visible)
+        self._preview_button.setText(self.tr("Hide attachment") if visible else
+                                     self.tr("Preview attachment"))
+
+    def _get_attachment(self) -> bytes | None:
+        if self._attachment is None:
+            try:
+                self._attachment = _log_attachment(self._log_records())
+            except Exception:
+                self._status.setText(self.tr("Could not prepare the diagnostic log."))
+        return self._attachment
+
     def _submit(self):
         if self._sending:
             return
@@ -117,14 +156,15 @@ class BugReportOverlay(OverlayBase):
             text = editor.toPlainText().strip()
             if text:
                 sections.append(f"{label}\n{text}")
-        message = redact_text("\n\n".join(sections))
+        message = redact_report_text("\n\n".join(sections))
         if len(message) > _MAX_REPORT_CHARS:
             self._status.setText(self.tr("Keep the report under {0} characters.").format(_MAX_REPORT_CHARS))
             return
 
-        include_log = self._include_log.isChecked()
-        records = self._log_records() if include_log else ()
-        attempt = message, include_log
+        log = self._get_attachment() if self._include_log.isChecked() else b""
+        if log is None:
+            return
+        attempt = message, log
         if attempt != self._last_attempt:
             self._last_attempt = attempt
             self._report_id = uuid4().hex
@@ -135,7 +175,7 @@ class BugReportOverlay(OverlayBase):
 
         def send():
             try:
-                submit_bug_report(report_id, message, _log_attachment(records) if include_log else b"")
+                submit_bug_report(report_id, message, log)
             except Exception:
                 safe_emit(self._submitted, report_id, False)
             else:
@@ -147,6 +187,7 @@ class BugReportOverlay(OverlayBase):
         for widget in (self._summary, self._description, self._steps, self._expected,
                        self._include_log, self._cancel, self._send):
             widget.setEnabled(enabled)
+        self._preview_button.setEnabled(enabled and self._include_log.isChecked())
 
     def _on_submitted(self, report_id: str, success: bool):
         self._sending = False

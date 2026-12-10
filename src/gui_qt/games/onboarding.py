@@ -16,7 +16,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable, Optional
 
-from PySide6.QtCore import Qt, Signal, QRect
+from PySide6.QtCore import Qt, Signal, QRect, QSignalBlocker
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit,
@@ -277,8 +277,7 @@ class OnboardingView(QWidget):
             "Send crash and critical error reports to Sentry after your next restart. "
             "Selected reports include system information and recent warnings and errors "
             "that may contain mod names and paths. "
-            "Sentry receives your IP address and removes it before "
-            "Amethyst's developer can see the report.")))
+            "Sentry receives your IP address when a report is sent.")))
         return outer
 
     def _build_theme_picker(self) -> QWidget:
@@ -633,13 +632,16 @@ class OnboardingView(QWidget):
         try:
             uc.save_crash_reporting(enabled)
         except OSError as exc:
+            with QSignalBlocker(self._reporting_checkbox):
+                self._reporting_checkbox.setChecked(uc.load_crash_reporting_enabled())
             from gui_qt.dialogs.confirm import ConfirmOverlay
             ConfirmOverlay.show_message(
                 self, self.tr("Could not save the reporting preference"), str(exc))
 
     def _on_footer_btn(self):
         if self._page == 0:
-            self._save_reporting_choice(self._reporting_checkbox.isChecked())
+            if not self._reporting_checkbox.isChecked() and not uc.load_reporting_notice_seen():
+                self._save_reporting_choice(False)
             self._show_page(2 if self._already_logged_in else 1)
         elif self._page == 1:
             self._show_page(2)

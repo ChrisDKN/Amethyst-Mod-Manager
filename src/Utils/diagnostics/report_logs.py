@@ -13,6 +13,12 @@ MAX_LOG_LINES = 40
 LOG_FILENAME = "amethyst-diagnostics.log"
 _STEAM_RUNTIME_LEVEL = re.compile(r"(?:pressure-vessel|pv|srt|steam-runtime)-[\w.-]+\[\d+\]: ([EW]): ")
 _SYSTEM_VALUE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9 ._+,()/-]{0,119}")
+_URL_PARAMETERS = re.compile(
+    r"""((?:[a-z][a-z0-9+.-]*://|(?<![\w/\\])/)(?:<user>|<redacted>|[^\s"'<>?#])*[?#])"""
+    r"""(?:<redacted>|[^\s"'<>])+""",
+    re.IGNORECASE,
+)
+_COOKIE_HEADER = re.compile(r"(\b(?:set-)?cookie\s*:[ \t]*)[^\r\n]+", re.IGNORECASE)
 
 
 def classify_log_line(line: str) -> str:
@@ -28,10 +34,15 @@ def classify_log_line(line: str) -> str:
     return ""
 
 
+def redact_report_text(text: str) -> str:
+    text = _URL_PARAMETERS.sub(r"\1<redacted>", redact_text(text))
+    return _COOKIE_HEADER.sub(r"\1<redacted>", text)
+
+
 def warning_lines(message: str):
     for line in message.splitlines():
         if classify_log_line(line):
-            yield redact_text(line)[:512]
+            yield redact_report_text(line)[:512]
 
 
 def report_system_info() -> dict[str, str]:
