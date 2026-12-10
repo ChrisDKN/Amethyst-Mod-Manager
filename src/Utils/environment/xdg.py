@@ -224,6 +224,8 @@ def spawn_watched(
         if log_fn:
             log_fn(msg)
         if on_fail:
+            if rep is not None:
+                rep.note_handoff_failure(error=exc)
             with launch_report.bind(rep):
                 on_fail()
         return
@@ -240,6 +242,8 @@ def spawn_watched(
             if log_fn:
                 log_fn(msg)
             if on_fail:
+                if rep is not None:
+                    rep.note_handoff_failure(status=rc)
                 with launch_report.bind(rep):
                     on_fail()
         elif log_success:

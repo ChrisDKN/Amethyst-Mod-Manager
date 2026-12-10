@@ -88,7 +88,9 @@ class Failure(Enum):
 _FAILURES_WITH_LOGS = {kind.name.lower() for kind in (
     Failure.DEPLOY, Failure.DEPLOY_RECOVERY, Failure.RESTORE, Failure.MOD_INSTALL_STATE,
 )}
-_FAILURES_WITH_FRAMES = _FAILURES_WITH_LOGS | {Failure.FILEGRAPH_PROFILE_LOAD.name.lower()}
+_FAILURES_WITH_FRAMES = _FAILURES_WITH_LOGS | {
+    Failure.FILEGRAPH_PROFILE_LOAD.name.lower(), Failure.GAME_LAUNCH.name.lower(),
+}
 
 
 @dataclass
@@ -185,6 +187,8 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
         for key, value in (("workflow", workflow), ("stage", stage), ("step", step)):
             if _CODE.fullmatch(value):
                 tags[key] = value
+                if kind is Failure.GAME_LAUNCH and key in ("stage", "step"):
+                    fingerprint.append(f"{key}:{value}")
         event = {
             "level": "error",
             "tags": tags,
