@@ -459,8 +459,6 @@ class MainWindow(QMainWindow, PluginPanelControls):
     # NXM link received from a second instance via the IPC socket (fires on a
     # worker thread → marshal to the UI thread). Also used for --nxm at startup.
     _nxm_received = Signal(str)
-    # NXM download worker → UI thread: (DownloadResult, mod_info, file_info).
-    _nxm_download_done = Signal(object)
     _wabbajack_link_resolved = Signal(object)
     _resumable_download_done = Signal(object)
     # ror2mm:// or gale:// install link received from a second instance (worker
@@ -982,7 +980,6 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # passed on our own command line once the window has finished building.
         self._nxm_install_queue: list = []
         self._nxm_received.connect(self._receive_nxm)
-        self._nxm_download_done.connect(self._on_nxm_download_done)
         self._wabbajack_link_resolved.connect(self._on_wabbajack_link_resolved)
         self._resumable_download_done.connect(self._on_resumable_download_done)
         self._ror2mm_received.connect(self._receive_ror2mm)
@@ -5738,15 +5735,18 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 cancel=cancel)
             result.version_change = version_change
             result.fomod_request = fomod_request
-            safe_emit(self._nxm_download_done,
-                      (result, mod_info, file_info, dl_key, dl_label))
+            try:
+                QTimer.singleShot(0, self, lambda: self._on_nxm_download_done(
+                    result, mod_info, file_info, dl_key, dl_label))
+            except RuntimeError:
+                if isValid(self):
+                    raise
 
         threading.Thread(target=_worker, daemon=True, name="nxm-download").start()
 
-    def _on_nxm_download_done(self, payload):
+    def _on_nxm_download_done(self, result, mod_info, file_info, dl_key, dl_label):
         """UI thread: an NXM download finished. Install it (via the shared
         install pipeline) with a prebuilt meta from the link data."""
-        result, mod_info, file_info, dl_key, dl_label = payload
         fomod_request = getattr(result, "fomod_request", None)
         self._nexus_download_progress(dl_key, "", 0, -1)   # hide this download's card
         if not (result.success and result.file_path):
