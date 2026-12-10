@@ -10,6 +10,7 @@ from Utils.processes.watch import redact_text
 
 MAX_LOG_BYTES = 32 * 1024
 MAX_LOG_LINES = 40
+MAX_BREADCRUMBS = 8
 LOG_FILENAME = "amethyst-diagnostics.log"
 _STEAM_RUNTIME_LEVEL = re.compile(r"(?:pressure-vessel|pv|srt|steam-runtime)-[\w.-]+\[\d+\]: ([EW]): ")
 _SYSTEM_VALUE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9 ._+,()/-]{0,119}")
@@ -19,6 +20,19 @@ _URL_PARAMETERS = re.compile(
     re.IGNORECASE,
 )
 _COOKIE_HEADER = re.compile(r"(\b(?:set-)?cookie\s*:[ \t]*)[^\r\n]+", re.IGNORECASE)
+_AUTOMATIC_URL = re.compile(r"\b(?:https?|nxm|ftp)://[^\s\"'<>]+", re.IGNORECASE)
+_AUTH_HEADER = re.compile(r"(\b(?:proxy-)?authorization\s*:[ \t]*)[^\r\n]+", re.IGNORECASE)
+_PRIVATE_VALUE = re.compile(
+    r"""(?i)(\b(?:refresh[-_]?token|access[-_]?token|client[-_]?secret|x-api-key|api[-_]?key|password|cookie)"""
+    r"""["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,&;]+)"""
+)
+_LOCAL_LOG_DETAILS = re.compile(
+    r"(?:^|:\s*)(?:[^:\n]*\b(?:cmd|command|env):|adding default launch args:|"
+    r"forwarding launch args through [^:]+:|launching natively:|"
+    r"using Steam's launch options for app |note - the .* route can't pass launch args;)|"
+    r": {3}|\b(?:CalledProcessError|TimeoutExpired)\b|\bCommand ['\[]",
+    re.IGNORECASE,
+)
 
 
 def classify_log_line(line: str) -> str:
@@ -43,6 +57,15 @@ def warning_lines(message: str):
     for line in message.splitlines():
         if classify_log_line(line):
             yield redact_report_text(line)[:512]
+
+
+def automatic_warning_lines(message: str):
+    for line in message.splitlines():
+        if line.startswith("diag ") or _LOCAL_LOG_DETAILS.search(line):
+            continue
+        if classify_log_line(line):
+            safe = _AUTH_HEADER.sub(r"\1<redacted>", _AUTOMATIC_URL.sub("<url>", line))
+            yield redact_report_text(_PRIVATE_VALUE.sub(r"\1<redacted>", safe))[:512]
 
 
 def report_system_info() -> dict[str, str]:

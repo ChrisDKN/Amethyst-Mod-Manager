@@ -7,7 +7,10 @@ from dataclasses import replace
 from contextlib import ExitStack
 from pathlib import Path
 
-from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+from Utils.diagnostics.crash_reports import (
+    Failure, built_in_component, mark_reporting_stage, record_reporting_warning,
+    report_failure, reporting_log, reporting_operation,
+)
 from Utils.diagnostics.performance import InstallerTrace
 from Utils.operations import OperationBusy, OperationCancelled
 from Utils.downloads.install import InstallCallbacks, InstallControl, consume_pipeline
@@ -27,12 +30,20 @@ from .store import Store
 from .verification import VerificationCache, bind_verification, verification_scope
 
 _install_lock = threading.Lock()
+_INSTALL_PHASES = {
+    "Reconstructing archives": "archive_reconstruction",
+    "Preparing profiles": "profile_preparation",
+    "Preparing runtime components": "runtime_setup",
+    "Linking profiles": "profile_publication",
+    "Cleaning temporary files": "cleanup",
+}
 
 
+@reporting_operation("wabbajack_install")
 def run_install(request, *, callbacks=None, control=None, report=None):
     supplied_callbacks = callbacks or InstallCallbacks()
     cb = replace(supplied_callbacks,
-                 on_log=bind(supplied_callbacks.on_log, request.diagnostic_id))
+                 on_log=bind(reporting_log(supplied_callbacks.on_log), request.diagnostic_id))
     ctl = control or InstallControl()
     started = time.monotonic()
     log_request(cb.on_log, request, "install.request")
@@ -51,6 +62,8 @@ def run_install(request, *, callbacks=None, control=None, report=None):
         nonlocal last_phase, last_emit, phase_started
         now = time.monotonic()
         if phase != last_phase:
+            if code := _INSTALL_PHASES.get(phase):
+                mark_reporting_stage(code)
             if last_phase:
                 cb.on_log(f"{last_phase} finished in {now - phase_started:.2f}s")
                 emit(cb.on_log, "install.phase.completed", dev_only=True, phase=last_phase,
@@ -63,17 +76,13 @@ def run_install(request, *, callbacks=None, control=None, report=None):
             last_phase, last_emit = phase, now
 
     def report_install_failure(exc):
-        stage = {
-            "Reconstructing archives": "archive_reconstruction",
-            "Preparing profiles": "profile_preparation",
-            "Preparing runtime components": "runtime_setup",
-            "Linking profiles": "profile_publication",
-            "Cleaning temporary files": "cleanup",
-        }.get(last_phase, "installation")
+        stage = _INSTALL_PHASES.get(last_phase, "installation")
+        record_reporting_warning("Wabbajack install failed", exc)
         report_failure(Failure.WABBAJACK_INSTALL, component=built_in_component(request.game, "Games"),
                        reason=stage, error=exc)
 
     try:
+        mark_reporting_stage("verify_package")
         if request.game.get_deploy_active():
             raise WabbajackError("Restore the deployed game before installing or updating a modlist")
         cache = VerificationCache(directory=request.downloads / ".wabbajack-checks")
@@ -87,6 +96,7 @@ def run_install(request, *, callbacks=None, control=None, report=None):
         if request.game.get_deploy_active():
             raise WabbajackError("Restore the deployed game before installing or updating a modlist")
         cb.on_status("Checking installation requirements…")
+        mark_reporting_stage("preflight")
         report = report or preflight(request, ctl.stop, log=cb.on_log)
         emit(cb.on_log, "install.preflight.result", ok=report.ok,
              checks=len(report.checks), blocking=sum(c.status == "error" for c in report.checks),
@@ -101,6 +111,7 @@ def run_install(request, *, callbacks=None, control=None, report=None):
         emit(cb.on_log, "install.game_lock.waiting", game=request.package.game)
         with (coordinated_game_mutation(request.game, "wabbajack.install"),
               store.exclusive(progress=progress)):
+            mark_reporting_stage("prepare_installation")
             emit(cb.on_log, "install.game_lock.acquired", game=request.package.game)
             if request.game.get_deploy_active():
                 raise WabbajackError("Restore the deployed game before modifying this installation")
@@ -282,6 +293,7 @@ def run_install(request, *, callbacks=None, control=None, report=None):
                     with count_lock:
                         counts[1] += 1
                         update_status()
+                mark_reporting_stage("acquire_archives")
                 progress(download_stage, 0, len(needed),
                          "Reconstruction adjusts to available CPU, memory and storage capacity")
                 cb.on_agg_download(0, report.download_bytes, 0.0)

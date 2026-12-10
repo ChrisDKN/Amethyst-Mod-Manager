@@ -35,6 +35,7 @@ from Nexus.nexus_meta import (
     read_meta, set_meta_keys, write_meta)
 from Utils.config_paths import get_requirement_external_tool_mod_ids_path
 from Utils.ca_bundle import resolve_ca_bundle
+from Utils.diagnostics.crash_reports import mark_reporting_stage, reporting_operation
 from Utils.mods.metadata import meta_file_lock
 
 ProgressCallback = Callable[[str], None]
@@ -679,6 +680,7 @@ def _check_missing_requirements_one_domain(
     return results
 
 
+@reporting_operation("nexus_requirements")
 def check_requirements_from_gql(
     gql_info: dict[int, NexusModUpdateInfo],
     all_installed: list,
@@ -775,6 +777,7 @@ def check_requirements_from_gql(
             or wanted_domain) == wanted_domain
     ]
 
+    mark_reporting_stage("check_mod_requirements")
     by_mod_id: dict[int, list[NexusModMeta]] = {}
     lookup_incomplete = False
     for meta in domain_installed:
@@ -800,6 +803,7 @@ def check_requirements_from_gql(
     file_all: dict[int, list[NexusModRequirement]] = {}
     file_failed: set[int] = set()
     if api is not None:
+        mark_reporting_stage("fetch_file_requirements")
         from Nexus.nexus_file_requirements import compute_file_level_all
         file_all = compute_file_level_all(
             api, [meta for metas in by_mod_id.values() for meta in metas],

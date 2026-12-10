@@ -17,8 +17,11 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import deque
 from contextlib import contextmanager
 from typing import Callable, Optional
+
+from Utils.diagnostics.report_logs import MAX_BREADCRUMBS, MAX_LOG_LINES, automatic_warning_lines
 
 # A non-zero exit this soon after spawning means the launch never got off the
 # ground. Later exits are the user quitting (or a mid-session crash), which is
@@ -43,6 +46,15 @@ class LaunchReport:
         self._route = ""
         self._handoff_status: int | None = None
         self._handoff_error: OSError | None = None
+        self._warnings: deque[str] | None = None
+        self._breadcrumbs: deque[dict] = deque(maxlen=MAX_BREADCRUMBS)
+        if game is not None:
+            from Utils.diagnostics.crash_reports import failure_reporting_enabled, reporting_breadcrumb
+            if failure_reporting_enabled():
+                self._warnings = deque(maxlen=MAX_LOG_LINES)
+                entry = reporting_breadcrumb(workflow or "game_launch", "started")
+                if entry is not None:
+                    self._breadcrumbs.append(entry)
 
     @property
     def spawned(self) -> bool:
@@ -51,14 +63,24 @@ class LaunchReport:
     def note(self, message: str) -> None:
         """Remember the newest log line: launch paths that give up do so with a
         log message and a bare ``return``, so the last line is the reason."""
-        if message:
-            self._last_note = str(message).strip()
+        if not message:
+            return
+        text = str(message).strip()
+        with self._lock:
+            self._last_note = text
+            if self._warnings is not None and not self._fired and not self._cancelled:
+                self._warnings.extend(automatic_warning_lines(text.partition("\n")[0]))
 
     def mark_spawned(self) -> None:
         self._spawned = True
 
     def set_route(self, route: str) -> None:
         with self._lock:
+            if route != self._route and self._warnings is not None and not self._fired and not self._cancelled:
+                from Utils.diagnostics.crash_reports import reporting_breadcrumb
+                entry = reporting_breadcrumb(self._workflow or "game_launch", route)
+                if entry is not None:
+                    self._breadcrumbs.append(entry)
             self._route = route
             self._handoff_status = None
             self._handoff_error = None
@@ -85,7 +107,11 @@ class LaunchReport:
                 return
             self._fired = True
             cb, note, route = self._on_fail, self._last_note, self._route
+            warnings = tuple(self._warnings or ())
+            breadcrumbs = tuple(self._breadcrumbs)
             early_exit = status is not None
+            if early_exit and self._warnings is not None:
+                warnings += (f"Game process exited with code {status} during launch.",)
             if step == "launcher_handoff_failed":
                 status, error = self._handoff_status, self._handoff_error
         if self._game is not None:
@@ -93,7 +119,8 @@ class LaunchReport:
             report_failure(Failure.GAME_LAUNCH, component=built_in_component(self._game, "Games"),
                            reason="early_exit" if early_exit else "launch_failed",
                            status=status, error=error, workflow=self._workflow,
-                           stage=route, step=step or ("process_exit" if early_exit else "start_process"))
+                           stage=route, step=step or ("process_exit" if early_exit else "start_process"),
+                           warnings=warnings or None, breadcrumbs=breadcrumbs)
         try:
             cb(detail or note)
         except Exception:
@@ -237,4 +264,5 @@ def wizard_failure(owner, runner: str, *, started: float | None = None,
     if component:
         outcome = "early_exit" if started is not None else "launch_failed"
         report_failure(Failure.WIZARD_LAUNCH, component=component, reason=f"{runner}_{outcome}",
+                       stage=runner, step="process_exit" if started is not None else "start_process",
                        status=error.errno if isinstance(error, OSError) else status)

@@ -33,6 +33,7 @@ from pathlib import Path
 from dataclasses import dataclass, field
 
 from Utils.atomic_write import write_atomic_text
+from Utils.diagnostics.crash_reports import mark_reporting_stage
 
 try:
     import loot
@@ -941,6 +942,7 @@ def sort_plugins(
             f"Unknown libloot GameType '{game_type_attr}' for '{game_name}'."
         )
 
+    mark_reporting_stage("load_masterlists")
     ml_filename = _masterlist_filename(game_type_attr, masterlist_repo, masterlist_url)
 
     # Prefer the per-libloot-version branch resolver when a repo slug is set;
@@ -968,6 +970,7 @@ def sort_plugins(
 
     warnings: list[str] = []
 
+    mark_reporting_stage("resolve_plugin_paths")
     effective_data_dir = game_data_dir if game_data_dir is not None else game_path / "Data"
     plugin_paths, missing = _find_plugin_paths(
         plugin_names, effective_data_dir, staging_root, plugin_winner_paths, game_type_attr)
@@ -980,6 +983,7 @@ def sort_plugins(
 
     from LOOT.game_view import GameView
     from LOOT.worker import LootWorker
+    mark_reporting_stage("start_sort_worker")
     with LootWorker(_log, cancelled) as worker:
         view = GameView(worker.root, game_type_attr, game_path,
                         effective_data_dir, profile_sources)
@@ -1010,6 +1014,7 @@ def sort_plugins(
             data_relative=view.data_relative)
         view.populate(None, plugin_names, plugin_paths, prepared["directories"])
         view.write_active_plugins(Path(prepared["active_path"]), plugin_names, enabled_set)
+        mark_reporting_stage("sort_plugins")
         result = SortResult(**worker.call(
             "sort", plugin_names=plugin_names, sortable=sortable,
             paths=[str(view.data / Path(path).name) for path in plugin_paths],

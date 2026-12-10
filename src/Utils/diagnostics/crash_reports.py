@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import deque
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
@@ -25,8 +26,8 @@ from Utils.config_paths import LOG_RETENTION_DAYS, get_config_dir, get_logs_dir
 from Utils.diagnostics import stderr
 from Utils.diagnostics.privacy import redact_paths
 from Utils.diagnostics.report_logs import (
-    LOG_FILENAME, MAX_LOG_BYTES, MAX_LOG_LINES, format_report_log, redact_report_text,
-    report_system_info, warning_lines,
+    LOG_FILENAME, MAX_BREADCRUMBS, MAX_LOG_BYTES, MAX_LOG_LINES, automatic_warning_lines,
+    format_report_log, redact_report_text, report_system_info,
 )
 from Utils.diagnostics.system import app_version, run_mode
 from Utils.ui.config import load_crash_reporting_consent, load_failure_reporting_consent
@@ -65,7 +66,9 @@ _GL_FIELDS = ("renderer", "vendor", "version", "glsl", "surface", "qt_platform")
 _NIF_GL_CALLBACKS = {"initializeGL", "paintGL", "resizeGL", "resizeEvent", "showEvent", "event",
                      "_on_context_lost", "release_gl", "_render_offscreen", "_grab"}
 _failure_sink = None
-_native_nif_sink = None
+_native_context_sink = None
+_crash_breadcrumbs: deque[dict] | None = None
+_diagnostics_lock = threading.Lock()
 _nif_viewports: dict[int, dict] = {}
 
 
@@ -92,60 +95,126 @@ class Failure(Enum):
 
 _FAILURES_WITH_LOGS = {kind.name.lower() for kind in (
     Failure.DEPLOY, Failure.DEPLOY_RECOVERY, Failure.RESTORE, Failure.MOD_INSTALL_STATE,
+    Failure.GAME_LAUNCH, Failure.WABBAJACK_INSTALL, Failure.COLLECTION_INSTALL, Failure.LOOT_SORT,
+    Failure.FILEGRAPH_PROFILE_LOAD, Failure.NIF_OPENGL, Failure.WIZARD_INSTALL,
 )}
-_FAILURES_WITH_FRAMES = _FAILURES_WITH_LOGS | {
-    Failure.FILEGRAPH_PROFILE_LOAD.name.lower(), Failure.GAME_LAUNCH.name.lower(),
-}
+_FAILURES_WITH_FRAMES = {kind.name.lower() for kind in (
+    Failure.DEPLOY, Failure.DEPLOY_RECOVERY, Failure.RESTORE, Failure.MOD_INSTALL_STATE,
+    Failure.GAME_LAUNCH, Failure.FILEGRAPH_PROFILE_LOAD,
+)}
 
 
 @dataclass
 class _Workflow:
     name: str
-    stages: deque[dict] = field(default_factory=lambda: deque(maxlen=8))
+    stages: deque[dict] = field(default_factory=lambda: deque(maxlen=MAX_BREADCRUMBS))
     warnings: deque[str] = field(default_factory=lambda: deque(maxlen=MAX_LOG_LINES))
 
 
 _workflow: ContextVar[_Workflow | None] = ContextVar("reporting_workflow", default=None)
 
 
+def failure_reporting_enabled() -> bool:
+    try:
+        return _failure_sink is not None and bool(load_failure_reporting_consent())
+    except OSError:
+        return False
+
+
+@contextmanager
+def reporting_operation(name: str):
+    if not failure_reporting_enabled():
+        yield
+        return
+    token = _workflow.set(_Workflow(name))
+    try:
+        mark_reporting_stage("started")
+        yield
+    finally:
+        _workflow.reset(token)
+
+
+def _record_warning(scope: _Workflow, message: str) -> None:
+    try:
+        timestamp = time.strftime("%H:%M:%S UTC", time.gmtime())
+        scope.warnings.extend([f"[{timestamp}] {line}" for line in automatic_warning_lines(message)])
+    except Exception:
+        pass
+
+
+def record_reporting_warning(message: str, error: BaseException | None = None) -> None:
+    scope = _workflow.get()
+    if scope is not None:
+        if error is not None:
+            try:
+                message = f"{message}: {error}"
+            except Exception:
+                pass
+        _record_warning(scope, message)
+
+
+def reporting_log(log_fn):
+    scope = _workflow.get()
+    if scope is None:
+        return log_fn
+
+    def log(message):
+        _record_warning(scope, message)
+        log_fn(message)
+
+    return log
+
+
 def reporting_workflow(name: str):
     def decorate(function):
         @wraps(function)
         def run(*args, **kwargs):
-            if _failure_sink is None:
+            scope = _workflow.get()
+            if scope is not None and scope.name == name:
                 return function(*args, **kwargs)
-            try:
-                consent = load_failure_reporting_consent()
-            except OSError:
-                consent = ""
-            if not consent:
+            with reporting_operation(name):
+                if _workflow.get() is not scope:
+                    kwargs["log_fn"] = reporting_log(kwargs["log_fn"])
                 return function(*args, **kwargs)
-
-            scope = _Workflow(name)
-            log_fn = kwargs["log_fn"]
-
-            def log(message):
-                try:
-                    timestamp = time.strftime("%H:%M:%S UTC", time.gmtime())
-                    scope.warnings.extend(f"[{timestamp}] {line}" for line in warning_lines(message))
-                except Exception:
-                    pass
-                log_fn(message)
-
-            kwargs["log_fn"] = log
-            token = _workflow.set(scope)
-            try:
-                return function(*args, **kwargs)
-            finally:
-                _workflow.reset(token)
         return run
     return decorate
 
 
+def _breadcrumb(message: str, data: dict, *, level="info", timestamp=None) -> dict:
+    return {"category": "amethyst.workflow", "message": message, "data": data, "level": level,
+            "timestamp": time.time() if timestamp is None else timestamp}
+
+
+def reporting_breadcrumb(operation: str, stage: str) -> dict | None:
+    if _failure_sink is None and _crash_breadcrumbs is None:
+        return None
+    if not (_CODE.fullmatch(operation) and _CODE.fullmatch(stage)):
+        return None
+    entry = _breadcrumb(stage, {"operation": operation})
+    with _diagnostics_lock:
+        if _crash_breadcrumbs is not None:
+            _crash_breadcrumbs.append(entry)
+        _save_native_context()
+    return entry
+
+
 def mark_reporting_stage(stage: str) -> None:
     scope = _workflow.get()
-    if scope is not None and _CODE.fullmatch(stage):
-        scope.stages.append({"category": "amethyst.workflow", "message": stage, "timestamp": time.time()})
+    if scope is not None:
+        entry = reporting_breadcrumb(scope.name, stage)
+        if entry is not None:
+            scope.stages.append(entry)
+
+
+def _breadcrumb_history(stages, outcome: dict) -> dict:
+    return {"values": [*stages, outcome][-MAX_BREADCRUMBS:]}
+
+
+def reporting_snapshot() -> dict:
+    scope = _workflow.get()
+    if scope is None:
+        return {}
+    return {"breadcrumbs": tuple(scope.stages.copy()), "warnings": tuple(scope.warnings.copy())}
 
 
 def _error_code(error: BaseException | None) -> str:
@@ -172,7 +241,8 @@ def built_in_component(owner, package: str) -> str:
 def report_failure(kind: Failure, *, component: str = "", reason: str = "",
                    status: int | None = None, error: BaseException | None = None,
                    graphics: dict | None = None, workflow: str = "", stage: str = "",
-                   step: str = "") -> None:
+                   step: str = "", warnings: tuple[str, ...] | None = None,
+                   breadcrumbs: tuple[dict, ...] = ()) -> None:
     sink = _failure_sink
     if sink is None:
         return
@@ -187,7 +257,7 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
         scope = _workflow.get()
         if scope is not None:
             workflow = workflow or scope.name
-            if scope.stages:
+            if scope.stages and scope.stages[-1]["message"] != "started":
                 stage = stage or scope.stages[-1]["message"]
         for key, value in (("workflow", workflow), ("stage", stage), ("step", step)):
             if _CODE.fullmatch(value):
@@ -202,8 +272,9 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
             "exception": {"values": [{"type": "AmethystOperationError", "value": kind.value,
                                       "mechanism": {"type": "generic", "handled": True}}]},
         }
-        if scope is not None and scope.stages:
-            event["breadcrumbs"] = {"values": list(scope.stages)}
+        stages = breadcrumbs or (scope.stages.copy() if scope is not None else ())
+        event["breadcrumbs"] = _breadcrumb_history(stages, _breadcrumb(
+            "operation_failed", tags.copy(), level="error"))
         if error is not None and tags["operation"] in _FAILURES_WITH_FRAMES:
             frames = (_frame(frame.f_code.co_filename, line, frame.f_code.co_name)
                       for frame, line in walk_tb(error.__traceback__))
@@ -212,7 +283,7 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
                 event["exception"]["values"][0]["stacktrace"] = {"frames": list(app_frames)}
         if kind is Failure.NIF_OPENGL and graphics is not None:
             event["extra"] = {"opengl": _graphics_fields(graphics)}
-        sink(fingerprint, event)
+        sink(fingerprint, event, warnings=warnings)
     except Exception:
         pass
 
@@ -232,17 +303,20 @@ def _graphics_fields(info: dict) -> dict:
     return fields
 
 
-def track_nif_viewport(key: int, graphics: dict | None = None) -> None:
-    if graphics is None:
-        _nif_viewports.pop(key, None)
-    else:
-        _nif_viewports.pop(key, None)
-        _nif_viewports[key] = _graphics_fields(graphics)
-    if _native_nif_sink is not None:
+def _save_native_context() -> None:
+    if _native_context_sink is not None:
         try:
-            _native_nif_sink(next(reversed(_nif_viewports.values()), None))
+            _native_context_sink()
         except OSError:
             pass
+
+
+def track_nif_viewport(key: int, graphics: dict | None = None) -> None:
+    with _diagnostics_lock:
+        _nif_viewports.pop(key, None)
+        if graphics is not None:
+            _nif_viewports[key] = _graphics_fields(graphics)
+        _save_native_context()
 
 
 def _frame(filename: str, lineno: int, function: str) -> dict:
@@ -517,6 +591,10 @@ def _drain_pending(directory: Path, dsn: str, session: str, *,
                     if key in native:
                         event.setdefault(key, {}).update(native.pop(key))
                 event.update(native)
+                event["breadcrumbs"] = _breadcrumb_history(
+                    event.get("breadcrumbs", {}).get("values", []), _breadcrumb(
+                        "native_crash", {"signal": event["exception"]["values"][0]["value"]},
+                        level="fatal", timestamp=event["timestamp"]))
             timestamp = float(event["timestamp"])
             exception = event["exception"]
             tags = event.get("tags")
@@ -570,7 +648,7 @@ def _failure_recorder(directory, consent, release, queue_report):
     sent = 0
     limits_path = directory / "failure-limits.json"
 
-    def record(fingerprint, event):
+    def record(fingerprint, event, *, warnings=None):
         nonlocal sent
         if sent >= _REPORTS_PER_LAUNCH or load_failure_reporting_consent() != consent:
             return
@@ -593,9 +671,11 @@ def _failure_recorder(directory, consent, release, queue_report):
             event_id = uuid4().hex
             fields = {}
             scope = _workflow.get()
-            if scope is not None and event["tags"]["operation"] in _FAILURES_WITH_LOGS:
+            if warnings is None and scope is not None:
+                warnings = scope.warnings.copy()
+            if warnings and event["tags"]["operation"] in _FAILURES_WITH_LOGS:
                 try:
-                    fields = {"log": format_report_log(scope.warnings.copy()).decode("utf-8")}
+                    fields = {"log": format_report_log(warnings).decode("utf-8")}
                 except Exception:
                     pass
             if queue_report(event_id, {"timestamp": now, **event}, handled=True, **fields):
@@ -607,7 +687,7 @@ def _failure_recorder(directory, consent, release, queue_report):
 
 
 def start() -> None:
-    global _failure_sink, _native_nif_sink
+    global _failure_sink, _native_context_sink, _crash_breadcrumbs
     consent = load_crash_reporting_consent()
     failure_consent = load_failure_reporting_consent()
     dsn = os.environ.get("SENTRY_DSN", _DEFAULT_DSN)
@@ -645,25 +725,28 @@ def start() -> None:
             _failure_sink = _failure_recorder(directory, failure_consent, metadata["release"], queue_report)
 
     if consent and dsn:
+        crash_breadcrumbs = deque([_breadcrumb("reporting_started", {"operation": "application"})],
+                                  maxlen=MAX_BREADCRUMBS)
+        _crash_breadcrumbs = crash_breadcrumbs
         event_id = uuid4().hex
         fault = _fault_path(event_id, os.getpid())
         if stderr.install_faulthandler(report_path=fault) and stderr.fault_log_path() == fault:
-            queue_report(event_id, {}, native_pid=os.getpid())
+            last_context = None
 
-            native_graphics = None
-
-            def update_native_graphics(graphics):
-                nonlocal native_graphics
-                if graphics == native_graphics:
+            def save_native_context():
+                nonlocal last_context
+                event = {"breadcrumbs": {"values": list(crash_breadcrumbs)}}
+                graphics = next(reversed(_nif_viewports.values()), None)
+                if graphics is not None:
+                    event.update(tags={"nif_viewer_active": "true"}, extra={"opengl": graphics})
+                if event == last_context:
                     return
-                event = {} if graphics is None else {
-                    "tags": {"nif_viewer_active": "true"},
-                    "extra": {"opengl": graphics},
-                }
                 if queue_report(event_id, event, native_pid=os.getpid()):
-                    native_graphics = graphics
+                    last_context = event
 
-            _native_nif_sink = update_native_graphics
+            with _diagnostics_lock:
+                _native_context_sink = save_native_context
+                _save_native_context()
 
         attempts = count()
 
@@ -681,9 +764,13 @@ def start() -> None:
                     "exception": _exception(name if name.isidentifier() else "PythonException",
                                             "Uncaught Python exception", frames),
                 }
+                with _diagnostics_lock:
+                    event["breadcrumbs"] = _breadcrumb_history(crash_breadcrumbs, _breadcrumb(
+                        "uncaught_python_exception", {"exception": event["exception"]["values"][0]["type"]},
+                        level="fatal", timestamp=event["timestamp"]))
+                    graphics = next(reversed(_nif_viewports.values()), None)
                 if _in_nif_viewport(frames):
                     event["tags"] = {"operation": Failure.NIF_OPENGL.name.lower()}
-                    graphics = next(reversed(_nif_viewports.copy().values()), None)
                     if graphics is not None:
                         event["extra"] = {"opengl": graphics}
                 queue_report(uuid4().hex, event)

@@ -48,7 +48,10 @@ except Exception:                                        # noqa: BLE001
     QOpenGLWidget = QWidget
 
 from Utils.assets.resolver import DirCache as _DirCache
-from Utils.diagnostics.crash_reports import Failure, report_failure, track_nif_viewport
+from Utils.diagnostics.crash_reports import (
+    Failure, mark_reporting_stage, record_reporting_warning, report_failure,
+    reporting_operation, track_nif_viewport,
+)
 from gui_qt.widgets.eliding_label import ElidingLabel
 from gui_qt.widgets.flow_layout import FlowLayout, enable_height_for_width
 from gui_qt.runtime.gl_support import (
@@ -3015,8 +3018,10 @@ class _Viewport(QOpenGLWidget):
         if self.isVisible() and self.width() > 0 and self.height() > 0 and not self.isValid():
             self._report_gl_failure("widget_context_failed")
 
+    @reporting_operation("nif_opengl")
     def initializeGL(self):
         log = self.log_fn
+        mark_reporting_stage("query_gl_context")
         ctx0 = self.context()
         self._gl_checked_generation = None
         try:
@@ -3035,6 +3040,7 @@ class _Viewport(QOpenGLWidget):
         except Exception as exc:                         # noqa: BLE001
             _log(log, f"GL context: could not be queried ({exc!r})")
 
+        mark_reporting_stage("build_shaders")
         prog = QOpenGLShaderProgram(self)
         ok = prog.addShaderFromSourceCode(QOpenGLShader.Vertex, _VERT_SRC)
         if not ok:
@@ -3047,6 +3053,7 @@ class _Viewport(QOpenGLWidget):
         if not linked:
             _log(log, f"! shader link failed: {prog.log()}")
         if not (compiled and linked):
+            record_reporting_warning(f"OpenGL shader build failed: {prog.log()}")
             self._report_gl_failure("shader_link_failed" if compiled else "shader_compile_failed")
             self._gl_error = prog.log() or "shader compilation failed"
             _log(log, "!! the viewport cannot draw - shaders did not build")
@@ -4038,7 +4045,7 @@ class NifPreview(QWidget):
             failure = ("qt_opengl_unavailable", None) if gl_ok else gl_probe_failure()
             if failure is not None:
                 reason, status = failure
-                report_failure(Failure.NIF_OPENGL, reason=reason, status=status,
+                report_failure(Failure.NIF_OPENGL, reason=reason, status=status, stage="probe_opengl",
                                graphics=gl_diagnostics())
             self._view = _NoGLViewport(gl_why or self.tr("Qt OpenGL support is unavailable."))
         camera = self._menu.addMenu(self.tr("Camera"))

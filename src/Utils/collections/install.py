@@ -37,6 +37,10 @@ from Utils.collections.install_manifest import (
     CollectionManifestIndex, resolve_install_manifest, resolved_file_id)
 from Utils.collections.reset import (
     _resolve_collection_priorities, _apply_collection_groups)
+from Utils.diagnostics.crash_reports import (
+    Failure, built_in_component, mark_reporting_stage, record_reporting_warning,
+    report_failure, reporting_log, reporting_operation,
+)
 from Utils.diagnostics.performance import InstallerTrace
 from Utils.config_paths import get_download_cache_dir_for_game, list_all_cache_dirs
 from Utils.downloads.locations import (
@@ -438,6 +442,7 @@ def resolve_preinstalled_order(collection_schema: dict,
 # ---------------------------------------------------------------------------
 # Orchestrator
 # ---------------------------------------------------------------------------
+@reporting_operation("collection_install")
 def run_collection_install(
         *, game, api, downloader, mods: list, download_link_path: str,
         profile_dir: "Path | None", old_profile_dir: "Path | None",
@@ -495,7 +500,7 @@ def run_collection_install(
     """
     cb = callbacks or CollectionInstallCallbacks()
     ctl = control or CollectionInstallControl()
-    log = cb.on_log
+    log = reporting_log(cb.on_log)
     from Utils.collections.options import CollectionInstallReport, BUNDLE_PENDING
     report = CollectionInstallReport(failed_stages=list(preinstall_failures or []))
     failure_stages = ["preinstall"] if preinstall_failures else []
@@ -503,6 +508,7 @@ def run_collection_install(
     def record_failure(stage, message):
         failure_stages.append(stage)
         report.failed_stages.append(message)
+        record_reporting_warning(f"Collection {stage} failed: {message}")
 
     if local_bundle_zip:
         report.failed_stages.append(BUNDLE_PENDING)
@@ -552,6 +558,7 @@ def run_collection_install(
     saved_manifest = (profile_dir / "collection.json"
                       if profile_dir is not None and not _is_append_run and update_context is None
                       else None)
+    mark_reporting_stage("resolve_manifest")
     collection_schema = resolve_install_manifest(
         api, getattr(game, "name", "") or "", _slug, revision_number,
         download_link_path, collection_schema_cache, saved_manifest,
@@ -1874,6 +1881,7 @@ def run_collection_install(
 
     # ---- launch pipeline ---------------------------------------------
     if to_download:
+        mark_reporting_stage("download_and_install_archives")
         scheduler_trace = InstallerTrace("collection")
         scheduler_trace.configure(download_workers=_DL_WORKERS,
                                   install_workers=_INSTALL_POOL_SIZE)
@@ -2022,6 +2030,7 @@ def run_collection_install(
 
     installed += _install_counters["installed"]
     skipped += _install_counters["skipped"]
+    mark_reporting_stage("finalize_profile")
 
     # build install_order from parallel results
     for mod in to_download:
@@ -2305,6 +2314,7 @@ def run_collection_install(
         pass
 
     if not _col_cancel.is_set() and not _col_pause.is_set():
+        mark_reporting_stage("verify_required_files")
         if update_context is not None and ownership is not None:
             update_context["retire"] = _retirement_candidates(
                 ownership.members.values(), install_order, _bundled_folders,
@@ -2328,7 +2338,7 @@ def run_collection_install(
                     report.required_folders.append(folder)
             elif not getattr(mod, "optional", False):
                 report.missing_required.append(name)
-                log(f"Collection install: required mod missing: {name} "
+                log(f"Collection install warning: required mod missing: {name} "
                     f"({outcome.get('status', 'unknown')}: {outcome.get('detail', '')})")
         report.required_folders.extend(_bundled_folders)
         if not local_bundle_zip:
@@ -2387,7 +2397,6 @@ def run_collection_install(
         ownership.finish(status, report=report.to_dict())
 
     if report.verified and report.has_failures and not _col_stop.is_set():
-        from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
         missing = bool(report.missing_required)
         report_failure(Failure.COLLECTION_INSTALL, component=built_in_component(game, "Games"),
                        reason="required_files_missing" if missing else "finalization_failed",

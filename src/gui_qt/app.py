@@ -83,6 +83,10 @@ if _MODULE_STARTUP_TIMING is not None:
 # build). safe_print swallows stream errors; the text is mirrored to the GUI
 # log anyway. Shadowing the builtin makes every print(...) below crash-proof.
 from Utils.app_log import safe_print as print  # noqa: A004
+from Utils.diagnostics.crash_reports import (
+    mark_reporting_stage, record_reporting_warning, reporting_log, reporting_operation,
+    reporting_snapshot,
+)
 from Utils.diagnostics.report_logs import classify_log_line
 
 # Qt's "no maximum" sentinel. PySide6 doesn't export QWIDGETSIZE_MAX, so undoing
@@ -300,7 +304,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
     # Carries (generation, ConflictData) from a worker thread to the UI thread
     # (queued connection - thread-safe). See _rebuild_conflicts_async.
     _conflicts_ready = Signal(int, object)
-    _conflicts_failed = Signal(int, object)
+    _conflicts_failed = Signal(int, object, object)
     _filegraph_progress = Signal(int, object)
     _filegraph_finished = Signal(int)
     # (generation, list[FrameworkStatus]) from the framework-detect worker -
@@ -21794,6 +21798,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
              else self.tr("Synced - {0} plugins moved.").format(moved)),
             "success")
 
+    @reporting_operation("loot_sort")
     def _on_sort_plugins(self, _checked=False, *, refresh=False):
         """Run isolated LOOT work and apply the result on the UI thread."""
         if self._sort_running:
@@ -21806,14 +21811,17 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._refresh_plugin_panel_tabs()
             return
         from LOOT.loot_sorter import is_available, unavailable_reason
+        mark_reporting_stage("check_library")
         if not is_available():
             game = self._gs.game
+            reason = unavailable_reason()
             if not refresh and game is not None and getattr(game, "loot_sort_enabled", False):
                 from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+                if reason:
+                    record_reporting_warning(f"LOOT library load failed: {reason}")
                 report_failure(Failure.LOOT_SORT, component=built_in_component(game, "Games"),
                                reason="library_unavailable")
             self._notify(self.tr("LOOT library not available - cannot sort."), "warning")
-            reason = unavailable_reason()
             if reason:
                 from Utils.app_log import app_log
                 app_log(reason)
@@ -21860,6 +21868,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 or getattr(self, "_deploy_running", False)):
             self._notify(self.tr("Plugin sources are being refreshed. Run LOOT when loading finishes."), "info")
             return
+        mark_reporting_stage("prepare_plugin_sources")
         try:
             plugin_winner_paths = plugin_source_paths(snapshot, game)
             profile_sources = ProfileSources.from_game(snapshot, game)
@@ -21867,6 +21876,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._notify(self.tr("Could not prepare plugin sources: {0}").format(exc), "error")
             if not refresh:
                 from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+                record_reporting_warning("LOOT plugin source preparation failed", exc)
                 report_failure(Failure.LOOT_SORT, component=built_in_component(game, "Games"),
                                reason="plugin_sources")
             return
@@ -21921,6 +21931,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
         from gui_qt.runtime.worker import run_in_worker
 
+        @reporting_operation("loot_sort")
         def sort():
             from LOOT.loot_sorter import LootCycleError, LootMasterlistError, LootPluginError, sort_plugins
             from Utils.app_log import app_log
@@ -21929,11 +21940,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
             # log panel - Tk did this with self._log; the Qt port had dropped it
             # to a stdout print(), so users never saw why a sort failed.
             try:
-                return sort_plugins(log_fn=lambda m: app_log(f"[loot] {m}"), **kw)
+                return sort_plugins(log_fn=reporting_log(lambda m: app_log(f"[loot] {m}")), **kw)
             except Exception as exc:
                 if (not refresh and not cancel_event.is_set()
                         and not isinstance(exc, (LootCycleError, LootPluginError))):
                     from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+                    record_reporting_warning("LOOT sort failed", exc)
                     report_failure(Failure.LOOT_SORT, component=built_in_component(game, "Games"),
                                    reason="masterlist" if isinstance(exc, LootMasterlistError) else "sort_worker")
                 raise
@@ -22422,6 +22434,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
         from Utils.diagnostics.performance import span
 
+        @reporting_operation("filegraph")
         def worker():
             # Diagnostics below go to BOTH stderr and the GUI log panel
             # (_append_log, thread-safe) so a normal user can see + send them
@@ -22532,6 +22545,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                         self._filegraph_progress.emit(gen, progress)
 
                 try:
+                    mark_reporting_stage("rescan_and_build_profile_graph" if do_rescan else "build_profile_graph")
                     with span(f"build_conflicts(rescan={do_rescan})"):
                         operation_hint = {"kind": "full", "mods": []}
                         if edit_ctx:
@@ -22548,7 +22562,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                                     sorted(values) for values in edit_ctx[1]
                                 ]
                         data = self._gs.build_conflicts(
-                            log_fn=_fm_log,
+                            log_fn=reporting_log(_fm_log),
                             rescan_index=do_rescan,
                             operation_hint=operation_hint,
                             timing=timing,
@@ -22565,7 +22579,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     if timing is not None:
                         timing.finish(f"conflict build failed: {exc}",
                                       lane="worker")
-                    self._conflicts_failed.emit(gen, exc)
+                    self._conflicts_failed.emit(gen, exc, reporting_snapshot())
                     return
                 if startup_timing is not None:
                     startup_timing.record(
@@ -22667,7 +22681,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             except RuntimeError:
                 pass
 
-    def _on_conflicts_failed(self, gen: int, error) -> None:
+    def _on_conflicts_failed(self, gen: int, error, diagnostics=None) -> None:
         message = str(error)
         self._append_log(
             f"[filemap] ERROR: profile file graph build {gen} failed: {message}")
@@ -22693,7 +22707,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
             report_failure(Failure.FILEGRAPH_PROFILE_LOAD,
                            component=built_in_component(self._gs.game, "Games"), error=error,
-                           workflow="filegraph", stage="build_profile_graph")
+                           workflow="filegraph", stage="build_profile_graph", **(diagnostics or {}))
         self._notify(self.tr(
             "Could not load the profile file graph. See the log for details."),
             "error")

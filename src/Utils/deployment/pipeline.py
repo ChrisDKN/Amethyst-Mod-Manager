@@ -29,7 +29,8 @@ from Utils.deployment.missing_installation import (
 )
 from Utils.deployment.shared import RestoreIncompleteError, _FILEMAP_SNAPSHOT_NAME
 from Utils.diagnostics.crash_reports import (
-    Failure, built_in_component, mark_reporting_stage, report_failure, reporting_workflow,
+    Failure, built_in_component, mark_reporting_stage, record_reporting_warning,
+    report_failure, reporting_workflow,
 )
 from Utils.filegraph.models import FileGraphCancelled, FileGraphRecoveryRequired
 from Utils.operations import OperationCancelled
@@ -1392,6 +1393,7 @@ def _run_deploy_pipeline(
 
 
 @operation_event("deploy")
+@reporting_workflow("deploy")
 def run_deploy_pipeline(
     game,
     profile: str,
@@ -1412,6 +1414,7 @@ def run_deploy_pipeline(
     """Run the standard deployment under the shared operation lock."""
     from Utils.operations import OperationBusy, acquire_game_operation
 
+    mark_reporting_stage("acquire_operation_lock")
     try:
         lease = acquire_game_operation(
             game, "deploy", owner=operation_owner or "deploy")
@@ -1424,17 +1427,20 @@ def run_deploy_pipeline(
             error_fn(str(exc))
         return False
     except OSError as exc:
+        message = f"Deploy aborted: could not acquire the operation lock: {exc}"
+        record_reporting_warning(message)
         report_failure(Failure.DEPLOY, component=built_in_component(game, "Games"),
                        reason="operation_lock", workflow="deploy", stage="acquire_operation_lock", error=exc)
         if raise_busy:
             raise
-        log_fn(f"Deploy aborted: could not acquire the operation lock: {exc}")
+        log_fn(message)
         if error_fn is not None:
             error_fn(f"Could not acquire the operation lock: {exc}")
         return False
     try:
         from Utils.games.instances import InstanceError, validate_paths
         from copy import copy
+        mark_reporting_stage("load_profile_paths")
         try:
             selected = copy(game)
             selected.set_active_profile_dir(None)
@@ -1442,6 +1448,7 @@ def run_deploy_pipeline(
             selected.set_active_profile_dir(selected.get_profile_root() / "profiles" / profile)
             selected.load_paths(read_only=True, prefix_fallback=False)
         except OSError as exc:
+            record_reporting_warning("Deploy profile path load failed", exc)
             report_failure(Failure.DEPLOY, component=built_in_component(game, "Games"),
                            reason="profile_paths", workflow="deploy", stage="load_profile_paths", error=exc)
             raise
@@ -1558,6 +1565,7 @@ def _run_restore_pipeline(
 
 
 @operation_event("restore")
+@reporting_workflow("restore")
 def run_restore_pipeline(
     game,
     profile: str,
@@ -1580,9 +1588,11 @@ def run_restore_pipeline(
         use_recorded_paths = True
     try:
         if use_recorded_paths:
+            mark_reporting_stage("prepare_recorded_paths")
             from copy import copy
             game = copy(game)
             _apply_recorded_restore_paths(game, missing_paths=missing_paths)
+        mark_reporting_stage("acquire_operation_lock")
         lease = acquire_game_operation(
             game, "restore", owner=operation_owner or "restore")
         lease.acquire()
@@ -1592,13 +1602,16 @@ def run_restore_pipeline(
         log_fn(f"Restore aborted: {exc}")
         return False
     except OSError as exc:
+        message = f"Restore aborted: could not acquire the operation lock: {exc}"
+        record_reporting_warning(message)
         report_failure(Failure.RESTORE, component=built_in_component(game, "Games"),
                        reason="operation_lock", workflow="restore", stage="acquire_operation_lock", error=exc)
         if raise_busy:
             raise
-        log_fn(f"Restore aborted: could not acquire the operation lock: {exc}")
+        log_fn(message)
         return False
     except RestoreIncompleteError as exc:
+        record_reporting_warning("Restore recovery preparation failed", exc)
         report_failure(Failure.RESTORE, component=built_in_component(game, "Games"),
                        reason="recovery_preparation", workflow="restore", stage="prepare_restore_profile", error=exc)
         log_fn(f"Restore aborted: {exc}")

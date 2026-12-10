@@ -167,12 +167,12 @@ def read_profile_state(profile_dir: Path, *, read_only: bool = False) -> dict:
             if isinstance(data, dict):
                 return data
             from Utils.diagnostics.crash_reports import Failure, report_failure
-            report_failure(Failure.PROFILE_READ, reason="invalid_data")
+            report_failure(Failure.PROFILE_READ, reason="invalid_data", stage="validate_profile_state")
         except FileNotFoundError:
             pass
         except Exception as exc:
             from Utils.diagnostics.crash_reports import Failure, report_failure
-            report_failure(Failure.PROFILE_READ, error=exc)
+            report_failure(Failure.PROFILE_READ, error=exc, stage="read_profile_state")
     return {}
 
 
@@ -182,7 +182,7 @@ def write_profile_state(profile_dir: Path, state: dict) -> None:
         write_atomic_text(_state_path(profile_dir), json.dumps(state, indent=2, ensure_ascii=False))
     except (OSError, ValueError, TypeError) as exc:
         from Utils.diagnostics.crash_reports import Failure, report_failure
-        report_failure(Failure.PROFILE_WRITE, error=exc)
+        report_failure(Failure.PROFILE_WRITE, error=exc, stage="write_profile_state")
         raise
 
 
