@@ -48,6 +48,7 @@ _NATIVE_FRAME = re.compile(
     r'^ +Binary file "([^"\n]+)", at ([\w.$@]*\+0x[0-9a-fA-F]+) \[',
     re.MULTILINE,
 )
+_UNWIND_FRAME = re.compile(r'^Native frame: ([a-zA-Z0-9_.+-]{1,128}) (\+0x[0-9a-f]+)$', re.MULTILINE)
 _NATIVE_ERRORS = {"Aborted", "Bus error", "Floating point exception", "Illegal instruction",
                   "Segmentation fault"}
 _MAX_FRAMES = 25
@@ -290,10 +291,12 @@ def _read_native_crash(report_id: str, pid: int, cutoff: float) -> dict | None:
     event = {"timestamp": stamp, "exception": _exception("NativeCrash", reason, frames)}
     if _in_nif_viewport(frames):
         event["tags"] = {"operation": Failure.NIF_OPENGL.name.lower()}
-    native_frames = _NATIVE_FRAME.findall(text)[:_MAX_FRAMES]
+    native_frames = (_NATIVE_FRAME.findall(text) or _UNWIND_FRAME.findall(text))[:_MAX_FRAMES]
     if native_frames:
-        event["extra"] = {"native_frames": [f"{Path(library).name} {location}"
-                                            for library, location in native_frames]}
+        # The Sentry SDK trims lists in event extras to ten entries.
+        event["extra"] = {"native_frames": "\n".join(
+            f"{Path(library).name} {location}" for library, location in native_frames
+        )}
     return event
 
 

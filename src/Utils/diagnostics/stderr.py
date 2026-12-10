@@ -225,8 +225,7 @@ def fault_log_path():
 
 
 def install_faulthandler(log_dir=None, *, report_path=None) -> bool:
-    """Enable ``faulthandler`` so native crashes (segfaults, aborts) leave a
-    C-level traceback on disk. Idempotent, best-effort.
+    """Enable ``faulthandler`` so native crashes leave a traceback on disk.
 
     A segfault from Qt/other C code cannot be caught in Python - by the time the
     interpreter would run our excepthook the process is already gone. faulthandler
@@ -278,5 +277,12 @@ def install_faulthandler(log_dir=None, *, report_path=None) -> bool:
     if stream is not None:
         _fault_file = stream
         _fault_path = path
+        if report_path is not None and sys.version_info < (3, 14):
+            try:
+                from Utils.diagnostics import _native_crash
+
+                _native_crash.install(stream.fileno())
+            except (ImportError, OSError):
+                pass
     _fault_installed = True
     return True
