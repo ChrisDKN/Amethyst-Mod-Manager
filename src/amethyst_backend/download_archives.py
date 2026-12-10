@@ -2,39 +2,27 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import shutil
-import stat
-import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable
 
+from Utils.downloads.archive_files import (
+    ArchiveOperationError, archive_paths, file_token, move_archive,
+    move_collisions, plan_move, relocate_hidden_archive, remove_archive,
+)
+
 from .jobs import JobError, _validated_archive_path
 
-_SIDECAR_SUFFIXES = (".fileid", ".nexus.json", ".thunderstore.json", ".hexium.json", ".modio.json", ".tool.json", ".plugin.json")
 
-
-def _token(path: Path, *, required: bool) -> list[int] | None:
+@contextmanager
+def _job_errors():
     try:
-        info = path.lstat()
-    except FileNotFoundError:
-        if not required:
-            return None
-        raise JobError("archive_not_found",
-                       "The selected archive is no longer available.",
-                       {"path": str(path)})
-    except OSError as exc:
-        raise JobError("resource_unavailable",
-                       "Could not inspect an archive file.",
-                       {"path": str(path), "reason": str(exc)}) from exc
-    if not stat.S_ISREG(info.st_mode):
-        raise JobError("unsafe_archive",
-                       "The archive or its sidecar is not a regular file.",
-                       {"path": str(path)})
-    return [info.st_dev, info.st_ino, info.st_mode, info.st_size,
-            info.st_mtime_ns, info.st_ctime_ns]
+        yield
+    except ArchiveOperationError as exc:
+        raise JobError(exc.name, str(exc), exc.details) from exc
 
 
+@_job_errors()
 def _removal_plan(
     game: Any, profile_dir: Path, archive_ids: list[str],
 ) -> tuple[dict[str, Any], list[tuple[Path, list[Path], list[int], list[list[int] | None]]]]:
@@ -56,10 +44,9 @@ def _removal_plan(
                            "The selected archive is no longer in download inventory.",
                            {"archive_id": archive_id})
         path = _validated_archive_path(inventory, archive)
-        token = _token(path, required=True)
-        sidecars = [path.with_suffix(path.suffix + suffix)
-                    for suffix in _SIDECAR_SUFFIXES]
-        sidecar_tokens = [_token(sidecar, required=False)
+        token = file_token(path, required=True)
+        sidecars = archive_paths(path)[1:]
+        sidecar_tokens = [file_token(sidecar, required=False)
                           for sidecar in sidecars]
         present_sidecars = [sidecar for sidecar, value
                             in zip(sidecars, sidecar_tokens) if value is not None]
@@ -115,11 +102,13 @@ def remove_runner(
     revision: str,
 ) -> Callable:
     def run(log: Callable[..., None], progress: Callable[..., None]) -> dict:
-        from Nexus.nexus_download import delete_archive_and_sidecar
-        from Utils.operations import acquire_game_operation
+        from Utils.operations import acquire_game_operation, acquire_resource_operation
 
         with acquire_game_operation(
             game, "downloads.remove", owner="headless:downloads.remove",
+        ), acquire_resource_operation(
+            "downloads.settings", "downloads.remove",
+            owner="headless:downloads.remove",
         ):
             plan, paths = _removal_plan(game, profile_dir, archive_ids)
             if plan["revision"] != revision:
@@ -130,20 +119,8 @@ def remove_runner(
             try:
                 for index, (path, sidecars, token, sidecar_tokens) in enumerate(paths):
                     progress(index, len(paths), "Removing downloaded archives")
-                    if (_token(path, required=True) != token
-                            or [_token(sidecar, required=False)
-                                for sidecar in sidecars] != sidecar_tokens):
-                        raise JobError("download_removal_plan_changed",
-                                       "An archive changed during removal.",
-                                       {"path": str(path)})
-                    delete_archive_and_sidecar(path)
-                    remaining = [str(item) for item in (path, *sidecars)
-                                 if item.exists() or item.is_symlink()]
-                    if remaining:
-                        raise JobError("download_remove_failed",
-                                       "Could not remove an archive and all its sidecars.",
-                                       {"incomplete_archive": str(path),
-                                        "remaining": remaining})
+                    with _job_errors():
+                        remove_archive(path, sidecars, token, sidecar_tokens)
                     removed.append(str(path))
                     log(f"Removed downloaded archive: {path.name}")
             except JobError as exc:
@@ -157,6 +134,7 @@ def remove_runner(
     return run
 
 
+@_job_errors()
 def _move_plan(
     game: Any, profile_dir: Path, archive_ids: list[str], destination_id: str,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -201,26 +179,17 @@ def _move_plan(
                            "Selected archives share a destination filename.",
                            {"name": source.name})
         target_names.add(source.name)
-        source_paths = [source, *(
-            source.with_suffix(source.suffix + suffix)
-            for suffix in _SIDECAR_SUFFIXES)]
-        target_paths = [target, *(
-            target.with_suffix(target.suffix + suffix)
-            for suffix in _SIDECAR_SUFFIXES)]
-        source_tokens = [_token(path, required=index == 0)
-                         for index, path in enumerate(source_paths)]
-        same_location = source == target
-        target_tokens = (source_tokens if same_location else
-                         [_token(path, required=False) for path in target_paths])
-        collisions = ([] if same_location else
-                      [str(path) for path, token in zip(target_paths, target_tokens)
-                       if token is not None])
+        entry = plan_move(source, target)
+        source_tokens = entry["source_tokens"]
+        target_tokens = entry["target_tokens"]
+        same_location = entry["same_location"]
+        collisions = move_collisions(entry)
         public.append({
             "id": archive_id, "name": source.name,
             "source": str(source), "destination": str(target),
             "size_bytes": source_tokens[0][3],
             "sidecars": [str(path) for path, token in
-                         zip(source_paths[1:], source_tokens[1:])
+                         zip(entry["source_paths"][1:], source_tokens[1:])
                          if token is not None],
             "replaced_paths": collisions,
             "already_at_destination": same_location,
@@ -230,11 +199,7 @@ def _move_plan(
             "source_tokens": source_tokens, "target": str(target),
             "target_tokens": target_tokens,
         })
-        entries.append({
-            "source_paths": source_paths, "source_tokens": source_tokens,
-            "target_paths": target_paths, "target_tokens": target_tokens,
-            "same_location": same_location,
-        })
+        entries.append(entry)
     payload = {
         "profile": str(profile_dir.resolve(strict=False)),
         "destination_id": destination_id,
@@ -253,147 +218,6 @@ def _move_plan(
                            if not item["already_at_destination"]),
         "collisions": [path for item in public for path in item["replaced_paths"]],
     }, entries)
-
-
-def _stage_copy(source: Path, target: Path, expected: list[int]) -> Path:
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    descriptor = None
-    staged = None
-    try:
-        descriptor = os.open(source, flags)
-        info = os.fstat(descriptor)
-        current = [info.st_dev, info.st_ino, info.st_mode, info.st_size,
-                   info.st_mtime_ns, info.st_ctime_ns]
-        if current != expected:
-            raise JobError("download_move_plan_changed",
-                           "An archive changed while preparing its move.",
-                           {"path": str(source)})
-        with tempfile.NamedTemporaryFile(
-            mode="wb", prefix=".amm-move-", dir=target.parent,
-            delete=False,
-        ) as output:
-            staged = Path(output.name)
-            with os.fdopen(descriptor, "rb") as input_file:
-                descriptor = None
-                shutil.copyfileobj(input_file, output)
-                if os.fstat(input_file.fileno()).st_size != expected[3]:
-                    raise JobError("download_move_plan_changed",
-                                   "An archive changed during copying.",
-                                   {"path": str(source)})
-            output.flush()
-            os.fsync(output.fileno())
-            os.fchmod(output.fileno(), stat.S_IMODE(expected[2]) & 0o777)
-        os.utime(staged, ns=(info.st_atime_ns, info.st_mtime_ns))
-        if _token(source, required=False) != expected:
-            raise JobError("download_move_plan_changed",
-                           "An archive changed during copying.",
-                           {"path": str(source)})
-        return staged
-    except BaseException:
-        if staged is not None:
-            staged.unlink(missing_ok=True)
-        raise
-    finally:
-        if descriptor is not None:
-            os.close(descriptor)
-
-
-def _move_one(entry: dict[str, Any]) -> dict[str, Any]:
-    from Nexus.nexus_download import _md5_cache_forget
-
-    source_paths = entry["source_paths"]
-    target_paths = entry["target_paths"]
-    source_tokens = entry["source_tokens"]
-    target_tokens = entry["target_tokens"]
-    staged: list[tuple[Path, Path, bool]] = []
-    linked_sources: set[Path] = set()
-    backups: list[tuple[Path, Path]] = []
-    placed: list[Path] = []
-    source_deleted: list[Path] = []
-    try:
-        for source, target, token in zip(source_paths, target_paths, source_tokens):
-            if token is not None:
-                same_device = source.stat().st_dev == target.parent.stat().st_dev
-                if same_device:
-                    linked_sources.add(source)
-                staged.append((source if same_device else
-                               _stage_copy(source, target, token),
-                               target, not same_device))
-        if ([_token(path, required=False) for path in source_paths] != source_tokens
-                or [_token(path, required=False) for path in target_paths] != target_tokens):
-            raise JobError("download_move_plan_changed",
-                           "An archive or destination changed during the move.",
-                           {"path": str(source_paths[0])})
-        for target, token in zip(target_paths, target_tokens):
-            if token is None:
-                continue
-            if _token(target, required=False) != token:
-                raise JobError("download_move_plan_changed",
-                               "A destination changed during the move.",
-                               {"path": str(target)})
-            with tempfile.NamedTemporaryFile(
-                prefix=".amm-backup-", dir=target.parent, delete=False,
-            ) as placeholder:
-                backup = Path(placeholder.name)
-            try:
-                target.replace(backup)
-            except BaseException:
-                backup.unlink(missing_ok=True)
-                raise
-            backups.append((backup, target))
-        for staged_path, target, _temporary in staged:
-            os.link(staged_path, target)
-            placed.append(target)
-        for source, token in zip(source_paths, source_tokens):
-            if token is not None:
-                current = _token(source, required=False)
-                unchanged = (current is not None and current[:5] == token[:5]
-                             if source in linked_sources else current == token)
-                if not unchanged:
-                    raise JobError("download_move_plan_changed",
-                                   "An archive changed before source cleanup.",
-                                   {"path": str(source)})
-                source.unlink()
-                source_deleted.append(source)
-        for backup, _target in backups:
-            backup.unlink(missing_ok=True)
-        _md5_cache_forget(source_paths[0])
-        _md5_cache_forget(target_paths[0])
-        return {"source": str(source_paths[0]),
-                "destination": str(target_paths[0])}
-    except BaseException as exc:
-        if source_deleted:
-            raise JobError("download_move_incomplete",
-                           "The destination was written but final cleanup failed.",
-                           {"source": str(source_paths[0]),
-                            "destination": str(target_paths[0]),
-                            "reason": str(exc),
-                            "deleted_sources": [str(path) for path in source_deleted],
-                            "backups": [str(path) for path, _ in backups]}) from exc
-        rollback_errors: list[str] = []
-        for target in placed:
-            try:
-                target.unlink(missing_ok=True)
-            except OSError as rollback_exc:
-                rollback_errors.append(f"{target}: {rollback_exc}")
-        for backup, target in reversed(backups):
-            try:
-                os.link(backup, target)
-                backup.unlink()
-            except OSError as rollback_exc:
-                rollback_errors.append(f"{target}: {rollback_exc}")
-        if rollback_errors:
-            raise JobError("download_move_rollback_failed",
-                           "Could not restore the destination after a failed move.",
-                           {"source": str(source_paths[0]),
-                            "destination": str(target_paths[0]),
-                            "rollback_errors": rollback_errors,
-                            "backups": [str(path) for path, _ in backups]}) from exc
-        raise
-    finally:
-        for staged_path, _target, temporary in staged:
-            if temporary:
-                staged_path.unlink(missing_ok=True)
 
 
 def plan_move_runner(
@@ -421,10 +245,6 @@ def move_runner(
     destination_id: str, revision: str, if_exists: str,
 ) -> Callable:
     def run(log: Callable[..., None], progress: Callable[..., None]) -> dict:
-        from Utils.downloads.locations import (
-            archive_path_key, load_hidden_archive_paths,
-            save_hidden_archive_paths,
-        )
         from Utils.operations import acquire_game_operation, acquire_resource_operation
 
         with acquire_game_operation(
@@ -449,18 +269,12 @@ def move_runner(
                     progress(index, len(entries), "Moving downloaded archives")
                     if entry["same_location"]:
                         continue
-                    result = _move_one(entry)
+                    result = move_archive(entry)
                     moved.append(result)
-                    hidden_paths = load_hidden_archive_paths()
-                    old_key = archive_path_key(result["source"])
-                    new_key = archive_path_key(result["destination"])
-                    if old_key in hidden_paths:
-                        hidden_paths.discard(old_key)
-                        hidden_paths.add(new_key)
-                        save_hidden_archive_paths(hidden_paths)
+                    relocate_hidden_archive(result["source"], result["destination"])
                     log(f"Moved downloaded archive: {Path(result['source']).name}")
-            except (JobError, OSError) as exc:
-                if isinstance(exc, JobError):
+            except (ArchiveOperationError, JobError, OSError) as exc:
+                if isinstance(exc, (ArchiveOperationError, JobError)):
                     name, details = exc.name, exc.details
                 else:
                     name, details = "download_move_failed", {"reason": str(exc)}

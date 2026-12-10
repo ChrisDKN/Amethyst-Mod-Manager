@@ -560,6 +560,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._nif_archive_ready.connect(self._on_nif_archive_ready)
         self._downloads_nexus_ready.connect(self._on_downloads_nexus_ready)
         self._downloads_nexus_job = None
+        self._archive_actions = None
         from gui_qt.runtime.worker import LatestWorker
         self._nif_archive_jobs = LatestWorker("nif-archive-read")
         self._nif_open_gen = 0
@@ -2490,101 +2491,6 @@ class MainWindow(QMainWindow, PluginPanelControls):
             ListPickerOverlay.show_over(
                 self, self.tr("Choose a Nexus mod page"), items, open_page,
                 select_label=self.tr("Open page"))
-
-    def _on_downloads_remove(self, paths=None, *, view=None):
-        view = view or self._downloads_view
-        paths = view.checked_paths() if paths is None else paths
-        if not paths:
-            return
-        names = [Path(p).name for p in paths]
-
-        def _confirmed(ok):
-            if not ok:
-                return
-            removed = 0
-            for p in paths:
-                try:
-                    Path(p).unlink()
-                    removed += 1
-                except OSError as exc:
-                    print(f"[gui_qt] remove failed: {p}: {exc}", flush=True)
-            self._notify(self.tr("Removed {0} archive(s)").format(removed), "info")
-            if isValid(view):
-                view.clear_checks()
-            self._update_plugin_panel_views("_downloads_view", "refresh")
-
-        from gui_qt.dialogs.confirm import ConfirmOverlay
-        ConfirmOverlay.show_over(
-            self, self.tr("Remove archives"),
-            self.tr("Permanently delete {0} archive(s) from disk?").format(len(paths)),
-            _confirmed, confirm_label=self.tr("Delete"), list_items=names)
-
-    def _on_downloads_move(self, paths=None, *, view=None):
-        """Move the checked archives between the *configured* download locations.
-        Opens a borderless overlay listing those locations (Downloads / Mod
-        Manager cache / extras) rather than a native folder browser."""
-        view = view or self._downloads_view
-        paths = view.checked_paths() if paths is None else paths
-        if not paths:
-            return
-        game_name = getattr(self._gs, "game_name", None)
-        from gui_qt.downloads.move_overlay import MoveDownloadsOverlay
-        MoveDownloadsOverlay.show_over(
-            self, len(paths), game_name,
-            lambda dest: self._move_downloads_to(paths, dest, view=view))
-
-    def _move_downloads_to(self, paths, dest, *, view=None):
-        view = view or self._downloads_view
-        if not dest or not paths:
-            return
-        dest_dir = Path(dest)
-        try:
-            dest_dir.mkdir(parents=True, exist_ok=True)
-        except OSError as exc:
-            self._notify(self.tr("Cannot use that folder: {0}").format(exc), "error")
-            return
-
-        # Anything that would overwrite an existing file at the destination needs
-        # confirmation before we clobber it.
-        clashes = [p for p in paths
-                   if (dest_dir / Path(p).name).exists()
-                   and Path(dest_dir / Path(p).name).resolve() != Path(p).resolve()]
-
-        def _do_move():
-            import shutil
-            moved = 0
-            for p in paths:
-                src = Path(p)
-                target = dest_dir / src.name
-                try:
-                    if src.resolve() == target.resolve():
-                        continue  # already there
-                except OSError:
-                    pass
-                try:
-                    if target.exists():
-                        target.unlink()
-                    shutil.move(str(src), str(target))
-                    moved += 1
-                except OSError as exc:
-                    print(f"[gui_qt] move failed: {p} -> {target}: {exc}", flush=True)
-            self._notify(self.tr("Moved {0} archive(s)").format(moved), "info")
-            if isValid(view):
-                view.clear_checks()
-            self._update_plugin_panel_views("_downloads_view", "refresh")
-
-        if clashes:
-            names = "\n".join(Path(p).name for p in clashes[:20])
-            more = f"\n… and {len(clashes) - 20} more" if len(clashes) > 20 else ""
-            from gui_qt.dialogs.confirm import ConfirmOverlay
-            ConfirmOverlay.show_over(
-                self, self.tr("Overwrite archives"),
-                self.tr("{0} file(s) already exist in that folder and will be "
-                        "overwritten:\n\n").format(len(clashes)) + names + more,
-                lambda ok: _do_move() if ok else None,
-                confirm_label=self.tr("Overwrite"))
-        else:
-            _do_move()
 
     def _left_header(self) -> QWidget:
         # Single row: game/profile selectors, then the mod-action buttons. As a
@@ -15053,7 +14959,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             event.ignore()
             self._manager_plugin._finish()
             return
-        if self._bsa_op_running:
+        if self._bsa_op_running or (self._archive_actions is not None and self._archive_actions.busy):
             event.ignore()
             self._notify(self.tr("Wait for the archive operation to finish before closing Amethyst."), "warning")
             return
@@ -23840,9 +23746,13 @@ class MainWindow(QMainWindow, PluginPanelControls):
             view.archive_drop_target = self._modlist_view
             view.on_install = lambda paths: self._install_paths(
                 paths, clear_archives=False)
-            view.on_move = self._on_downloads_move
+            if self._archive_actions is None:
+                from gui_qt.downloads.archive_actions import ArchiveActions
+                self._archive_actions = ArchiveActions(
+                    self, lambda: self._update_plugin_panel_views("_downloads_view", "refresh"))
+            view.on_move = lambda paths: self._archive_actions.move(paths, view=view)
             view.on_toggle_hidden = self._on_downloads_toggle_hidden
-            view.on_remove = self._on_downloads_remove
+            view.on_remove = lambda paths: self._archive_actions.remove(paths, view=view)
             view.on_inspect = self._open_download_archive_tab
             view.on_nexus_page = self._on_downloads_nexus_page
             view.on_cancel_download = self._cancel_download

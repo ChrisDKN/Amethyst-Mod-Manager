@@ -1,5 +1,6 @@
 py.install_sources(
   '__init__.py',
+  'archive_files.py',
   'bandwidth.py',
   'cache.py',
   'control.py',

@@ -1,5 +1,6 @@
 py.install_sources(
   '__init__.py',
+  'archive_actions.py',
   'delegate.py',
   'locations_overlay.py',
   'manifest_overlay.py',
