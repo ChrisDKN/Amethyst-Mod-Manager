@@ -7,7 +7,8 @@ from pathlib import Path
 
 GAMES_TABLE = re.compile(r"(?P<before>^## Supported games\n(?:(?!^## ).)*?)<table>(?P<rows>.*?)</table>",
                          re.MULTILINE | re.DOTALL)
-GAME_AND_NOTE_CELLS = re.compile(r"<td>(?P<game>[^<]*)</td><td>(?P<note>[^<]*)</td>")
+# A note is raw HTML (links, <br>) and may start on its own line after the game cell.
+GAME_AND_NOTE_CELLS = re.compile(r"<td>(?P<game>[^<]*)</td>\s*<td>(?P<note>.*?)</td>", re.DOTALL)
 TABLE_HEADER = "<tr>\n  <th>Game</th><th>Notes</th>\n  <th>Game</th><th>Notes</th>\n</tr>"
 
 
@@ -26,19 +27,18 @@ def collect_game_names(custom_handlers_dir: Path) -> list[str]:
 
 
 def read_notes(table_rows: str) -> dict[str, str]:
-    return {html.unescape(cells["game"]): html.unescape(cells["note"])
+    return {html.unescape(cells["game"]).strip(): cells["note"]
             for cells in GAME_AND_NOTE_CELLS.finditer(table_rows)}
 
 
 def warn_about_dropped_notes(notes: dict[str, str], game_names: list[str]) -> None:
     for game in sorted(set(notes) - set(game_names)):
-        if notes[game]:
+        if notes[game].strip():
             print(f'::warning::note for "{game}" dropped, no handler has that name: {notes[game]}')
 
 
 def render_cells(game: str, notes: dict[str, str]) -> str:
-    return (f"<td>{html.escape(game, quote=False)}</td>"
-            f"<td>{html.escape(notes.get(game, ''), quote=False)}</td>")
+    return f"<td>{html.escape(game, quote=False)}</td><td>{notes.get(game, '')}</td>"
 
 
 def render_table(game_names: list[str], notes: dict[str, str]) -> str:

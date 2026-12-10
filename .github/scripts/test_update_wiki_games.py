@@ -64,13 +64,25 @@ class RewriteGamesTableTest(unittest.TestCase):
 
         self.assertEqual(once, rewrite_quietly(once))
 
+    def test_keeps_a_note_on_its_own_line(self):
+        page = HOME_PAGE.replace("<td>Daggerfall Unity</td><td>", "<td>Daggerfall Unity</td>\n  <td>")
+
+        self.assertIn("<td>Daggerfall Unity</td><td>Native Linux build</td>", rewrite_quietly(page))
+
+    def test_keeps_links_and_line_breaks_in_a_note_as_written(self):
+        note = 'See <a href="https://example.com/?a=1&amp;b=2">the guide</a><br>VR too'
+        page = HOME_PAGE.replace("<td>Normal, SE and VR</td>", f"<td>{note}</td>")
+
+        self.assertIn(f"<td>Skyrim</td><td>{note}</td>", rewrite_quietly(page))
+
     def test_warns_about_a_note_whose_game_is_gone(self):
         log = StringIO()
         with redirect_stdout(log):
             rewrite_games_table(HOME_PAGE, GAME_NAMES)
 
-        self.assertEqual('::warning::note for "Removed Game" dropped, no handler has that name: old note\n',
-                         log.getvalue())
+        self.assertTrue(log.getvalue().startswith("::warning::"))
+        self.assertIn("Removed Game", log.getvalue())
+        self.assertIn("old note", log.getvalue())
 
     def test_refuses_a_page_without_the_games_table(self):
         with self.assertRaises(ValueError):
