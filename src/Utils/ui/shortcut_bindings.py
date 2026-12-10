@@ -114,10 +114,13 @@ def binding_parts(sequence):
         number = int(mouse[1])
         return ("mouse", ordered, f"Mouse {number}") if 3 <= number <= 27 else None
     key = _KEYS.get(text.casefold())
-    if (key is None and len(text) == 1 and ord(text) >= 32
-            and not 0x7f <= ord(text) <= 0x9f and not 0xd800 <= ord(text) <= 0xdfff):
-        upper = text.upper()
-        key = upper if len(upper) == 1 else text
+    if (key is None and len(text) == 1 and 32 <= ord(text) <= 0xfffd
+            and not 0x7f <= ord(text) <= 0x9f and not 0xd800 <= ord(text) <= 0xdfff
+            and text != "\ufeff"):
+        lower = text.lower()
+        if len(lower) == 1:
+            upper = lower.upper()
+            key = upper if len(upper) == 1 else lower
     return ("keyboard", ordered, key) if key else None
 
 
@@ -148,32 +151,35 @@ def shortcut_definitions():
         for plugin in plugins for command in plugin.commands))
 
 
-def shortcut_defaults():
-    return {item.action_id: normalise_binding(item.default) for item in shortcut_definitions()}
+def shortcut_defaults(normalize=normalise_binding, *, definitions=None):
+    if definitions is None:
+        definitions = shortcut_definitions()
+    return {item.action_id: normalize(item.default) for item in definitions}
 
 
-def _duplicate_groups(values: dict[str, str]) -> list[list[str]]:
+def duplicate_groups(values: dict[str, str], identify=binding_identity) -> list[list[str]]:
     by_sequence: dict[tuple, list[str]] = {}
     for action_id, sequence in values.items():
-        identity = binding_identity(sequence)
+        identity = identify(sequence)
         if identity is not None:
             by_sequence.setdefault(identity, []).append(action_id)
     return [ids for ids in by_sequence.values() if len(ids) > 1]
 
 
-def _validated_shortcuts(overrides: dict[str, str]) -> dict[str, str]:
-    defaults = shortcut_defaults()
+def validated_shortcuts(overrides: dict[str, str], *, normalize=normalise_binding,
+                        identify=binding_identity) -> dict[str, str]:
+    defaults = shortcut_defaults(normalize)
     values = dict(defaults)
     for action_id, raw in overrides.items():
         if action_id in values:
-            sequence = normalise_binding(raw)
+            sequence = normalize(raw)
             if sequence:
                 values[action_id] = sequence
 
     # A hand-edited or old config must not create ambiguous QShortcuts. Prefer
     # an action still using its default and roll colliding overrides back.
     for _attempt in range(len(values) + 1):
-        groups = _duplicate_groups(values)
+        groups = duplicate_groups(values, identify)
         if not groups:
             return values
         changed = False
@@ -187,7 +193,7 @@ def _validated_shortcuts(overrides: dict[str, str]) -> dict[str, str]:
     return dict(defaults)
 
 
-def load_shortcuts() -> dict[str, str]:
+def load_shortcuts(*, normalize=normalise_binding, identify=binding_identity) -> dict[str, str]:
     """Load valid overrides on top of the built-in defaults."""
     from Utils.ui.config import load_shortcut_overrides
 
@@ -195,4 +201,4 @@ def load_shortcuts() -> dict[str, str]:
         overrides = load_shortcut_overrides()
     except Exception:
         overrides = {}
-    return _validated_shortcuts(overrides)
+    return validated_shortcuts(overrides, normalize=normalize, identify=identify)

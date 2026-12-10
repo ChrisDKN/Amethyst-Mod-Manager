@@ -104,7 +104,9 @@ def _environment(value):
 
 
 def _bindings(value):
-    from Utils.ui.shortcut_bindings import shortcut_defaults, plugin_shortcut_id, binding_identity, normalise_binding
+    from Utils.ui.shortcut_bindings import (
+        duplicate_groups, normalise_binding, plugin_shortcut_id, shortcut_defaults,
+    )
     defaults = shortcut_defaults()
     if not isinstance(value, dict) or any(key not in defaults and not plugin_shortcut_id(key) for key in value):
         raise ValueError("Supply bindings keyed by known shortcut action IDs.")
@@ -115,8 +117,7 @@ def _bindings(value):
             raise ValueError("Supply a valid single key or mouse binding.")
         result[action] = normalized
     effective = {**defaults, **{key: item for key, item in result.items() if key in defaults}}
-    identities = [identity for binding in effective.values() if (identity := binding_identity(binding)) is not None]
-    if len(set(identities)) != len(identities):
+    if duplicate_groups(effective):
         raise ValueError("Shortcut bindings must not conflict, including with defaults.")
     return {key: item for key, item in result.items() if item != defaults.get(key, "")}
 

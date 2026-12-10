@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+from functools import partial
+
 from PySide6.QtCore import Qt, QKeyCombination
 from PySide6.QtGui import QKeySequence
 
-from .shortcut_bindings import (ShortcutDefinition, SHORTCUT_DEFINITIONS, MOUSE_ACTION_IDS,
-                                plugin_shortcut_id, shortcut_definitions)
+from . import shortcut_bindings
+from .shortcut_bindings import (
+    ShortcutDefinition, SHORTCUT_DEFINITIONS, MOUSE_ACTION_IDS, shortcut_definitions,
+)
 
 
 _EDITABLE_MODIFIERS = (
@@ -154,59 +158,9 @@ def binding_input_text(kind: str, input_value: int) -> str:
     return ""
 
 
-DEFAULT_SHORTCUTS = {
-    definition.action_id: normalise_binding(definition.default)
-    for definition in SHORTCUT_DEFINITIONS
-}
-
-
-def shortcut_defaults():
-    return {item.action_id: normalise_binding(item.default) for item in shortcut_definitions()}
-
-
-def _duplicate_groups(values: dict[str, str]) -> list[list[str]]:
-    by_sequence: dict[tuple[str, int, int], list[str]] = {}
-    for action_id, sequence in values.items():
-        identity = binding_identity(sequence)
-        if identity is not None:
-            by_sequence.setdefault(identity, []).append(action_id)
-    return [ids for ids in by_sequence.values() if len(ids) > 1]
-
-
-def _validated_shortcuts(overrides: dict[str, str]) -> dict[str, str]:
-    defaults = shortcut_defaults()
-    values = dict(defaults)
-    for action_id, raw in overrides.items():
-        if action_id in values:
-            sequence = normalise_binding(raw)
-            if sequence:
-                values[action_id] = sequence
-
-    # A hand-edited or old config must not create ambiguous QShortcuts. Prefer
-    # an action still using its default and roll colliding overrides back.
-    for _attempt in range(len(values) + 1):
-        groups = _duplicate_groups(values)
-        if not groups:
-            return values
-        changed = False
-        for action_ids in groups:
-            for action_id in action_ids:
-                if values[action_id] != defaults[action_id]:
-                    values[action_id] = defaults[action_id]
-                    changed = True
-        if not changed:
-            break
-    return dict(defaults)
-
-
-def load_shortcuts() -> dict[str, str]:
-    """Load valid overrides on top of the built-in defaults."""
-    from Utils.ui.config import load_shortcut_overrides
-
-    try:
-        overrides = load_shortcut_overrides()
-    except Exception:
-        overrides = {}
-    return _validated_shortcuts(overrides)
-
-
+shortcut_defaults = partial(shortcut_bindings.shortcut_defaults, normalise_binding)
+duplicate_groups = partial(shortcut_bindings.duplicate_groups, identify=binding_identity)
+validated_shortcuts = partial(
+    shortcut_bindings.validated_shortcuts, normalize=normalise_binding, identify=binding_identity)
+load_shortcuts = partial(
+    shortcut_bindings.load_shortcuts, normalize=normalise_binding, identify=binding_identity)

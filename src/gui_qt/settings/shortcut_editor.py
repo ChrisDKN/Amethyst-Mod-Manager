@@ -14,7 +14,7 @@ from gui_qt.runtime.shortcuts import (
     MOUSE_ACTION_IDS, shortcut_definitions,
     apply_shortcuts, binding_from_parts, binding_identity,
     binding_input_text, binding_parts, load_shortcuts,
-    normalise_binding,
+    duplicate_groups, shortcut_defaults,
     mouse_shortcut_from_parts, shortcut_modifier_text,
 )
 from gui_qt.appearance.theme import _c, active_palette
@@ -120,7 +120,7 @@ class ShortcutEditor(QGroupBox):
         self._window = window
         self._values = load_shortcuts()
         definitions = shortcut_definitions()
-        self._defaults = {item.action_id: normalise_binding(item.default) for item in definitions}
+        self._defaults = shortcut_defaults(definitions=definitions)
         self._disabled_inputs = uc.load_disabled_shortcut_inputs()
         self._rows = {}
         self._names = {
@@ -305,17 +305,16 @@ class ShortcutEditor(QGroupBox):
                 error=True)
             return False
 
-        for other_id, other_sequence in self._values.items():
-            if (identity is not None and other_id != action_id
-                    and binding_identity(other_sequence) == identity):
+        updated = {**self._values, action_id: sequence}
+        for group in duplicate_groups(updated):
+            if action_id in group:
+                other_id = next(aid for aid in group if aid != action_id)
                 self._sync_row(action_id)
                 self._set_status(self.tr(
                     "{0} is already assigned to {1}.").format(
                         sequence, self._names[other_id]), error=True)
                 return False
 
-        updated = dict(self._values)
-        updated[action_id] = sequence
         overrides = {
             aid: value for aid, value in updated.items()
             if value != self._defaults[aid]

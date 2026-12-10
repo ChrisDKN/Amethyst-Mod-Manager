@@ -61,9 +61,9 @@ from Utils.ui.shortcuts import (
     shortcut_identity, shortcut_key_text, shortcut_modifier_text,
     mouse_shortcut_from_parts, mouse_shortcut_parts, mouse_shortcut_button_text,
     binding_from_parts, binding_parts, normalise_binding,
-    binding_identity, binding_input_text, DEFAULT_SHORTCUTS,
+    binding_identity, binding_input_text,
     shortcut_definitions, shortcut_defaults,
-    _duplicate_groups, _validated_shortcuts, load_shortcuts,
+    duplicate_groups, validated_shortcuts, load_shortcuts,
 )
 
 
@@ -122,7 +122,7 @@ def apply_shortcuts(win, values: "dict[str, str] | None" = None) -> None:
 
     if values is None:
         values = load_shortcuts()
-    values = _validated_shortcuts(values)
+    values = validated_shortcuts(values)
     _active_shortcuts = dict(values)
     _disabled_shortcut_inputs = load_disabled_shortcut_inputs()
     values = current_shortcuts()
