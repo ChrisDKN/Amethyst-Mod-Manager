@@ -317,16 +317,8 @@ def _scan_games_dir(games_dir: Path, games: dict[str, BaseGame],
                 games[instance.name] = instance
             except Exception as exc:
                 # One un-instantiable class must not drop the file's other games,
-                # nor should an imported concrete sibling (re-registered from many
-                # files) be reported per-file. Log to stderr only.
-                try:
-                    print(
-                        f"[game_loader] failed to instantiate {cls.__name__} "
-                        f"from {py_file.name}: {type(exc).__name__}: {exc}",
-                        file=sys.stderr,
-                    )
-                except Exception:
-                    pass
+                # but its game is hidden just like a failed import, so record it.
+                _record_load_failure(py_file, games_dir, exc)
 
         if timing is not None:
             handler_finished = time.perf_counter()

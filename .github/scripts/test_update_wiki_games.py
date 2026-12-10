@@ -1,8 +1,14 @@
+import os
+import sys
 import textwrap
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
+import update_wiki_games
 from update_wiki_games import rewrite_games_table
 
 HOME_PAGE = textwrap.dedent("""\
@@ -25,6 +31,24 @@ HOME_PAGE = textwrap.dedent("""\
     Steps.
     """)
 GAME_NAMES = ["Daggerfall Unity", "Mount & Blade II: Bannerlord", "Prey (2017)", "Skyrim"]
+HANDLER_WITH_A_BROKEN_CONSTRUCTOR = textwrap.dedent("""\
+    from Games.base_game import BaseGame
+
+
+    class WorkingGame(BaseGame):
+        name = "Working Game"
+        game_id = "working_game"
+        exe_name = "working.exe"
+
+        def get_game_path(self): return None
+        def get_mod_data_path(self): return None
+        def get_mod_staging_path(self): return None
+
+
+    class BrokenGame(WorkingGame):
+        def __init__(self):
+            raise RuntimeError("constructor failed")
+    """)
 
 
 def rewrite_quietly(page: str) -> str:
@@ -87,6 +111,32 @@ class RewriteGamesTableTest(unittest.TestCase):
     def test_refuses_a_page_without_the_games_table(self):
         with self.assertRaises(ValueError):
             rewrite_games_table("## Supported games\n\nNo table.\n\n## Next\n", GAME_NAMES)
+
+
+class MainTest(unittest.TestCase):
+    def test_stops_before_writing_the_page_when_a_handler_constructor_fails(self):
+        # Real discovery: needs PYTHONPATH=src and the app's bundled dependencies.
+        from Utils.games import discovery
+
+        with TemporaryDirectory() as folder:
+            games_dir = Path(folder, "Games")
+            Path(games_dir, "Broken").mkdir(parents=True)
+            Path(games_dir, "Broken", "broken.py").write_text(HANDLER_WITH_A_BROKEN_CONSTRUCTOR, encoding="utf-8")
+            custom_handlers = Path(folder, "Custom Handlers")
+            custom_handlers.mkdir()
+            Path(custom_handlers, "game.json").write_text('{"name": "Custom Game"}', encoding="utf-8")
+            home_page = Path(folder, "Home.md")
+            home_page.write_text(HOME_PAGE, encoding="utf-8")
+            argv = ["update_wiki_games.py", str(custom_handlers), str(home_page)]
+
+            with (patch.object(discovery, "_find_games_dir", return_value=games_dir),
+                  patch.dict(os.environ, {"XDG_CONFIG_HOME": str(Path(folder, "config"))}),
+                  patch.object(sys, "argv", argv), redirect_stdout(StringIO()), redirect_stderr(StringIO()),
+                  self.assertRaises(SystemExit) as stop):
+                update_wiki_games.main()
+
+            self.assertIn("constructor failed", str(stop.exception.code))
+            self.assertEqual(HOME_PAGE, home_page.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
