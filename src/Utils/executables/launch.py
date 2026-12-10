@@ -418,13 +418,26 @@ def _read_launch_mode_data(game) -> dict:
         return {}
 
 
+_launch_settings_locks = threading.local()
+
+
 @contextmanager
 def launch_settings_file_lock(path: Path):
     from Utils.operations import acquire_resource_operation
 
     resource = f"launch-settings:{path.expanduser().resolve(strict=False)}"
-    with acquire_resource_operation(resource, "launch.settings.write"):
+    held = getattr(_launch_settings_locks, "held", None)
+    if held is None:
+        held = _launch_settings_locks.held = set()
+    if resource in held:
         yield
+        return
+    with acquire_resource_operation(resource, "launch.settings.write"):
+        held.add(resource)
+        try:
+            yield
+        finally:
+            held.remove(resource)
 
 
 @contextmanager

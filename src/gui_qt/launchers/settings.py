@@ -19,11 +19,12 @@ from PySide6.QtWidgets import (
     QWidget, QHBoxLayout, QLabel, QPushButton, QComboBox, QCheckBox, QLineEdit,
 )
 
+from Utils.executables.settings import LAUNCH_MODES
 from gui_qt.dialogs.base import OverlayBase
 from gui_qt.appearance.theme import active_palette, _c
 from gui_qt.widgets.wheel_guard import no_wheel
 
-_MODES = ["Auto", "Steam", "Heroic", "Lutris", "Faugus", "Bottles", "None"]
+_MODES = [mode.capitalize() for mode in LAUNCH_MODES]
 
 
 class LauncherSettingsOverlay(OverlayBase):
@@ -224,21 +225,26 @@ class LauncherSettingsOverlay(OverlayBase):
         MangohudSettingsOverlay.show_over(
             self._host, settings=self._mangohud_settings, on_done=_done)
 
+    def _restore_lsfg_preview(self):
+        if not self._lsfg_preview_changed:
+            return
+        try:
+            from Utils.executables.launch import (
+                lsfg_config_path, write_lsfg_config)
+            from Utils.executables.mako import config_path, write_config
+            for path_fn, writer in ((lsfg_config_path, write_lsfg_config),
+                                    (config_path, write_config)):
+                if path_fn(self._game_name).is_file():
+                    writer(self._game_name, self._original_lsfg_settings)
+        except OSError:
+            pass
+
     def _finish(self, saved: bool = False):
         """Return every launch setting on Save, or all None on cancellation."""
         if self._done:
             return
-        if not saved and self._lsfg_preview_changed:
-            try:
-                from Utils.executables.launch import (
-                    lsfg_config_path, write_lsfg_config)
-                from Utils.executables.mako import config_path, write_config
-                for path_fn, writer in ((lsfg_config_path, write_lsfg_config),
-                                        (config_path, write_config)):
-                    if path_fn(self._game_name).is_file():
-                        writer(self._game_name, self._original_lsfg_settings)
-            except OSError:
-                pass
+        if not saved:
+            self._restore_lsfg_preview()
         self._done = True
         self._host.removeEventFilter(self)
         cb = self._on_done
@@ -255,7 +261,9 @@ class LauncherSettingsOverlay(OverlayBase):
         self.deleteLater()
         if cb is not None:
             if saved:
-                cb(mode, deploy, args, options, wayland, lsfg, mangohud,
-                   toggles, capture_logs)
+                completed = cb(mode, deploy, args, options, wayland, lsfg, mangohud,
+                               toggles, capture_logs)
+                if completed is False:
+                    self._restore_lsfg_preview()
             else:
                 cb(None, None, None, None, None, None, None, None, None)

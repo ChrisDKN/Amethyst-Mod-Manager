@@ -6,5 +6,6 @@ py.install_sources(
   'logs.py',
   'lsfg.py',
   'mako.py',
+  'settings.py',
   subdir: 'Utils/executables',
 )

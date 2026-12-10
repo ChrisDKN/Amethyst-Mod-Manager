@@ -14485,65 +14485,53 @@ class MainWindow(QMainWindow, PluginPanelControls):
             from gui_qt.launchers.provider_settings import open_game_launcher
             open_game_launcher(self.centralWidget() or self, game, self._append_log)
             return
-        from Utils.executables import launch as exe_launch
+        from Utils.executables.settings import get_settings, set_settings
         from gui_qt.launchers.settings import LauncherSettingsOverlay
-        exe_key = exe_launch.game_exe_key(game)
 
-        toggles = list(getattr(game, "launch_toggles", []) or [])
+        profile = self._gs.profile_dir()
+        if profile is None:
+            return
+        try:
+            snapshot = get_settings(game, profile)
+        except Exception as exc:
+            self._notify(self.tr("Could not read launch settings: {0}").format(exc), "error")
+            return
+        current = snapshot["settings"]
 
         def _done(mode, deploy, args, options, wayland, lsfg, mangohud,
                   toggle_states, capture_logs):
             if mode is None:
                 return
-            exe_launch.save_launch_mode(game, exe_key, mode)
-            exe_launch.save_deploy_before_launch(game, deploy)
-            exe_launch.save_capture_logs(game, capture_logs)
-            exe_launch.save_launch_with_wayland(game, wayland)
-            exe_launch.save_lsfg_settings(game, lsfg)
-            exe_launch.save_mangohud_settings(game, mangohud)
-            # Same keys the direct-launch path reads, so these apply to every
-            # launch we make ourselves (Steam's own options are the fallback).
-            exe_launch.save_exe_args(game, exe_key, args)
-            exe_launch.save_launch_options(game, exe_key, options)
-            for key, enabled in (toggle_states or {}).items():
-                exe_launch.save_launch_toggle(game, key, enabled)
+            if self._gs.game is not game or self._gs.profile_dir() != profile:
+                self._notify(self.tr("The selected game or profile changed. Reopen launch settings."), "warning")
+                return False
+            values = {"mode": mode, "deploy_before_launch": deploy,
+                      "arguments": args, "launch_options": options,
+                      "wayland": wayland, "lsfg": lsfg, "mangohud": mangohud,
+                      "toggles": toggle_states, "capture_logs": capture_logs}
+            changes = {field: value for field, value in values.items()
+                       if field == "arguments" or value != current[field]}
             try:
-                from Utils.launchers.handoff import (
-                    refresh_launch_handoff_script,
-                )
-                refresh_launch_handoff_script(game)
+                set_settings(game, profile, snapshot["revision"], changes, self._append_log)
             except Exception as exc:
-                self._append_log(
-                    f"[play] could not refresh launcher handoff: {exc}")
+                self._notify(self.tr("Could not save launch settings: {0}").format(exc), "error")
+                return False
             self._refresh_exe_settings_actions()
-            extra = "".join(
-                f", {k}={'on' if v else 'off'}"
-                for k, v in (toggle_states or {}).items())
-            self._append_log(f"[play] launch settings saved (via={mode}, "
-                             f"deploy-before-launch={'on' if deploy else 'off'}"
-                             f", wayland={'on' if wayland else 'off'}"
-                             f", lsfg={'on' if lsfg.get('enabled') else 'off'}"
-                             f", mangohud="
-                             f"{'on' if mangohud.get('enabled') else 'off'}"
-                             f"{', args' if args else ''}"
-                             f"{', options' if options else ''}{extra})")
 
         LauncherSettingsOverlay.show_over(
             self.centralWidget() or self,
             game_name=game.name,
-            mode=exe_launch.load_launch_mode(game, exe_key),
-            deploy=exe_launch.load_deploy_before_launch(game),
-            capture_logs=exe_launch.load_capture_logs(game),
-            args=exe_launch.load_exe_args(game, exe_key),
-            options=exe_launch.load_launch_options(game, exe_key),
-            wayland=exe_launch.load_launch_with_wayland(game),
-            lsfg=exe_launch.load_lsfg_settings(game),
-            mangohud=exe_launch.load_mangohud_settings(game),
+            mode=current["mode"],
+            deploy=current["deploy_before_launch"],
+            capture_logs=current["capture_logs"],
+            args=current["arguments"],
+            options=current["launch_options"],
+            wayland=current["wayland"],
+            lsfg=current["lsfg"],
+            mangohud=current["mangohud"],
             on_done=_done,
-            toggles=toggles,
-            toggle_values={
-                t.key: exe_launch.load_launch_toggle(game, t.key, t.default)
-                for t in toggles},
+            toggles=list(getattr(game, "launch_toggles", []) or []),
+            toggle_values=current["toggles"],
         )
 
     def _open_exe_settings_tab(self, exe_path):
