@@ -33,6 +33,8 @@ from collections import Counter
 from contextlib import nullcontext
 from pathlib import Path
 
+from Utils.collections.install_manifest import (
+    CollectionManifestIndex, resolve_install_manifest, resolved_file_id)
 from Utils.collections.reset import (
     _resolve_collection_priorities, _apply_collection_groups)
 from Utils.diagnostics.performance import InstallerTrace
@@ -58,7 +60,7 @@ from Utils.ui.config import (
 from Nexus.nexus_download import (
     ArchiveLookupIndex, DownloadResult, _find_cached_archive, _clean_nexus_stem,
     delete_archive_and_sidecar, _get_downloads_dir)
-from Nexus.nexus_meta import build_meta_from_download, normalise_game_domain
+from Nexus.nexus_meta import normalise_game_domain
 
 
 def _update_preferred_name(staging, preferred: str, slug: str, file_id: int) -> str:
@@ -135,39 +137,7 @@ def _reserve_collection_names(base_names, queued_ids, ambiguous_ids,
     return planned
 
 
-def _fomod_choices_from_collection(choices: dict) -> "dict[str, dict[str, list[str]]]":
-    """Convert a collection.json FOMOD ``choices`` block to the saved_selections
-    format ``{step_key: {group: [plugins]}}`` that ``resolve_files`` expects.
-
-    Vortex includes hidden steps and empty groups in ``options``. Keep them so
-    duplicate step indexes remain aligned, but only non-empty choice lists are
-    treated as evidence that the curator selected something. Blank plugin names
-    are valid and must be preserved as explicit selections.
-    """
-    result: dict = {}
-    seen_names: set = set()
-    for step_idx, step in enumerate(choices.get("options", [])):
-        groups: dict = {}
-        for group in step.get("groups", []):
-            group_name = group.get("name", "")
-            plugin_names = [c.get("name", "")
-                            for c in group.get("choices", [])
-                            if isinstance(c, dict) and "name" in c]
-            groups.setdefault(group_name, []).extend(plugin_names)
-        step_name = step.get("name") or ""
-        if step_name.strip() and step_name not in seen_names:
-            seen_names.add(step_name)
-            result[step_name] = groups
-        else:
-            result[str(step_idx)] = groups
-    return result
-
-
 _UPDATE_POLICIES = {"exact", "prefer", "latest"}
-
-
-def _resolved_file_id(mod) -> int:
-    return int(getattr(mod, "resolved_file_id", 0) or mod.file_id or 0)
 
 
 def _update_int(entry: dict, *keys: str) -> int:
@@ -579,49 +549,13 @@ def run_collection_install(
         elif modlist_path is not None:
             _append_pre_existing = read_modlist(modlist_path)
 
-    # ------------------------------------------------------------------
-    # Step 1: fetch/parse collection.json for authoritative order
-    # ------------------------------------------------------------------
-    from Utils.collections.manifest import is_collection_manifest
-    collection_schema: dict = {}
-    if is_collection_manifest(collection_schema_cache):
-        collection_schema = collection_schema_cache
-        log("Collection install: reusing cached collection.json")
-    if download_link_path and not collection_schema:
-        _set_status("Downloading collection manifest…")
-        try:
-            # Cache-first (reads/keeps <slug>_rev<rev>.7z in the download cache)
-            # - the detail view usually cached it already, so a flaky CDN at
-            # install time doesn't cost us the manifest.
-            from Utils.collections.manifest import load_collection_manifest
-            collection_schema = load_collection_manifest(
-                api, getattr(game, "name", "") or "", _slug, revision_number,
-                download_link_path, log_fn=log)
-            log(f"Collection install: parsed collection.json "
-                f"({len(collection_schema.get('mods', []))} mod entries, "
-                f"{len(collection_schema.get('plugins', []))} plugins)")
-        except Exception as exc:
-            log(f"Collection install: could not download collection.json: {exc}")
-    if not collection_schema and not _is_append_run and update_context is None \
-            and profile_dir is not None:
-        # Last resort for a resume/continue run. An update needs the new
-        # revision's manifest; an append needs its own collection's manifest.
-        _saved = profile_dir / "collection.json"
-        if _saved.is_file():
-            try:
-                saved_schema = json.loads(_saved.read_text(encoding="utf-8"))
-                if is_collection_manifest(saved_schema):
-                    collection_schema = saved_schema
-                    log("Collection install: using the profile's saved collection.json")
-            except Exception:
-                collection_schema = {}
-    if not collection_schema:
-        message = ("Collection manifest unavailable or invalid; installation "
-                   "stopped before downloading mods. Retry when collection.json "
-                   "is available.")
-        log(f"Collection install: {message}")
-        _set_status(message)
-        raise RuntimeError(message)
+    saved_manifest = (profile_dir / "collection.json"
+                      if profile_dir is not None and not _is_append_run and update_context is None
+                      else None)
+    collection_schema = resolve_install_manifest(
+        api, getattr(game, "name", "") or "", _slug, revision_number,
+        download_link_path, collection_schema_cache, saved_manifest,
+        log=log, status=_set_status)
 
     if not download_only:
         from Utils.collections.installed import begin_collection
@@ -672,114 +606,14 @@ def run_collection_install(
         mod.get("name") or str((mod.get("source") or {}).get("fileId"))
         for mod in schema_mods
         if mod.get("optional") and int((mod.get("source") or {}).get("fileId") or 0) in (skipped_fids or set()))
-    schema_plugins: list[dict] = collection_schema.get("plugins", [])
-    fomod_expected_installed_files = {
-        str(plugin.get("name") or "").strip().lower()
-        for plugin in schema_plugins if plugin.get("name")
-    }
-    fomod_expected_active_files = {
-        str(plugin.get("name") or "").strip().lower()
-        for plugin in schema_plugins
-        if plugin.get("name") and plugin.get("enabled", True)
-    }
-    schema_file_id_to_pos: dict[int, int] = _resolve_collection_priorities(collection_schema)
-    schema_pos_to_name: dict[int, str] = {}
-    schema_file_id_to_logical: dict[int, str] = {}
-    schema_file_id_to_mod_id: dict[int, int] = {}
-    schema_file_id_to_install_type: dict[int, str] = {}
-    schema_file_id_to_category: dict[int, str] = {}
-    schema_file_id_to_phase: dict[int, int] = {}
-    # source.fileSize / source.md5 / mods[].domainName - the GraphQL mod list
-    # omits these for cross-domain entries (e.g. a Skyrim SE mod referenced by
-    # an Enderal SE collection), so manual mode matches against the manifest
-    # values first (Tk parity: collections_dialog.py schema_file_id_to_size/…).
-    schema_file_id_to_size: dict[int, int] = {}
-    schema_file_id_to_md5: dict[int, str] = {}
-    schema_file_id_to_domain: dict[int, str] = {}
-    # Manifest order for balanced manual downloads, separate from modlist rank.
-    schema_file_id_to_arrayidx: dict[int, int] = {}
-    fomod_by_file_id: dict[int, dict] = {}
-    bain_by_file_id: dict[int, dict] = {}
-    replicate_by_file_id: dict[int, list] = {}
-    _raw_logical: dict[int, str] = {}
-    _raw_name: dict[int, str] = {}
-    for schema_mod in schema_mods:
-        src = schema_mod.get("source") or {}
-        fid = src.get("fileId")
-        if fid is not None:
-            fid = int(fid)
-            _raw_logical[fid] = src.get("logicalFilename") or ""
-            _raw_name[fid] = schema_mod.get("name") or ""
-    _logical_counts: dict[str, int] = {}
-    for raw in _raw_logical.values():
-        if raw:
-            _logical_counts[raw] = _logical_counts.get(raw, 0) + 1
-
-    for pos, schema_mod in enumerate(schema_mods):
-        src = schema_mod.get("source") or {}
-        fid = src.get("fileId")
-        if fid is not None:
-            fid = int(fid)
-            topo_pos = schema_file_id_to_pos.get(fid, pos)
-            schema_pos_to_name[topo_pos] = schema_mod.get("name") or ""
-            raw_logical = _raw_logical.get(fid, "")
-            schema_name = _raw_name.get(fid, "")
-            if raw_logical and _logical_counts.get(raw_logical, 0) > 1:
-                logical = schema_name or raw_logical
-            else:
-                logical = raw_logical or schema_name
-            schema_file_id_to_logical[fid] = logical
-            mid = src.get("modId")
-            if mid:
-                schema_file_id_to_mod_id[fid] = int(mid)
-            _sz = src.get("fileSize")
-            if _sz:
-                try:
-                    schema_file_id_to_size[fid] = int(_sz)
-                except (TypeError, ValueError):
-                    pass
-            _md5_v = (src.get("md5") or "").strip().lower()
-            if _md5_v:
-                schema_file_id_to_md5[fid] = _md5_v
-            _dom = (schema_mod.get("domainName") or "").strip()
-            if _dom:
-                schema_file_id_to_domain[fid] = _dom
-            schema_file_id_to_arrayidx[fid] = pos
-            _details = schema_mod.get("details") or {}
-            _det_type = (_details.get("type") or "").strip()
-            if _det_type:
-                schema_file_id_to_install_type[fid] = _det_type
-            _det_cat = (_details.get("category") or "").strip()
-            if _det_cat:
-                schema_file_id_to_category[fid] = _det_cat
-            try:
-                schema_file_id_to_phase[fid] = int(schema_mod.get("phase") or 0)
-            except (TypeError, ValueError):
-                schema_file_id_to_phase[fid] = 0
-            choices = schema_mod.get("choices") or {}
-            if schema_mod.get("hashes") is not None:
-                from Utils.collections.replicate import validate_hashes
-                validate_hashes(schema_mod["hashes"])
-                replicate_by_file_id[fid] = schema_mod["hashes"]
-            _ctype = choices.get("type") or ""
-            # Vortex manifests carry no "type" key - a bare {"options": [...]}
-            # (see any published collection.json) is the FOMOD replay format.
-            if _ctype == "fomod" or (not _ctype and choices.get("options")):
-                fomod_by_file_id[fid] = _fomod_choices_from_collection(choices)
-            elif _ctype == "fomod_selections":
-                fomod_by_file_id[fid] = choices["selections"]
-            elif _ctype == "bain_selections":
-                bain_by_file_id[fid] = choices["selections"]
+    manifest = CollectionManifestIndex(collection_schema)
 
     _prepare_collection_update_policies(
         api, mods, schema_mods, game_domain, _set_status, log, ctl.stop)
 
-    def _sort_key(m):
-        return schema_file_id_to_pos.get(m.file_id, len(schema_mods))
-
     ordered_mods = []
     seen_ids = set()
-    for mod in sorted(mods, key=_sort_key):
+    for mod in sorted(mods, key=manifest.sort_key):
         if mod.file_id and mod.file_id in seen_ids:
             total -= 1
             continue
@@ -790,8 +624,8 @@ def run_collection_install(
     for mod in (*ordered_mods, *(skipped_mods or [])):
         fid = mod.file_id
         if fid and fid not in base_names:
-            base_names[fid] = (schema_file_id_to_logical.get(fid)
-                               or schema_pos_to_name.get(schema_file_id_to_pos.get(fid))
+            base_names[fid] = (manifest.logical_names.get(fid)
+                               or manifest.names_by_priority.get(manifest.priorities.get(fid))
                                or mod.mod_name or f"Nexus file {fid}")
     name_counts = Counter(name.casefold() for name in base_names.values())
     ambiguous_ids = {fid for fid, name in base_names.items()
@@ -869,15 +703,15 @@ def run_collection_install(
             ((_slug or "").strip().lower(), int(mod.file_id or 0)))
         if collection_match and (update_context is None or
                 staging_folder_identity.get(collection_match.lower(), (None, None, None))[2]
-                == _resolved_file_id(mod)):
+                == resolved_file_id(mod)):
             return collection_match
-        _mid = (schema_file_id_to_mod_id.get(mod.file_id, 0)
+        _mid = (manifest.mod_ids.get(mod.file_id, 0)
                 or getattr(mod, "mod_id", 0) or 0)
         _domain = normalise_game_domain(
             getattr(mod, "domain_name", "")
-            or schema_file_id_to_domain.get(mod.file_id, "")
+            or manifest.domains.get(mod.file_id, "")
             or game_domain)
-        resolved_fid = _resolved_file_id(mod)
+        resolved_fid = resolved_file_id(mod)
         if _mid > 0 and (_domain, _mid, resolved_fid) in already_installed_by_ids:
             return already_installed_by_ids[(_domain, _mid, resolved_fid)]
         return already_installed_by_fid.get((_domain, resolved_fid), "")
@@ -890,19 +724,19 @@ def run_collection_install(
         domain, mid, fid = existing
         wanted_domain = normalise_game_domain(
             getattr(mod, "domain_name", "")
-            or schema_file_id_to_domain.get(mod.file_id, "")
+            or manifest.domains.get(mod.file_id, "")
             or game_domain)
-        wanted_mid = (schema_file_id_to_mod_id.get(mod.file_id, 0)
+        wanted_mid = (manifest.mod_ids.get(mod.file_id, 0)
                       or getattr(mod, "mod_id", 0) or 0)
-        if domain != wanted_domain or fid != _resolved_file_id(mod):
+        if domain != wanted_domain or fid != resolved_file_id(mod):
             return True
         return bool(mid and wanted_mid and mid != wanted_mid)
 
     def _name_candidates(mod) -> "list[str]":
         from Utils.mods.names import _suggest_mod_names
-        logical = schema_file_id_to_logical.get(mod.file_id, "") or ""
-        schema_name = schema_pos_to_name.get(
-            schema_file_id_to_pos.get(mod.file_id, -1), "") or ""
+        logical = manifest.logical_names.get(mod.file_id, "") or ""
+        schema_name = manifest.names_by_priority.get(
+            manifest.priorities.get(mod.file_id, -1), "") or ""
         candidates: list[str] = []
         name_sources = (logical, schema_name) if (logical or schema_name) \
             else (mod.mod_name or "",)
@@ -1052,9 +886,9 @@ def run_collection_install(
             from Utils.collections.installed import plan_collection_removal
             wanted = (
                 normalise_game_domain(getattr(mod, "domain_name", "")
-                    or schema_file_id_to_domain.get(mod.file_id, "") or game_domain),
-                schema_file_id_to_mod_id.get(mod.file_id, 0) or getattr(mod, "mod_id", 0),
-                _resolved_file_id(mod))
+                    or manifest.domains.get(mod.file_id, "") or game_domain),
+                manifest.mod_ids.get(mod.file_id, 0) or getattr(mod, "mod_id", 0),
+                resolved_file_id(mod))
             alternatives = [staging_all_names[lower]
                             for lower, identity in staging_folder_identity.items()
                             if identity == wanted and lower != existing_folder.lower()]
@@ -1076,7 +910,7 @@ def run_collection_install(
             _track_collection_mod(existing_folder)
             _record_outcome(mod, "existing", existing_folder)
             if not skip_existing:
-                install_order.append((_sort_key(mod), existing_folder))
+                install_order.append((manifest.sort_key(mod), existing_folder))
             installed += 1
         else:
             _record_outcome(mod, "queued")
@@ -1300,68 +1134,11 @@ def run_collection_install(
         while not _dl_finished.wait(_EMIT_INTERVAL):
             _agg_push()
 
-    def _effective_mod_domain(mod) -> str:
-        """Per-mod domain, then collection.json recovery, then collection."""
-        return (normalise_game_domain(
-                    getattr(mod, "domain_name", "") or "")
-                or normalise_game_domain(
-                    schema_file_id_to_domain.get(mod.file_id, ""))
-                or game_domain)
-
-    def _effective_mod_id(mod) -> int:
-        """Recover a missing GraphQL mod id from collection.json."""
-        return schema_file_id_to_mod_id.get(mod.file_id, 0) or mod.mod_id
-
-    def _build_prebuilt_meta(mod, effective_domain):
-        try:
-            effective_mod_id = _effective_mod_id(mod)
-            pmeta = build_meta_from_download(
-                game_domain=effective_domain, mod_id=effective_mod_id,
-                file_id=_resolved_file_id(mod), archive_name=mod.file_name or "",
-                from_collection=_slug)
-            pmeta.nexus_name = mod.mod_name or ""
-            pmeta.nexus_file_name = getattr(mod, "resolved_nexus_file_name", "") or ""
-            pmeta.author = mod.mod_author or ""
-            pmeta.version = mod.version or ""
-            if getattr(mod, "category_id", 0):
-                pmeta.category_id = mod.category_id
-            if getattr(mod, "category_name", ""):
-                pmeta.category_name = mod.category_name
-            pmeta.file_category = getattr(mod, "resolved_file_category", "") or ""
-            pmeta.collection_source_file_id = int(mod.file_id or 0)
-            pmeta.collection_install_type = schema_file_id_to_install_type.get(
-                mod.file_id, "")
-            # Manifest category name (details.category) - the only source, as
-            # the GraphQL mod list omits categories. Applied when the mod
-            # object itself carries none.
-            _schema_cat = schema_file_id_to_category.get(mod.file_id, "")
-            if _schema_cat and not pmeta.category_name:
-                pmeta.category_name = _schema_cat
-            if schema_file_id_to_install_type.get(mod.file_id, "").lower() == "dinput":
-                pmeta.root_folder = True
-            pmeta.collection_optional = bool(getattr(mod, "optional", False))
-            pmeta.collection_phase = schema_file_id_to_phase.get(mod.file_id, 0)
-            return pmeta
-        except Exception:
-            return None
-
-    def _expected_size(mod) -> int:
-        if _resolved_file_id(mod) != int(mod.file_id or 0):
-            return int(getattr(mod, "size_bytes", 0) or 0)
-        return int(schema_file_id_to_size.get(mod.file_id, 0)
-                   or getattr(mod, "size_bytes", 0) or 0)
-
-    def _expected_md5(mod) -> str:
-        if _resolved_file_id(mod) != int(mod.file_id or 0):
-            return ""
-        return (schema_file_id_to_md5.get(mod.file_id, "")
-                or (getattr(mod, "md5", "") or "").strip().lower())
-
     def _use_prefer_fallback(mod) -> bool:
         candidate = getattr(mod, "_policy_fallback", None)
         if (getattr(mod, "update_policy", "exact") != "prefer"
                 or candidate is None
-                or _resolved_file_id(mod) != int(mod.file_id or 0)):
+                or resolved_file_id(mod) != int(mod.file_id or 0)):
             return False
         _activate_policy_candidate(mod, candidate)
         log(f"Collection policy: '{mod.mod_name}' prefer fallback resolved "
@@ -1371,14 +1148,14 @@ def run_collection_install(
     # ---- link prefetch (stage 1 of the pipeline) ----------------------
     def _cached_archive_for(mod, mod_domain):
         """Return a validated local archive without requesting download links."""
-        _exp_size = _expected_size(mod)
-        resolved_fid = _resolved_file_id(mod)
+        _exp_size = manifest.expected_size(mod)
+        resolved_fid = resolved_file_id(mod)
         for _ext_dir in _automatic_scan_dirs:
-            effective_mod_id = _effective_mod_id(mod)
+            effective_mod_id = manifest.mod_id(mod)
             _ext_found, _ext_complete = _find_cached_archive(
                 _ext_dir, mod.file_name or mod.mod_name or "",
                 _exp_size, effective_mod_id, resolved_fid,
-                expected_md5=_expected_md5(mod), cache_index=_archive_index)
+                expected_md5=manifest.expected_md5(mod), cache_index=_archive_index)
             if _ext_found and _ext_complete:
                 log(f"Collection install: '{mod.mod_name}' found in {_ext_dir} - "
                     "using local copy, skipping download")
@@ -1396,7 +1173,7 @@ def run_collection_install(
             result = None
             if not _col_stop.is_set():
                 try:
-                    domain = _effective_mod_domain(mod)
+                    domain = manifest.mod_domain(mod, game_domain)
                     result = _cached_archive_for(mod, domain)
                     if (result is None and getattr(mod, "_policy_exact_unavailable", False)
                             and _use_prefer_fallback(mod)):
@@ -1408,7 +1185,7 @@ def run_collection_install(
             else:
                 cached.append((mod, result))
         cached.sort(key=lambda item: _install_priority(*item))
-        return cached, order_by_size(missing, _expected_size,
+        return cached, order_by_size(missing, manifest.expected_size,
                                      reverse=_download_order == "largest")
 
     def _fetch_link_one(mod):
@@ -1418,8 +1195,8 @@ def run_collection_install(
         Returns a ``(kind, payload)`` tuple: ("cached", DownloadResult) or
         ("links", links|None). Never raises - a link-fetch failure yields
         ("links", None) and download_file re-fetches (surfacing the error)."""
-        mod_domain = _effective_mod_domain(mod)
-        effective_mod_id = _effective_mod_id(mod)
+        mod_domain = manifest.mod_domain(mod, game_domain)
+        effective_mod_id = manifest.mod_id(mod)
         if _col_stop.is_set():
             return ("links", None)
         cached = _cached_archive_for(mod, mod_domain)
@@ -1433,7 +1210,7 @@ def run_collection_install(
         try:
             links = api.get_download_links(
                 game_domain=mod_domain, mod_id=effective_mod_id,
-                file_id=_resolved_file_id(mod))
+                file_id=resolved_file_id(mod))
         except Exception as exc:
             if _use_prefer_fallback(mod):
                 cached = _cached_archive_for(mod, mod_domain)
@@ -1442,12 +1219,12 @@ def run_collection_install(
                 try:
                     links = api.get_download_links(
                         game_domain=mod_domain, mod_id=effective_mod_id,
-                        file_id=_resolved_file_id(mod))
+                        file_id=resolved_file_id(mod))
                     return ("links", links)
                 except Exception as fallback_exc:
                     exc = fallback_exc
             log(f"Collection install: link prefetch failed for '{mod.mod_name}' "
-                f"(mod_id={effective_mod_id}, file_id={_resolved_file_id(mod)}): {exc} - will "
+                f"(mod_id={effective_mod_id}, file_id={resolved_file_id(mod)}): {exc} - will "
                 "retry the fetch inline")
             links = None
         return ("links", links)
@@ -1461,8 +1238,8 @@ def run_collection_install(
 
     def _download_one_scoped(mod, prefetched=None):
         nonlocal _dl_done
-        mod_domain = _effective_mod_domain(mod)
-        effective_mod_id = _effective_mod_id(mod)
+        mod_domain = manifest.mod_domain(mod, game_domain)
+        effective_mod_id = manifest.mod_id(mod)
         # Expected archive size for cache validation / partial-download detection.
         # The GraphQL mod list omits size_bytes for cross-domain entries (e.g. a
         # Skyrim SE mod referenced by an imported/Enderal collection), so fall
@@ -1470,7 +1247,7 @@ def run_collection_install(
         # this, expected_size_bytes=0 disables the 95%-truncation check and a
         # partially-downloaded archive gets extracted (and fails) instead of being
         # redownloaded.
-        _exp_size = _expected_size(mod)
+        _exp_size = manifest.expected_size(mod)
         if _col_stop.is_set():
             with _dl_lock:
                 _dl_done += 1
@@ -1533,11 +1310,11 @@ def run_collection_install(
                     _network_active.add(mod.file_id)
                 result = downloader.download_file(
                     game_domain=mod_domain, mod_id=effective_mod_id,
-                    file_id=_resolved_file_id(mod),
+                    file_id=resolved_file_id(mod),
                     progress_cb=_progress_cb, cancel=_col_stop,
                     known_file_name=mod.file_name or "",
                     expected_size_bytes=_exp_size,
-                    expected_md5=_expected_md5(mod),
+                    expected_md5=manifest.expected_md5(mod),
                     prefetched_links=_pref_links,
                     cache_index=_archive_index,
                     dest_dir=get_download_cache_dir_for_game(getattr(game, "name", "") or ""))
@@ -1573,7 +1350,7 @@ def run_collection_install(
             _dl_results[mod.file_id] = (result, effective_domain)
             done = _dl_done
         if result and result.success and result.file_path:
-            _archive_index.add(result.file_path, _resolved_file_id(mod))
+            _archive_index.add(result.file_path, resolved_file_id(mod))
         with _install_lock:
             if result and result.success and result.file_path:
                 _akey = str(result.file_path)
@@ -1645,10 +1422,10 @@ def run_collection_install(
             return
 
         archive_path = str(result.file_path)
-        auto_fomod = fomod_by_file_id.get(mod.file_id)
-        auto_bain = bain_by_file_id.get(mod.file_id)
-        replicate_hashes = replicate_by_file_id.get(mod.file_id)
-        _pmeta = _build_prebuilt_meta(mod, effective_domain)
+        auto_fomod = manifest.fomod_choices.get(mod.file_id)
+        auto_bain = manifest.bain_choices.get(mod.file_id)
+        replicate_hashes = manifest.replicate_hashes.get(mod.file_id)
+        _pmeta = manifest.install_metadata(mod, effective_domain, _slug)
         _preferred = preferred_names[mod.file_id]
 
         # One listing supplies the memory estimate, optional FOMOD preflight and
@@ -1675,8 +1452,8 @@ def run_collection_install(
                 progress_fn=_install_progress,
                 fomod_auto_selections=auto_fomod, bain_auto_selections=auto_bain,
                 replicate_hashes=replicate_hashes,
-                fomod_expected_installed_files=fomod_expected_installed_files,
-                fomod_expected_active_files=fomod_expected_active_files,
+                fomod_expected_installed_files=manifest.fomod_expected_installed_files,
+                fomod_expected_active_files=manifest.fomod_expected_active_files,
                 prebuilt_meta=_pmeta, preferred_name=_preferred,
                 skip_index_update=False, overwrite_existing=overwrite_existing,
                 defer_interactive_fomod=(auto_fomod is None and replicate_hashes is None),
@@ -1882,9 +1659,9 @@ def run_collection_install(
     def _manual_url(mod) -> str:
         # Prefer collection.json's source.modId + domainName for cross-domain
         # entries so "Open Download Page" lands on the mod's real Nexus page.
-        _mid = _effective_mod_id(mod)
-        return (f"https://www.nexusmods.com/{_effective_mod_domain(mod)}/mods/{_mid}"
-                f"?tab=files&file_id={_resolved_file_id(mod)}")
+        _mid = manifest.mod_id(mod)
+        return (f"https://www.nexusmods.com/{manifest.mod_domain(mod, game_domain)}/mods/{_mid}"
+                f"?tab=files&file_id={resolved_file_id(mod)}")
 
     # file_id → (real archive filename, size_bytes) from the Nexus files API.
     # The manifest's file_name/logicalFilename is display-quality only (a
@@ -1898,12 +1675,12 @@ def run_collection_install(
         if cached is not None:
             return cached
         real_name, real_size = "", 0
-        _mid = _effective_mod_id(mod)
+        _mid = manifest.mod_id(mod)
         try:
-            if api is not None and _mid and _resolved_file_id(mod):
-                files = api.get_mod_files(_effective_mod_domain(mod), _mid)
+            if api is not None and _mid and resolved_file_id(mod):
+                files = api.get_mod_files(manifest.mod_domain(mod, game_domain), _mid)
                 for f in files.files:
-                    if f.file_id == _resolved_file_id(mod):
+                    if f.file_id == resolved_file_id(mod):
                         fn = (f.file_name or "").strip()
                         if fn and "/" not in fn:
                             real_name = fn
@@ -1912,7 +1689,7 @@ def run_collection_install(
                         break
         except Exception as exc:
             log(f"Manual install: file lookup failed for mod {_mid} "
-                f"file {_resolved_file_id(mod)} - {exc}")
+                f"file {resolved_file_id(mod)} - {exc}")
         _manual_real_file[mod.file_id] = (real_name, real_size)
         return real_name, real_size
 
@@ -1926,13 +1703,13 @@ def run_collection_install(
             if archive.is_symlink() or not archive.is_file():
                 raise ValueError(
                     f"Manual archive for file {mod.file_id} is unavailable")
-            expected_size = _expected_size(mod)
+            expected_size = manifest.expected_size(mod)
             actual_size = archive.stat().st_size
             if (expected_size > 0
                     and abs(actual_size - expected_size) > expected_size * 0.01):
                 raise ValueError(
                     f"Manual archive for file {mod.file_id} has the wrong size")
-            if not _md5_matches(archive, _expected_md5(mod)):
+            if not _md5_matches(archive, manifest.expected_md5(mod)):
                 raise ValueError(
                     f"Manual archive for file {mod.file_id} has the wrong MD5")
             if not _zip_is_intact(archive):
@@ -1940,10 +1717,10 @@ def run_collection_install(
                     f"Manual archive for file {mod.file_id} is incomplete")
             return archive
         scan_dirs = _scan_dirs(include_all=True)
-        _eff_mod_id = _effective_mod_id(mod)
+        _eff_mod_id = manifest.mod_id(mod)
         _real_name, _real_size = _resolve_manual_file(mod)
-        _exp_size = _expected_size(mod) or _real_size
-        _exp_md5 = _expected_md5(mod)
+        _exp_size = manifest.expected_size(mod) or _real_size
+        _exp_md5 = manifest.expected_md5(mod)
         # Match on the real upload's display stem when known - the manifest
         # name may be a mod-page or staging-folder label that shares no stem
         # with the archive the browser actually saves.
@@ -1982,7 +1759,7 @@ def run_collection_install(
                     continue
                 found, is_complete = _find_cached_archive(
                     folder, _match_name,
-                    _exp_size, _eff_mod_id, _resolved_file_id(mod),
+                    _exp_size, _eff_mod_id, resolved_file_id(mod),
                     expected_md5=_exp_md5)
                 if found and is_complete:
                     return found
@@ -2005,21 +1782,21 @@ def run_collection_install(
             cached_results = {mod.file_id: result for mod, result in cached}
             ordered = []
             for _phase, phase_mods in _itertools.groupby(
-                    mods_seq, key=lambda m: schema_file_id_to_phase.get(m.file_id, 0)):
+                    mods_seq, key=lambda m: manifest.phases.get(m.file_id, 0)):
                 ordered.extend(sorted(phase_mods, key=lambda m:
                     (0, *_install_priority(m, cached_results[m.file_id]))
                     if m.file_id in cached_results else (1, 0, 0)))
             mods_seq = ordered
         _current_phase: "int | None" = None
         for i, mod in enumerate(mods_seq):
-            mod_domain = _effective_mod_domain(mod)
+            mod_domain = manifest.mod_domain(mod, game_domain)
             if _col_stop.is_set():
                 with _dl_lock:
                     _dl_done += 1
                 _enqueue_install(mod, None, mod_domain)
                 continue
 
-            _this_phase = schema_file_id_to_phase.get(mod.file_id, 0)
+            _this_phase = manifest.phases.get(mod.file_id, 0)
             if (_current_phase is not None and _this_phase != _current_phase
                     and not download_only):
                 # All earlier-phase installs must land before a later-phase
@@ -2046,8 +1823,8 @@ def run_collection_install(
                 "n_manual": len(mods_seq),
                 "installed_base": installed,
                 "name": mod.mod_name or f"Mod {mod.mod_id}",
-                "size": (_expected_size(mod) or _real_size),
-                "md5": _expected_md5(mod),
+                "size": (manifest.expected_size(mod) or _real_size),
+                "md5": manifest.expected_md5(mod),
                 "file_name": _real_name or mod.file_name or "",
                 "optional": bool(getattr(mod, "optional", False)),
                 "url": _manual_url(mod),
@@ -2081,8 +1858,8 @@ def run_collection_install(
             result = DownloadResult(
                 success=True, file_path=archive, file_name=archive.name,
                 bytes_downloaded=archive.stat().st_size,
-                game_domain=mod_domain, mod_id=_effective_mod_id(mod),
-                file_id=_resolved_file_id(mod))
+                game_domain=mod_domain, mod_id=manifest.mod_id(mod),
+                file_id=resolved_file_id(mod))
             with _dl_lock:
                 _dl_done += 1
             with _install_lock:
@@ -2108,13 +1885,13 @@ def run_collection_install(
                 f"Waiting for manual downloads - {_dl_total} mod(s)…")
         else:
             cb.on_mod_plan([
-                (int(mod.file_id), _expected_size(mod)) for mod in to_download])
+                (int(mod.file_id), manifest.expected_size(mod)) for mod in to_download])
             _set_status(f"Downloading {_dl_total} mod(s)…" if download_only
                         else f"Downloading & installing {_dl_total} mod(s)…")
         _set_progress(_pre_done / total if total else 0.0)
         if not manual_mode:
             _to_download_sorted = order_by_size(
-                to_download, _expected_size, reverse=_download_order == "largest")
+                to_download, manifest.expected_size, reverse=_download_order == "largest")
             if _total_bytes > 0:
                 cb.on_agg_download(_dl_bytes_done, _total_bytes, 0.0)
 
@@ -2128,8 +1905,8 @@ def run_collection_install(
                 log("[collection resources] " + json.dumps({"event": event, **fields}, sort_keys=True))
             resources = InstallResources(
                 ctl.extract_workers, downloads, staging_path, network_snapshot,
-                sum(_expected_size(mod) for mod in to_download),
-                {mod.file_id: max(1, _expected_size(mod)) for mod in to_download},
+                sum(manifest.expected_size(mod) for mod in to_download),
+                {mod.file_id: max(1, manifest.expected_size(mod)) for mod in to_download},
                 on_event=resource_event, on_state=cb.on_extract_state,
                 on_system_stats=cb.on_system_stats, trace=scheduler_trace)
             _ready_budget = min(4 * 1024 ** 3, max(256 * 1024 ** 2,
@@ -2170,14 +1947,14 @@ def run_collection_install(
                             _use_prefer_fallback(pending_mod)
                     if _download_order == "balanced":
                         manual_downloads = sorted(to_download,
-                            key=lambda m: (schema_file_id_to_phase.get(m.file_id, 0),
-                                           schema_file_id_to_arrayidx.get(m.file_id, len(schema_mods))))
+                            key=lambda m: (manifest.phases.get(m.file_id, 0),
+                                           manifest.array_positions.get(m.file_id, len(schema_mods))))
                     else:
                         manual_downloads = order_by_size(
-                            to_download, _expected_size, reverse=_download_order == "largest")
+                            to_download, manifest.expected_size, reverse=_download_order == "largest")
                         if not download_only:
                             manual_downloads.sort(
-                                key=lambda m: schema_file_id_to_phase.get(m.file_id, 0))
+                                key=lambda m: manifest.phases.get(m.file_id, 0))
                     _manual_produce(manual_downloads)
                 else:
                     _aggregate_thread = threading.Thread(
@@ -2188,7 +1965,7 @@ def run_collection_install(
                                       _DL_WORKERS, link_workers=max(4, _DL_WORKERS),
                                       large_workers=2 if _download_order == "balanced" else 0,
                                       strict_order=_download_order != "balanced",
-                                      size_key=_expected_size, stop=_col_stop,
+                                      size_key=manifest.expected_size, stop=_col_stop,
                                       worker_done=downloader.close_worker_session,
                                       trace=(scheduler_trace if scheduler_trace_enabled
                                              else None))
@@ -2215,13 +1992,8 @@ def run_collection_install(
         # download_only extracts nothing, so nothing can be deferred.
         if not download_only:
             _process_deferred(
-                _bain_deferred, _fomod_deferred, game, profile_dir, api,
-                schema_mods, schema_file_id_to_phase, schema_file_id_to_pos,
-                schema_file_id_to_mod_id, schema_file_id_to_install_type,
-                schema_file_id_to_category,
-                preferred_names,
-                fomod_by_file_id, bain_by_file_id, replicate_by_file_id, _install_results,
-                fomod_expected_installed_files, fomod_expected_active_files,
+                _bain_deferred, _fomod_deferred, game, profile_dir,
+                manifest, preferred_names, _install_results,
                 _install_counters, _record_catalogued, _install_lock,
                 _archive_use_count,
                 _external_archive_paths, _col_stop, _slug, overwrite_existing,
@@ -2253,9 +2025,9 @@ def run_collection_install(
 
     # build install_order from parallel results
     for mod in to_download:
-        sort_key = _sort_key(mod)
+        sort_key = manifest.sort_key(mod)
         folder = (_install_results.get(mod.file_id)
-                  or schema_pos_to_name.get(sort_key) or mod.mod_name)
+                  or manifest.names_by_priority.get(sort_key) or mod.mod_name)
         if mod.file_id in _install_results:
             install_order.append((sort_key, folder))
 
@@ -2479,7 +2251,7 @@ def run_collection_install(
     if modlist_path.is_file() and not _col_pause.is_set():
         try:
             _apply_schema_disabled_mods(
-                modlist_path, collection_schema, schema_file_id_to_pos,
+                modlist_path, collection_schema, manifest.priorities,
                 install_order, log, preinstalled_order=preinstalled_order,
                 preserve_names={e.name.casefold() for e in (
                     _append_pre_existing if _is_append_run else
@@ -2643,49 +2415,13 @@ def run_collection_install(
 # Deferred BAIN/FOMOD (extracted from _run_install 3508-3735 for readability).
 # ---------------------------------------------------------------------------
 def _process_deferred(
-        _bain_deferred, _fomod_deferred, game, profile_dir, api,
-        schema_mods, schema_file_id_to_phase, schema_file_id_to_pos,
-        schema_file_id_to_mod_id, schema_file_id_to_install_type,
-        schema_file_id_to_category,
-        preferred_names,
-        fomod_by_file_id, bain_by_file_id, replicate_by_file_id, _install_results,
-        fomod_expected_installed_files, fomod_expected_active_files,
+        _bain_deferred, _fomod_deferred, game, profile_dir,
+        manifest, preferred_names, _install_results,
         _install_counters, _record_catalogued, _install_lock,
         _archive_use_count,
         _external_archive_paths, _col_stop, _slug, overwrite_existing,
         _write_preliminary_plugins_txt, _maybe_delete_archive, cb, log, _set_status,
         track_mod=None):
-    from Nexus.nexus_meta import build_meta_from_download
-
-    def _mk_meta_and_name(mod, domain):
-        try:
-            _mid = schema_file_id_to_mod_id.get(mod.file_id, 0) or mod.mod_id
-            pmeta = build_meta_from_download(
-                game_domain=domain, mod_id=_mid, file_id=_resolved_file_id(mod),
-                archive_name=mod.file_name or "", from_collection=_slug)
-            pmeta.nexus_name = mod.mod_name or ""
-            pmeta.nexus_file_name = getattr(mod, "resolved_nexus_file_name", "") or ""
-            pmeta.author = mod.mod_author or ""
-            pmeta.version = mod.version or ""
-            if getattr(mod, "category_id", 0):
-                pmeta.category_id = mod.category_id
-            if getattr(mod, "category_name", ""):
-                pmeta.category_name = mod.category_name
-            pmeta.file_category = getattr(mod, "resolved_file_category", "") or ""
-            pmeta.collection_source_file_id = int(mod.file_id or 0)
-            pmeta.collection_install_type = schema_file_id_to_install_type.get(
-                mod.file_id, "")
-            _schema_cat = schema_file_id_to_category.get(mod.file_id, "")
-            if _schema_cat and not pmeta.category_name:
-                pmeta.category_name = _schema_cat
-            if schema_file_id_to_install_type.get(mod.file_id, "").lower() == "dinput":
-                pmeta.root_folder = True
-            pmeta.collection_optional = bool(getattr(mod, "optional", False))
-            pmeta.collection_phase = schema_file_id_to_phase.get(mod.file_id, 0)
-        except Exception:
-            pmeta = None
-        return pmeta, preferred_names[mod.file_id]
-
     def _record(mod, folder):
         if folder and track_mod is not None:
             track_mod(folder)
@@ -2704,23 +2440,24 @@ def _process_deferred(
     # Deferred BAIN first (before FOMODs).
     if _bain_deferred and not _col_stop.is_set():
         _bain_deferred.sort(key=lambda t: (
-            schema_file_id_to_phase.get(t[0].file_id, 0),
-            schema_file_id_to_pos.get(t[0].file_id, len(schema_mods))))
+            manifest.phases.get(t[0].file_id, 0),
+            manifest.sort_key(t[0])))
         log(f"Installing {len(_bain_deferred)} deferred BAIN mod(s)…")
         _set_status(f"Installing {len(_bain_deferred)} deferred BAIN mod(s)…")
         for _mod, _result, _domain in _bain_deferred:
             if _col_stop.is_set():
                 break
             _archive = str(_result.file_path)
-            _pmeta, _pref = _mk_meta_and_name(_mod, _domain)
+            _pmeta = manifest.install_metadata(_mod, _domain, _slug)
+            _pref = preferred_names[_mod.file_id]
             cb.on_extract_add(_mod.file_id, _pref or (_mod.mod_name or ""))
             try:
                 _folder = install_collection_archive(
                     _archive, game, profile_dir, log_fn=log,
                     progress_fn=lambda d, t, p=None, _f=_mod.file_id:
                         cb.on_extract_update(_f, int(d), int(t)),
-                    bain_auto_selections=bain_by_file_id.get(_mod.file_id),
-                    replicate_hashes=replicate_by_file_id.get(_mod.file_id),
+                    bain_auto_selections=manifest.bain_choices.get(_mod.file_id),
+                    replicate_hashes=manifest.replicate_hashes.get(_mod.file_id),
                     prebuilt_meta=_pmeta, preferred_name=_pref,
                     skip_index_update=False, overwrite_existing=overwrite_existing,
                     resolve_bain=cb.resolve_bain, resolve_layout=cb.resolve_layout, resolve_choice=cb.resolve_choice,
@@ -2740,11 +2477,11 @@ def _process_deferred(
     if _fomod_deferred and not _col_stop.is_set():
         _write_preliminary_plugins_txt("pre-FOMOD")
         _fomod_deferred.sort(key=lambda t: (
-            schema_file_id_to_phase.get(t[0].file_id, 0),
-            schema_file_id_to_pos.get(t[0].file_id, len(schema_mods))))
+            manifest.phases.get(t[0].file_id, 0),
+            manifest.sort_key(t[0])))
         _phase_counts: dict[int, int] = {}
         for _t in _fomod_deferred:
-            _ph = schema_file_id_to_phase.get(_t[0].file_id, 0)
+            _ph = manifest.phases.get(_t[0].file_id, 0)
             _phase_counts[_ph] = _phase_counts.get(_ph, 0) + 1
         _phase_summary = ", ".join(
             f"phase {p}: {_phase_counts[p]}" for p in sorted(_phase_counts))
@@ -2754,23 +2491,24 @@ def _process_deferred(
         for _mod, _result, _domain in _fomod_deferred:
             if _col_stop.is_set():
                 break
-            _this_phase = schema_file_id_to_phase.get(_mod.file_id, 0)
+            _this_phase = manifest.phases.get(_mod.file_id, 0)
             if _current_phase is not None and _this_phase != _current_phase:
                 _write_preliminary_plugins_txt(f"phase {_current_phase} → {_this_phase}")
             _current_phase = _this_phase
             _archive = str(_result.file_path)
-            _pmeta, _pref = _mk_meta_and_name(_mod, _domain)
+            _pmeta = manifest.install_metadata(_mod, _domain, _slug)
+            _pref = preferred_names[_mod.file_id]
             cb.on_extract_add(_mod.file_id, _pref or (_mod.mod_name or ""))
             try:
                 _folder = install_collection_archive(
                     _archive, game, profile_dir, log_fn=log,
                     progress_fn=lambda d, t, p=None, _f=_mod.file_id:
                         cb.on_extract_update(_f, int(d), int(t)),
-                    fomod_auto_selections=fomod_by_file_id.get(_mod.file_id),
-                    replicate_hashes=replicate_by_file_id.get(_mod.file_id),
-                    fomod_expected_installed_files=fomod_expected_installed_files,
-                    fomod_expected_active_files=fomod_expected_active_files,
-                    bain_auto_selections=bain_by_file_id.get(_mod.file_id),
+                    fomod_auto_selections=manifest.fomod_choices.get(_mod.file_id),
+                    replicate_hashes=manifest.replicate_hashes.get(_mod.file_id),
+                    fomod_expected_installed_files=manifest.fomod_expected_installed_files,
+                    fomod_expected_active_files=manifest.fomod_expected_active_files,
+                    bain_auto_selections=manifest.bain_choices.get(_mod.file_id),
                     prebuilt_meta=_pmeta, preferred_name=_pref,
                     skip_index_update=False, overwrite_existing=overwrite_existing,
                     resolve_fomod=cb.resolve_fomod, resolve_bain=cb.resolve_bain,

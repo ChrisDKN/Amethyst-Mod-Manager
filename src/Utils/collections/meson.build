@@ -5,6 +5,7 @@ py.install_sources(
   'export.py',
   'ini_tweaks.py',
   'install.py',
+  'install_manifest.py',
   'installed.py',
   'ownership.py',
   'manifest.py',
