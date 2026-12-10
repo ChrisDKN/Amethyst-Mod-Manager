@@ -53,13 +53,13 @@ class ConnectionsSettingsMixin:
         self._nexus_membership_info = self._connection_label(grid, self.tr("Membership"))
         self._nexus_limits_info = self._connection_label(grid, self.tr("API requests remaining"))
         self._nexus_connect_button = self._action_row(
-            grid, self.tr("Login via SSO"), self._window._nexus_login_sso)
+            grid, self.tr("Login via SSO"), self._window._nexus_connection.login)
         self._nexus_copy_button = self._action_row(
-            grid, self.tr("Copy login link"), self._window._nexus_copy_login_link)
+            grid, self.tr("Copy login link"), self._window._nexus_connection.copy_login_link)
         self._nexus_code_button = self._action_row(
-            grid, self.tr("Paste login code…"), self._window._nexus_paste_code)
+            grid, self.tr("Paste login code…"), self._window._nexus_connection.paste_code)
         self._nexus_clear_button = self._action_row(
-            grid, self.tr("Clear credentials"), self._window._nexus_clear_credentials)
+            grid, self.tr("Clear credentials"), self._window._nexus_connection.clear_credentials)
         self._action_row(grid, self.tr("Nexus link forwarding…"),
                          self._window._nexus_link_forwarding)
         self._finish_section(grid, buttons_per_row=3)
@@ -88,10 +88,7 @@ class ConnectionsSettingsMixin:
         self._nexus_connection_timer.setInterval(3000)
         self._nexus_connection_timer.timeout.connect(self._refresh_nexus_connection)
         self._nexus_connection_timer.start()
-        for name in ("_oauth_event", "_nexus_validated", "_nexus_api_initialized"):
-            signal = getattr(self._window, name, None)
-            if signal is not None:
-                signal.connect(self._refresh_nexus_connection)
+        self._window._nexus_connection.status_changed.connect(self._refresh_nexus_connection)
         self._refresh_nexus_connection()
         for section in self._connection_jobs:
             self._start_connection_work(section, "load")
@@ -294,21 +291,20 @@ class ConnectionsSettingsMixin:
     def _refresh_nexus_connection(self, *_):
         if self._done:
             return
-        api = getattr(self._window, "_nexus_api", None)
+        connection = self._window._nexus_connection
+        api = connection.api
         user = getattr(api, "_cached_user", None)
-        oauth = getattr(self._window, "_oauth_client", None)
-        running = (getattr(self._window, "_nexus_login_starting", False)
-                   or oauth is not None and oauth.is_running)
-        clearing = getattr(self._window, "_nexus_credentials_clearing", False)
+        running = connection.login_running
+        clearing = connection.clearing
         if clearing:
             account = self.tr("Clearing credentials…")
-        elif getattr(self._window, "_nexus_validation_error", ""):
+        elif connection.validation_error:
             account = self.tr("Could not verify the saved login. Check your connection or sign in again.")
         elif user is not None:
             account = user.name
         elif running:
             account = self.tr("Waiting for browser login…")
-        elif api is not None or getattr(self._window, "_nexus_api_init_running", False):
+        elif api is not None or connection.restoring:
             account = self.tr("Checking saved login…")
         else:
             account = self.tr("Not connected.")

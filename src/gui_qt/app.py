@@ -341,11 +341,6 @@ class MainWindow(QMainWindow, PluginPanelControls):
     _proton_done = Signal(str, bool)           # (title, success)
     _nif_archive_ready = Signal(int, object, object)  # gen, bytes|None, context
     _downloads_nexus_ready = Signal(object, object, object)
-    # Nexus validate() worker → UI thread (username or None).
-    _nexus_validated = Signal(object)          # (username str | None)
-    # Saved-login initialization worker → UI thread (result dict). Importing
-    # OAuth/keyring support probes DBus and must not hold up the first paint.
-    _nexus_api_initialized = Signal(object)
     # LOOT Sort Plugins worker → UI thread (SortResult | None on error).
     _sort_plugins_ready = Signal(object)
     # LOOT record-overlap worker → UI thread: (target plugin name,
@@ -367,9 +362,6 @@ class MainWindow(QMainWindow, PluginPanelControls):
     _requirements_saved = Signal(object)
     # Filter-data disk scan worker → UI thread (gen, payload dict | None).
     _filter_data_ready = Signal(int, object)
-    # Nexus OAuth client (background thread) → UI thread.
-    # (kind, payload): kind in {"token","error","status"}.
-    _oauth_event = Signal(str, object)
     # Check-for-updates worker → UI thread ((updates, missing) | None on error).
     _updates_ready = Signal(object)
     # App self-update check worker → UI thread
@@ -561,6 +553,14 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._downloads_nexus_ready.connect(self._on_downloads_nexus_ready)
         self._downloads_nexus_job = None
         self._archive_actions = None
+        from gui_qt.nexus.connection import NexusConnection
+        self._nexus_galleries = None
+        self._nexus_connection = NexusConnection(
+            self, notify=self._notify, log=self._append_log, startup_timing=startup_timing)
+        self._nexus_connection.api_changed.connect(self._on_nexus_api_changed)
+        self._nexus_connection.username_changed.connect(self._on_nexus_username_changed)
+        self._nexus_connection.link_ready.connect(self._process_nxm_link)
+        self._nexus_connection.signed_in.connect(self._on_nexus_signed_in)
         from gui_qt.runtime.worker import LatestWorker
         self._nif_archive_jobs = LatestWorker("nif-archive-read")
         self._nif_open_gen = 0
@@ -883,23 +883,6 @@ class MainWindow(QMainWindow, PluginPanelControls):
         from gui_qt.runtime.shortcuts import register_shortcuts
         register_shortcuts(self)
 
-        # Connect to Nexus (if logged in) so the footer can show the username +
-        # rate limits; validate runs on a worker so startup isn't blocked.  The
-        # saved-session worker itself is held until the populated window is
-        # revealed: importing OAuth/keyring/HTTP modules off-thread can still
-        # contend for the GIL with Qt's first layout and paint callbacks.
-        self._nexus_api = None
-        self._nexus_galleries = None
-        self._nexus_api_init_running = False
-        self._nexus_api_init_deferred = True
-        self._nexus_api_initialized.connect(self._on_nexus_api_initialized)
-        self._nexus_validated.connect(self._on_nexus_validated)
-        # Live OAuth login client while a browser login is in flight (kept so the
-        # "Paste login code" fallback can feed its session). None when idle.
-        self._oauth_client = None
-        self._nexus_auth_url = ""
-        self._nexus_copy_link_pending = False
-        self._oauth_event.connect(self._on_oauth_event)
         # Check-for-updates: re-entrancy guard + worker→UI signal.
         self._updates_running = False
         self._updates_ready.connect(self._on_updates_ready)
@@ -979,7 +962,6 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # NXM protocol handling: the IPC callback fires on a worker thread, so
         # it emits _nxm_received to hop onto the UI thread. Process a --nxm URL
         # passed on our own command line once the window has finished building.
-        self._nxm_install_queue: list = []
         self._nxm_received.connect(self._receive_nxm)
         self._wabbajack_link_resolved.connect(self._on_wabbajack_link_resolved)
         self._resumable_download_done.connect(self._on_resumable_download_done)
@@ -1071,10 +1053,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # short grace period so it can never hang on screen.
         if self._splash is not None:
             QTimer.singleShot(4000, self._dismiss_splash)
-        elif self._nexus_api_init_deferred:
+        elif self._nexus_connection.restore_deferred:
             # A failed/disabled splash has no reveal callback to launch this.
             self._queue_startup_deferred(
-                "Start saved Nexus-login worker", self._start_nexus_api_init)
+                "Start saved Nexus-login worker", self._nexus_connection.start_saved_login)
         if startup_timing is not None:
             startup_timing.record(
                 "Register shortcuts and deferred services",
@@ -1186,12 +1168,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     category="UI wait")
             timing.record("Reveal window and dismiss splash",
                           phase_started=phase_started, category="UI")
-        if getattr(self, "_nexus_api_init_deferred", False):
+        if self._nexus_connection.restore_deferred:
             # Start on the following turn so OAuth/keyring imports cannot
             # compete with the native events that make the window visible.
             self._queue_startup_deferred(
                 "Start saved Nexus-login worker after reveal",
-                self._start_nexus_api_init,
+                self._nexus_connection.start_saved_login,
                 wait_label="Settle first visible window events")
 
     def _start_gl_probe(self):
@@ -2420,12 +2402,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if not domains:
             self._notify(self.tr("The selected game has no Nexus Mods domain."), "warning")
             return
-        if getattr(self, "_nexus_api_init_deferred", False):
-            self._start_nexus_api_init()
+        if self._nexus_connection.restore_deferred:
+            self._nexus_connection.start_saved_login()
         api = getattr(self, "_nexus_api", None)
         if api is None:
             message = (self.tr("Nexus login is still loading. Please try again shortly.")
-                       if getattr(self, "_nexus_api_init_running", False)
+                       if self._nexus_connection.restoring
                        else self.tr("Sign in to Nexus Mods to look up this archive."))
             self._notify(message, "warning")
             return
@@ -4116,145 +4098,29 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # handlers synced on a previous run but their images never fetched).
         QTimer.singleShot(0, page, self._download_custom_game_images)
 
-    @staticmethod
-    def _load_saved_nexus_api() -> dict:
-        """Worker-safe saved-login load; never touches Qt widgets."""
-        from Nexus.session import load_saved_nexus_api
-        return load_saved_nexus_api()
-
-    def _start_nexus_api_init(self):
-        """Restore the optional saved Nexus session without blocking paint."""
-        self._nexus_api_init_deferred = False
-        if (getattr(self, "_nexus_credentials_clearing", False)
-                or getattr(self, "_nexus_api", None) is not None
-                or getattr(self, "_nexus_api_init_running", False)):
-            return
-        self._nexus_api_init_running = True
-        self._nexus_api_reload_pending = False
-        generation = getattr(self, "_nexus_auth_generation", 0)
-        import threading
-
-        def _worker():
-            started = _startup_time.perf_counter()
-            try:
-                result = self._load_saved_nexus_api()
-            except Exception as exc:
-                result = {"api": None, "error": str(exc), "revoked": False}
-            timing = getattr(self, "_startup_timing", None)
-            if timing is not None and timing.active:
-                timing.record(
-                    "Restore optional saved Nexus session",
-                    phase_started=started, lane="Nexus login",
-                    category="services")
-            from gui_qt.runtime.safe_emit import safe_emit
-            result["generation"] = generation
-            safe_emit(self._nexus_api_initialized, result)
-
-        threading.Thread(
-            target=_worker, daemon=True, name="nexus-login-init").start()
-
-    def _apply_nexus_api_result(self, result: dict):
-        result = result or {}
-        if (getattr(self, "_nexus_credentials_clearing", False)
-                or result.get("generation", getattr(self, "_nexus_auth_generation", 0))
-                != getattr(self, "_nexus_auth_generation", 0)):
-            return None
-        error = str((result or {}).get("error") or "")
-        revoked = bool((result or {}).get("revoked"))
-        if error:
-            self._append_log(f"[nexus] api init failed: {error}")
-        if revoked:
-            self._append_log(
-                "[nexus] cleared expired login - please log in again")
-            self._notify(
-                self.tr("Your Nexus session expired - please log in again "
-                        "(Nexus ▸ Login to Nexus)."),
-                "warning",
-            )
-        api = (result or {}).get("api")
-        if api is None:
-            return None
-        # A user-triggered synchronous load may have won the race while the
-        # startup worker was finishing. Keep the already-shared instance.
-        if self._nexus_api is None:
-            self._nexus_api = api
-            if self._nexus_galleries is not None:
-                self._nexus_galleries.set_api(api)
-            self._start_nexus_validation(api)
-        return self._nexus_api
-
-    def _on_nexus_api_initialized(self, result):
-        """UI thread: adopt the saved session built by the startup worker."""
-        result = result or {}
-        self._nexus_api_init_running = False
-        if (result.get("generation", 0) != getattr(self, "_nexus_auth_generation", 0)
-                or getattr(self, "_nexus_api_reload_pending", False)):
-            self._start_nexus_api_init()
-            return
-        self._apply_nexus_api_result(result or {})
-        # A browser may have launched this instance with an nxm:// URL while
-        # the saved-login worker was still restoring credentials. Resume those
-        # links now rather than incorrectly reporting that the user is logged out.
-        pending, self._nxm_install_queue = self._nxm_install_queue, []
-        for url in pending:
-            self._process_nxm_link(url)
+    @property
+    def _nexus_api(self):
+        connection = getattr(self, "_nexus_connection", None)
+        return connection.api if connection is not None else None
 
     def _ensure_nexus_api(self):
-        """Synchronously build the shared API for an explicit user action.
+        return self._nexus_connection.ensure_api()
 
-        Normal startup uses :meth:`_start_nexus_api_init`; this fallback keeps
-        existing callers simple after that short worker has completed.
-        """
-        if getattr(self, "_nexus_credentials_clearing", False):
-            return None
-        if getattr(self, "_nexus_api", None) is not None:
-            return self._nexus_api
-        if getattr(self, "_nexus_api_init_running", False):
-            return None
-        self._nexus_api_init_deferred = False
-        return self._apply_nexus_api_result(self._load_saved_nexus_api())
+    def _on_nexus_api_changed(self, api):
+        if api is self._nexus_api and self._nexus_galleries is not None:
+            self._nexus_galleries.set_api(api)
 
-    def _start_nexus_validation(self, api):
-        """Validate a restored login on a worker and report through Qt."""
-        import threading
-        self._nexus_validation_error = ""
-
-        def _worker():
-            result = {"name": None, "error": "", "api": api}
-            try:
-                user = api.validate()
-                result["name"] = user.name
-                # Record premium status so the collection-install premium gate
-                # has a last-known fallback if its own validate() errors (GH#278).
-                try:
-                    from Utils.ui.config import save_nexus_last_premium
-                    save_nexus_last_premium(
-                        bool(getattr(user, "is_premium", False)))
-                except Exception:
-                    pass
-            except Exception as exc:
-                result["error"] = str(exc)
-            self._nexus_validated.emit(result)
-
-        threading.Thread(
-            target=_worker, daemon=True, name="nexus-validate").start()
-
-    def _on_nexus_validated(self, result):
-        """Worker reported the validated username (or an error)."""
-        if isinstance(result, dict):
-            if "api" in result and result["api"] is not self._nexus_api:
-                return
-            name = result.get("name")
-            error = result.get("error")
-        else:  # compatibility with a queued signal from pre-refactor code
-            name, error = result, ""
-        self._nexus_validation_error = error
-        if error:
-            self._append_log(f"[nexus] validate failed: {error}")
-        if name:
-            self._append_log(f"[nexus] logged in as {name}")
+    def _on_nexus_username_changed(self, name):
         if hasattr(self, "_nexus_footer"):
             self._nexus_footer.set_username(name)
+
+    def _on_nexus_signed_in(self):
+        view = getattr(self, "_onboarding_view", None)
+        if view is not None:
+            try:
+                view.on_logged_in()
+            except Exception:
+                pass
 
     def _show_reporting_notice(self):
         from Utils.ui.config import load_reporting_notice_seen, save_crash_reporting
@@ -4300,7 +4166,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             "configure": self._on_add_game_configure,
         }
         view = OnboardingView(
-            on_login=self._nexus_login_sso,
+            on_login=self._nexus_connection.login,
             on_add_game=self._open_add_game_tab,
             on_done=self._finish_onboarding,
             already_logged_in=self._ensure_nexus_api() is not None,
@@ -5533,11 +5399,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # Normal launches defer optional saved-session restoration until after
         # first paint. A browser link cannot wait for that visual milestone:
         # start the worker now and retain the URL until credentials are ready.
-        if getattr(self, "_nexus_api_init_deferred", False):
-            self._start_nexus_api_init()
-        if getattr(self, "_nexus_api_init_running", False):
-            if nxm_url not in self._nxm_install_queue:
-                self._nxm_install_queue.append(nxm_url)
+        if self._nexus_connection.defer_link(nxm_url):
             nxm_log("NXM link waiting for saved Nexus login initialization")
             return
         api = self._ensure_nexus_api()
@@ -5727,11 +5589,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         except ValueError as exc:
             self._notify(str(exc), "warning")
             return
-        if getattr(self, "_nexus_api_init_deferred", False):
-            self._start_nexus_api_init()
-        if getattr(self, "_nexus_api_init_running", False):
-            if url not in self._nxm_install_queue:
-                self._nxm_install_queue.append(url)
+        if self._nexus_connection.defer_link(url):
             return
         api = self._ensure_nexus_api()
         if api is None:
@@ -5740,7 +5598,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             return
         token = getattr(self, "_wabbajack_link_token", 0) + 1
         self._wabbajack_link_token = token
-        generation = getattr(self, "_nexus_auth_generation", 0)
+        generation = self._nexus_connection.generation
         self._append_log(f"[wabbajack] resolving Nexus collection {link.slug}, "
                          f"revision {link.revision or 'latest'}")
         signal = self._wabbajack_link_resolved
@@ -5759,7 +5617,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
     def _on_wabbajack_link_resolved(self, result, game_name=None):
         if (result["token"] != getattr(self, "_wabbajack_link_token", 0)
-                or result["generation"] != getattr(self, "_nexus_auth_generation", 0)):
+                or result["generation"] != self._nexus_connection.generation):
             return
         if result.get("error"):
             self._notify(result["error"], "warning")
@@ -8863,155 +8721,6 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._notify(
                 self.tr("Manifest download failed: {0}").format(first), "warning")
 
-    # ---- Nexus login (header menu ▸ Login to Nexus) ------------------------
-    # Thin wiring over the toolkit-neutral OAuth/NXM backend in src/Nexus/,
-    # mirroring the Tk gui/nexus_settings_dialog.py. The OAuth client fires its
-    # callbacks from a background thread, so they only emit `_oauth_event`
-    # (queued → UI thread) and never touch widgets directly.
-
-    def _nexus_login_sso(self):
-        """Start the browser OAuth flow. Keeps the client on self so the
-        'Paste login code' fallback can complete the same session."""
-        self._nexus_start_sso(copy_link=False)
-
-    def _nexus_copy_login_link(self):
-        """Copy the active OAuth URL, starting a session when necessary."""
-        self._nexus_start_sso(copy_link=True)
-
-    def _nexus_copy_auth_url(self):
-        url = getattr(self, "_nexus_auth_url", "")
-        if not url:
-            return False
-        try:
-            QApplication.clipboard().setText(url)
-        except Exception:
-            self._notify(self.tr("Could not copy the Nexus login link."), "error")
-            return False
-        self._notify(self.tr(
-            "Nexus login link copied. Paste it into your browser."), "info")
-        return True
-
-    def _nexus_start_sso(self, *, copy_link: bool):
-        if getattr(self, "_nexus_credentials_clearing", False):
-            return
-        if (getattr(self, "_nexus_login_starting", False)
-                or self._oauth_client is not None and self._oauth_client.is_running):
-            if copy_link:
-                if not self._nexus_copy_auth_url():
-                    self._nexus_copy_link_pending = True
-                    self._notify(self.tr("Preparing Nexus login link…"), "info")
-                return
-            self._notify(self.tr("A Nexus login is already in progress."), "info")
-            return
-        import threading
-        if not hasattr(self, "_nexus_auth_lock"):
-            self._nexus_auth_lock = threading.Lock()
-        lock = self._nexus_auth_lock
-        self._nexus_auth_url = ""
-        self._nexus_copy_link_pending = copy_link
-        self._nexus_login_starting = True
-        self._nexus_validation_error = ""
-        self._nexus_auth_generation = getattr(self, "_nexus_auth_generation", 0) + 1
-        generation = self._nexus_auth_generation
-        from gui_qt.runtime.safe_emit import safe_emit
-
-        def event(kind, value):
-            safe_emit(self._oauth_event, kind, {"generation": generation, "value": value})
-
-        def worker():
-            try:
-                from Nexus.nexus_oauth import NexusOAuthClient, CLIENT_ID
-                if not CLIENT_ID:
-                    event("error", "Nexus login is unavailable in this build.")
-                    return
-                client = NexusOAuthClient(
-                    on_token=lambda t: event("token", t),
-                    on_error=lambda m: event("error", m),
-                    on_status=lambda m: event("status", m),
-                    on_authorization_url=lambda url: event("authorization_url", url))
-                with lock:
-                    if generation != self._nexus_auth_generation:
-                        return
-                    event("client", client)
-                    client.start()
-                event("started", None)
-            except Exception:
-                event("error", "Could not start Nexus login. Please try again.")
-
-        threading.Thread(target=worker, daemon=True, name="nexus-login-start").start()
-        if copy_link:
-            self._notify(self.tr("Preparing Nexus login link…"), "info")
-        else:
-            self._notify(self.tr("Opening browser to log in to Nexus Mods…"), "info")
-
-    def _nexus_paste_code(self):
-        """Fallback when the localhost redirect was blocked: paste the Base64
-        code from the Nexus 'Having issues?' page into the live login session."""
-        if self._oauth_client is None or not self._oauth_client.is_running:
-            self._notify(self.tr("Start 'Login via SSO' first, then paste the code."),
-                         "warning")
-            return
-        def _pasted(blob):
-            if not blob or not blob.strip():
-                return
-            if self._oauth_client is None or not self._oauth_client.is_running:
-                self._notify(self.tr("The login session has ended - start "
-                             "'Login via SSO' again."), "warning")
-                return
-            ok2, msg = self._oauth_client.submit_manual_code(blob)
-            self._notify(msg, "info" if ok2 else "warning")
-
-        from gui_qt.dialogs.text_input import TextInputOverlay
-        TextInputOverlay.show_over(
-            self, "Paste Nexus login code",
-            "Paste the code from the Nexus 'Having issues?' page:", _pasted,
-            ok_label=self.tr("Submit"))
-
-    def _nexus_clear_credentials(self):
-        """Forget the saved OAuth tokens + legacy API key."""
-        if getattr(self, "_nexus_credentials_clearing", False):
-            return
-        self._nexus_credentials_clearing = True
-        self._nexus_login_starting = False
-        self._nexus_auth_url = ""
-        self._nexus_copy_link_pending = False
-        self._nexus_validation_error = ""
-        self._nexus_auth_generation = getattr(self, "_nexus_auth_generation", 0) + 1
-        generation = self._nexus_auth_generation
-        client, self._oauth_client = self._oauth_client, None
-        self._nexus_api = None
-        if self._nexus_galleries is not None:
-            self._nexus_galleries.set_api(None)
-        if hasattr(self, "_nexus_footer"):
-            self._nexus_footer.set_username(None)
-        import threading
-        from gui_qt.runtime.safe_emit import safe_emit
-        if not hasattr(self, "_nexus_auth_lock"):
-            self._nexus_auth_lock = threading.Lock()
-        lock = self._nexus_auth_lock
-
-        def worker():
-            error = False
-            try:
-                from Nexus.nexus_oauth import clear_oauth_tokens
-                from Nexus.nexus_api import clear_api_key
-                with lock:
-                    if client is not None:
-                        try:
-                            client.cancel()
-                        except Exception:
-                            pass
-                    for clear in (clear_api_key, clear_oauth_tokens):
-                        try:
-                            clear()
-                        except Exception:
-                            error = True
-            except Exception:
-                error = True
-            safe_emit(self._oauth_event, "cleared", {"generation": generation, "value": error})
-
-        threading.Thread(target=worker, daemon=True, name="nexus-credentials-clear").start()
-
     def _nxm_menu_label(self) -> str:
         """Label for the NXM toggle, reflecting the handler's state at build
         time (the menu is built once at startup)."""
@@ -9042,78 +8751,6 @@ class MainWindow(QMainWindow, PluginPanelControls):
     def _nexus_link_forwarding(self):
         from gui_qt.nexus.nxm_routing_overlay import NxmRoutingOverlay
         NxmRoutingOverlay(self)
-
-    def _on_oauth_event(self, kind: str, payload):
-        """OAuth client callbacks marshalled onto the UI thread."""
-        if isinstance(payload, dict) and "generation" in payload:
-            if payload["generation"] != getattr(self, "_nexus_auth_generation", 0):
-                if kind == "client":
-                    import threading
-                    client = payload["value"]
-                    lock = self._nexus_auth_lock
-
-                    def cancel():
-                        with lock:
-                            client.cancel()
-
-                    threading.Thread(target=cancel, daemon=True, name="nexus-login-cancel").start()
-                return
-            payload = payload["value"]
-        if kind == "client":
-            self._oauth_client = payload
-            return
-        if kind == "authorization_url":
-            self._nexus_auth_url = payload
-            if self._nexus_copy_link_pending:
-                self._nexus_copy_link_pending = False
-                self._nexus_copy_auth_url()
-            return
-        if kind == "started":
-            self._nexus_login_starting = False
-            return
-        if kind == "cleared":
-            self._nexus_credentials_clearing = False
-            if payload:
-                self._notify(self.tr("Could not clear Nexus credentials. Please try again."), "error")
-            else:
-                self._notify(self.tr("Nexus credentials cleared."), "warning")
-                self._append_log("[nexus] credentials cleared")
-            return
-        if kind == "status":
-            self._append_log(f"[nexus] {payload}")
-        elif kind == "error":
-            self._nexus_login_starting = False
-            self._oauth_client = None
-            self._nexus_auth_url = ""
-            self._nexus_copy_link_pending = False
-            self._notify(self.tr("Nexus login failed: {0}").format(payload), "error")
-        elif kind == "token":
-            self._nexus_login_starting = False
-            # Tokens are already persisted by the client before this fires.
-            self._oauth_client = None
-            self._nexus_auth_url = ""
-            self._nexus_copy_link_pending = False
-            self._nexus_api = None
-            if self._nexus_galleries is not None:
-                self._nexus_galleries.set_api(None)
-            self._nexus_api_reload_pending = True
-            self._start_nexus_api_init()
-            self._notify(self.tr("Logged in to Nexus Mods."), "info")
-            self._append_log("[nexus] OAuth login complete")
-            # If onboarding is open, update its Nexus page (Skip → Next).
-            ov = getattr(self, "_onboarding_view", None)
-            if ov is not None:
-                try:
-                    ov.on_logged_in()
-                except Exception:
-                    pass
-
-    # ---- Check for updates -------------------------------------------------
-    # Reuses the toolkit-neutral Nexus.nexus_update_checker.check_for_updates,
-    # which writes has_update / missing_requirements back to each mod's meta.ini
-    # (save_results=True). The modlist re-reads those on reload and paints the
-    # update + missing-requirement badges, so the handler just runs the check on
-    # a worker thread and reloads.
 
     def _on_check_updates(self, names=None):
         """Check for mod updates + missing requirements. Runs the Nexus check

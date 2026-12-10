@@ -6,8 +6,8 @@ Pages:
   1 - Nexus login    (optional, skippable; Skip becomes Next after login)
   2 - Configure paths + select an installed game
 
-The OAuth flow itself lives in the app (MainWindow._nexus_login_sso /
-_on_oauth_event). This view just fires `on_login()` and reacts to the app
+The Nexus connection controller runs OAuth. This view fires `on_login()`
+and reacts to the app
 calling `on_logged_in()` back on it - no OAuth client is owned here.
 """
 
@@ -54,7 +54,7 @@ def _logo(name: str, size: int) -> QPixmap | None:
 
 class OnboardingView(QWidget):
     """First-run onboarding. Callbacks (mirroring the Tk panel):
-      * on_login()     - start the browser OAuth flow (app._nexus_login_sso)
+      * on_login()     - start the browser OAuth flow
       * on_add_game()  - open the Add-Game picker (app._open_add_game_tab)
       * on_done()      - dismiss onboarding (app._finish_onboarding)
 
