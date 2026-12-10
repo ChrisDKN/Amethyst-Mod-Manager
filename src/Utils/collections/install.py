@@ -528,6 +528,12 @@ def run_collection_install(
     log = cb.on_log
     from Utils.collections.options import CollectionInstallReport, BUNDLE_PENDING
     report = CollectionInstallReport(failed_stages=list(preinstall_failures or []))
+    failure_stages = ["preinstall"] if preinstall_failures else []
+
+    def record_failure(stage, message):
+        failure_stages.append(stage)
+        report.failed_stages.append(message)
+
     if local_bundle_zip:
         report.failed_stages.append(BUNDLE_PENDING)
     if profile_dir is not None and overwrite_existing is None and not download_only:
@@ -644,7 +650,7 @@ def run_collection_install(
             ownership.track(name)
         except Exception as exc:
             message = f"Collection ownership for {name}: {exc}"
-            report.failed_stages.append(message)
+            record_failure("collection_ownership", message)
             log(message)
 
     from Utils.collections.providers import acquire as acquire_provider_entries
@@ -655,6 +661,8 @@ def run_collection_install(
     installed += len(provider_order)
     total += len(provider_order)
     report.failed_stages.extend(provider_failures)
+    if provider_failures:
+        failure_stages.append("provider_mods")
     for _position, name in preinstalled_order or []:
         _track_collection_mod(name)
 
@@ -2281,9 +2289,9 @@ def run_collection_install(
             skipped += _n_bundle_skipped
             _bundled_folders.extend(_b_names)
             if _n_bundle_skipped:
-                report.failed_stages.append(f"{_n_bundle_skipped} bundled mods could not be installed")
+                record_failure("bundled_mods", f"{_n_bundle_skipped} bundled mods could not be installed")
         except Exception as exc:
-            report.failed_stages.append(f"Bundled mods: {exc}")
+            record_failure("bundled_mods", f"Bundled mods: {exc}")
             log(f"Collection install: error processing bundled assets: {exc}")
 
     # Existing-profile reconciliation runs after bundled content is staged.
@@ -2296,6 +2304,7 @@ def run_collection_install(
     # Step 3b: bundled folders + binary patches + INI tweaks (before LOOT).
     _amethyst_state = None
     if with_bundled and not _col_pause.is_set() and overwrite_existing is None:
+        failed_before_setup = len(report.failed_stages)
         try:
             safe_patch_folders = None
             if update_context is not None and ownership is not None:
@@ -2317,6 +2326,8 @@ def run_collection_install(
         except Exception as exc:
             report.failed_stages.append(f"Collection setup: {exc}")
             log(f"Collection install: Step 3b failed: {exc}")
+        if len(report.failed_stages) > failed_before_setup:
+            failure_stages.append("collection_setup")
     if _shared_collection_archive_root is not None:
         try:
             import shutil as _shared_archive_shutil
@@ -2328,7 +2339,7 @@ def run_collection_install(
         try:
             _persist_amethyst_stash(profile_dir, _amethyst_state, log)
         except Exception as exc:
-            report.failed_stages.append(f"Amethyst snapshot: {exc}")
+            record_failure("profile_snapshot", f"Amethyst snapshot: {exc}")
             log(f"Collection install: could not save Amethyst snapshot: {exc}")
 
     if update_context is not None and not _col_pause.is_set():
@@ -2358,7 +2369,7 @@ def run_collection_install(
                 modlist_path, install_order, update_context, log,
                 staging_path=staging_path)
         except Exception as exc:
-            report.failed_stages.append(f"Modlist update: {exc}")
+            record_failure("modlist_update", f"Modlist update: {exc}")
             log(f"Collection install: reconcile existing modlist failed: {exc}")
 
     # Manager-owned installs update just the affected raw manifests. Candidate
@@ -2384,7 +2395,7 @@ def run_collection_install(
             _rescan_staged_subset(
                 _catalog_folders, "installed/bundled mod folder(s)")
         except Exception as exc:
-            report.failed_stages.append(f"Filegraph catalog: {exc}")
+            record_failure("filegraph_catalog", f"Filegraph catalog: {exc}")
             log(f"Collection install: could not update the Filegraph catalog ({exc}) "
                 "- run Refresh if bundled content does not deploy")
 
@@ -2399,7 +2410,7 @@ def run_collection_install(
             _library.open_profile(profile_dir).reconcile(
                 operation_hint={"kind": "collection_install"})
         except Exception as exc:
-            report.failed_stages.append(f"Filegraph reconciliation: {exc}")
+            record_failure("filegraph_reconcile", f"Filegraph reconciliation: {exc}")
             log(f"Collection install: Filegraph reconcile before LOOT failed: {exc}")
 
     # Step 4: write plugins.txt / loadorder.txt from collection.json (or the
@@ -2409,6 +2420,7 @@ def run_collection_install(
             folder for _order, folder in install_order
         }
         _collection_mod_folders.update(_bundled_folders)
+        failed_before_plugins = len(report.failed_stages)
         _write_collection_plugins(
             game, profile_dir, plugins_path, collection_schema,
             overwrite_existing, _is_append_run, log, _set_status,
@@ -2416,6 +2428,8 @@ def run_collection_install(
             collection_mod_folders=_collection_mod_folders, error_sink=report.failed_stages,
             preserve_existing=bool((update_context or {}).get("preserve_plugins")),
             baseline=(update_context or {}).get("plugin_baseline"))
+        if len(report.failed_stages) > failed_before_plugins:
+            failure_stages.append("plugin_setup")
         # Also covers manifests with no plugins array: a collection install
         # must not leave a freshly-created/cloned profile with a stale native
         # block simply because there was no authored plugin order to write.
@@ -2423,7 +2437,7 @@ def run_collection_install(
             from Utils.games.registry import _ensure_profile_primary_plugin_order
             _ensure_profile_primary_plugin_order(game, profile_dir)
         except Exception as exc:
-            report.failed_stages.append(f"Primary plugin order: {exc}")
+            record_failure("primary_plugin_order", f"Primary plugin order: {exc}")
             log(f"Collection install: primary-plugin order repair failed: {exc}")
         if update_context is not None and update_context.get("enable_folders"):
             try:
@@ -2432,7 +2446,7 @@ def run_collection_install(
                            if entry.name.casefold() in update_context["enable_folders"]]
                 sync_plugins_for_mods(game, profile_dir, staging_path, changes, log_fn=log)
             except Exception as exc:
-                report.failed_stages.append(f"Adopted mod plugin states: {exc}")
+                record_failure("adopted_plugin_states", f"Adopted mod plugin states: {exc}")
 
     # Final reconciliation - new-profile path only. Existing profiles were
     # reconciled after bundled content, append runs by
@@ -2456,7 +2470,7 @@ def run_collection_install(
             log(f"Collection install: reconciled modlist.txt "
                 f"({len(_known)} ordered, {len(_unknown)} trailing)")
         except Exception as exc:
-            report.failed_stages.append(f"Modlist order: {exc}")
+            record_failure("modlist_order", f"Modlist order: {exc}")
             log(f"Collection install: reconcile modlist failed: {exc}")
 
     # Share-code extras - must run AFTER the reconcile passes above (the final
@@ -2472,14 +2486,14 @@ def run_collection_install(
                     (update_context or {}).get("snapshot") or ())}
                 if _is_append_run or update_context is not None else None)
         except Exception as exc:
-            report.failed_stages.append(f"Disabled states: {exc}")
+            record_failure("disabled_states", f"Disabled states: {exc}")
             log(f"Collection install: apply disabled states failed: {exc}")
         if update_context is None:
             try:
                 _apply_manifest_separators(
                     profile_dir, modlist_path, collection_schema, log)
             except Exception as exc:
-                report.failed_stages.append(f"Separators: {exc}")
+                record_failure("separators", f"Separators: {exc}")
                 log(f"Collection install: apply separators failed: {exc}")
 
     # Amethyst profile fidelity: an archive exported by our Create Collection
@@ -2504,11 +2518,11 @@ def run_collection_install(
                     _rescan_staged_subset(
                         _strip_changed, "mod(s) with imported strip prefixes")
                 except Exception as exc:
-                    report.failed_stages.append(f"Strip prefix catalog: {exc}")
+                    record_failure("strip_prefix_catalog", f"Strip prefix catalog: {exc}")
                     log(f"Collection install: strip-prefix rescan failed "
                         f"({exc}) - run Refresh before deploying")
         except Exception as exc:
-            report.failed_stages.append(f"Amethyst profile state: {exc}")
+            record_failure("profile_state", f"Amethyst profile state: {exc}")
             log(f"Collection install: Amethyst profile state failed: {exc}")
 
     # Restore the original profile dir
@@ -2560,12 +2574,12 @@ def run_collection_install(
         if update_context is not None:
             retiring = {name.casefold() for name in update_context.get("retire", ())}
             if any(name.casefold() in retiring for name in report.required_folders):
-                report.failed_stages.append("New revision still depends on an old mod queued for removal")
+                record_failure("verify_revision", "New revision still depends on an old mod queued for removal")
         listed = {entry.name for entry in read_modlist(modlist_path) if not entry.is_separator}
         if any(folder not in listed for folder in report.required_folders):
-            report.failed_stages.append("Required mods are missing from the profile modlist")
+            record_failure("verify_modlist", "Required mods are missing from the profile modlist")
         report.verified = True
-        if not report.ready:
+        if report.has_failures:
             _set_status("Required installation work failed - see the log.")
         if report.ready and update_context is not None and update_context.get("retire"):
             try:
@@ -2577,19 +2591,19 @@ def run_collection_install(
                 for mod_id in outcome.release.values():
                     ownership.members.pop(mod_id, None)
             except Exception as exc:
-                report.failed_stages.append(f"Old revision cleanup: {exc}")
+                record_failure("revision_cleanup", f"Old revision cleanup: {exc}")
                 log(f"Collection update: old revision cleanup failed: {exc}")
         if report.ready and update_context is not None and not _is_append_run:
             try:
                 from Utils.atomic_write import write_atomic_text
                 write_atomic_text(profile_dir / "collection.json", json.dumps(collection_schema, indent=2))
             except Exception as exc:
-                report.failed_stages.append(f"Collection manifest: {exc}")
+                record_failure("collection_manifest", f"Collection manifest: {exc}")
         if report.ready and update_context is not None and _amethyst_state:
             try:
                 _persist_amethyst_stash(profile_dir, _amethyst_state, log)
             except Exception as exc:
-                report.failed_stages.append(f"Amethyst snapshot: {exc}")
+                record_failure("profile_snapshot", f"Amethyst snapshot: {exc}")
         if not _is_append_run:
             from Utils.profiles.state import merge_profile_settings
             merge_profile_settings(profile_dir, {"collection_install_report": report.to_dict()})
@@ -2600,10 +2614,13 @@ def run_collection_install(
                   else "complete" if report.ready else "incomplete")
         ownership.finish(status, report=report.to_dict())
 
-    if report.verified and not report.ready and not _col_stop.is_set():
+    if report.verified and report.has_failures and not _col_stop.is_set():
         from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+        missing = bool(report.missing_required)
         report_failure(Failure.COLLECTION_INSTALL, component=built_in_component(game, "Games"),
-                       reason="required_files_missing" if report.missing_required else "finalization_failed")
+                       reason="required_files_missing" if missing else "finalization_failed",
+                       workflow="collection_install",
+                       stage="verify_required_files" if missing else next(iter(failure_stages), ""))
 
     # Terminal handling
     if _col_cancel.is_set():

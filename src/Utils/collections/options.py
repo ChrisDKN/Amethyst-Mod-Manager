@@ -34,6 +34,10 @@ class CollectionInstallReport:
     verified: bool = False
 
     @property
+    def has_failures(self) -> bool:
+        return bool(self.missing_required) or any(stage != BUNDLE_PENDING for stage in self.failed_stages)
+
+    @property
     def ready(self) -> bool:
         return self.verified and not self.missing_required and not self.failed_stages
 

@@ -8511,19 +8511,24 @@ class MainWindow(QMainWindow, PluginPanelControls):
                                  self._notify, self._append_log,
                                  bundle=bundle_zip, on_import=refreshed)
 
-        if getattr(self, "_col_report", None) is not None:
-            self._col_report.required_folders.extend(staged)
-            if not error:
+        report = getattr(self, "_col_report", None)
+        if report is not None:
+            report.required_folders.extend(staged)
+            if error:
+                if not report.has_failures:
+                    from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+
+                    report_failure(Failure.COLLECTION_INSTALL, component=built_in_component(game, "Games"),
+                                   reason="finalization_failed", workflow="collection_install",
+                                   stage="restore_local_bundle")
+                report.failed_stages.append(error)
+            else:
                 from Utils.collections.options import BUNDLE_PENDING
-                self._col_report.failed_stages = [stage for stage in self._col_report.failed_stages
-                                                 if stage != BUNDLE_PENDING]
-        if error and getattr(self, "_col_report", None) is not None:
-            self._col_report.failed_stages.append(error)
+                report.failed_stages = [stage for stage in report.failed_stages if stage != BUNDLE_PENDING]
         self._persist_collection_report(profile_name)
         ownership = getattr(self, "_col_ownership", None)
         if ownership is not None:
             try:
-                report = getattr(self, "_col_report", None)
                 ownership.finish("incomplete" if error or (report and not report.ready) else "complete",
                                  report=report.to_dict() if report else None)
             except Exception as exc:
