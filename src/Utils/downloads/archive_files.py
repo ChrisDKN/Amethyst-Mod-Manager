@@ -27,7 +27,7 @@ def archive_paths(path: Path) -> list[Path]:
                     for suffix in SIDECAR_SUFFIXES)]
 
 
-def file_token(path: Path, *, required: bool) -> list[int] | None:
+def file_token(path: Path, *, required: bool, allow_symlinks=False) -> list[int] | None:
     try:
         info = path.lstat()
     except FileNotFoundError:
@@ -40,7 +40,7 @@ def file_token(path: Path, *, required: bool) -> list[int] | None:
         raise ArchiveOperationError("resource_unavailable",
                        "Could not inspect an archive file.",
                        {"path": str(path), "reason": str(exc)}) from exc
-    if not stat.S_ISREG(info.st_mode):
+    if not (stat.S_ISREG(info.st_mode) or (allow_symlinks and stat.S_ISLNK(info.st_mode))):
         raise ArchiveOperationError("unsafe_archive",
                        "The archive or its sidecar is not a regular file.",
                        {"path": str(path)})
@@ -48,17 +48,18 @@ def file_token(path: Path, *, required: bool) -> list[int] | None:
             info.st_mtime_ns, info.st_ctime_ns]
 
 
-def plan_move(source: Path, target: Path) -> dict:
+def plan_move(source: Path, target: Path, *, allow_symlinks=False) -> dict:
     source_paths = archive_paths(source)
     target_paths = archive_paths(target)
-    source_tokens = [file_token(path, required=index == 0)
+    source_tokens = [file_token(path, required=index == 0, allow_symlinks=allow_symlinks)
                      for index, path in enumerate(source_paths)]
-    same_location = source == target
+    same_location = source == target or (allow_symlinks and source.resolve() == target.resolve())
     target_tokens = (source_tokens if same_location else
-                     [file_token(path, required=False) for path in target_paths])
+                     [file_token(path, required=False, allow_symlinks=allow_symlinks)
+                      for path in target_paths])
     return {"source_paths": source_paths, "target_paths": target_paths,
             "source_tokens": source_tokens, "target_tokens": target_tokens,
-            "same_location": same_location}
+            "same_location": same_location, "allow_symlinks": allow_symlinks}
 
 
 def move_collisions(entry: dict) -> list[str]:
@@ -68,11 +69,11 @@ def move_collisions(entry: dict) -> list[str]:
             if token is not None]
 
 
-def remove_archive(path, sidecars, token, sidecar_tokens):
+def remove_archive(path, sidecars, token, sidecar_tokens, *, allow_symlinks=False):
     from Nexus.nexus_download import delete_archive_and_sidecar
 
-    if (file_token(path, required=True) != token
-            or [file_token(sidecar, required=False)
+    if (file_token(path, required=True, allow_symlinks=allow_symlinks) != token
+            or [file_token(sidecar, required=False, allow_symlinks=allow_symlinks)
                 for sidecar in sidecars] != sidecar_tokens):
         raise ArchiveOperationError("download_removal_plan_changed",
                        "An archive changed during removal.",
@@ -137,29 +138,36 @@ def move_archive(entry: dict) -> dict[str, str]:
     target_paths = entry["target_paths"]
     source_tokens = entry["source_tokens"]
     target_tokens = entry["target_tokens"]
+    allow_symlinks = entry["allow_symlinks"]
     staged: list[tuple[Path, Path, bool]] = []
+    symlinks: list[tuple[str, Path]] = []
     linked_sources: set[Path] = set()
     backups: list[tuple[Path, Path]] = []
     placed: list[Path] = []
     source_deleted: list[Path] = []
     try:
         for source, target, token in zip(source_paths, target_paths, source_tokens):
-            if token is not None:
-                same_device = source.stat().st_dev == target.parent.stat().st_dev
-                if same_device:
-                    linked_sources.add(source)
-                staged.append((source if same_device else
-                               _stage_copy(source, target, token),
-                               target, not same_device))
-        if ([file_token(path, required=False) for path in source_paths] != source_tokens
-                or [file_token(path, required=False) for path in target_paths] != target_tokens):
+            if token is None:
+                continue
+            if stat.S_ISLNK(token[2]):
+                symlinks.append((os.readlink(source), target))
+                continue
+            same_device = token[0] == target.parent.stat().st_dev
+            if same_device:
+                linked_sources.add(source)
+            staged.append((source if same_device else _stage_copy(source, target, token),
+                           target, not same_device))
+        if ([file_token(path, required=False, allow_symlinks=allow_symlinks)
+             for path in source_paths] != source_tokens
+                or [file_token(path, required=False, allow_symlinks=allow_symlinks)
+                    for path in target_paths] != target_tokens):
             raise ArchiveOperationError("download_move_plan_changed",
                            "An archive or destination changed during the move.",
                            {"path": str(source_paths[0])})
         for target, token in zip(target_paths, target_tokens):
             if token is None:
                 continue
-            if file_token(target, required=False) != token:
+            if file_token(target, required=False, allow_symlinks=allow_symlinks) != token:
                 raise ArchiveOperationError("download_move_plan_changed",
                                "A destination changed during the move.",
                                {"path": str(target)})
@@ -175,7 +183,7 @@ def move_archive(entry: dict) -> dict[str, str]:
             backups.append((backup, target))
         for staged_path, target, _temporary in staged:
             try:
-                os.link(staged_path, target)
+                os.link(staged_path, target, follow_symlinks=False)
             except OSError as exc:
                 if exc.errno not in _LINK_UNSUPPORTED:
                     raise
@@ -190,9 +198,12 @@ def move_archive(entry: dict) -> dict[str, str]:
                         copy_path.unlink(missing_ok=True)
                     linked_sources.discard(staged_path)
             placed.append(target)
+        for link, target in symlinks:
+            os.symlink(link, target)
+            placed.append(target)
         for source, token in zip(source_paths, source_tokens):
             if token is not None:
-                current = file_token(source, required=False)
+                current = file_token(source, required=False, allow_symlinks=allow_symlinks)
                 unchanged = (current is not None and current[:5] == token[:5]
                              if source in linked_sources else current == token)
                 if not unchanged:
@@ -225,7 +236,7 @@ def move_archive(entry: dict) -> dict[str, str]:
         for backup, target in reversed(backups):
             try:
                 try:
-                    os.link(backup, target)
+                    os.link(backup, target, follow_symlinks=False)
                 except OSError as link_exc:
                     if link_exc.errno not in _LINK_UNSUPPORTED:
                         raise

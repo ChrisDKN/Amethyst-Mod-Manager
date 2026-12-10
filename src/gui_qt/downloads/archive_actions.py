@@ -73,8 +73,9 @@ class ArchiveActions(QObject):
             for path in paths:
                 paths_to_remove = archive_paths(path.parent.resolve(strict=True) / path.name)
                 archive, *sidecars = paths_to_remove
-                entries.append((archive, sidecars, file_token(archive, required=True),
-                                [file_token(sidecar, required=False) for sidecar in sidecars]))
+                entries.append((archive, sidecars, file_token(archive, required=True, allow_symlinks=True),
+                                [file_token(sidecar, required=False, allow_symlinks=True)
+                                 for sidecar in sidecars]))
             return entries
 
         def ready(entries):
@@ -84,7 +85,7 @@ class ArchiveActions(QObject):
 
                 def work():
                     for entry in entries:
-                        remove_archive(*entry)
+                        remove_archive(*entry, allow_symlinks=True)
                     return len(entries)
 
                 self._start("downloads.remove", game, work, lambda count: self._complete(
@@ -122,8 +123,8 @@ class ArchiveActions(QObject):
                 raise NotADirectoryError(str(destination))
             if len({path.name for path in paths}) != len(paths):
                 raise ValueError(duplicate_names)
-            return [plan_move(path.parent.resolve(strict=True) / path.name, target_dir / path.name)
-                    for path in paths]
+            return [plan_move(path.parent.resolve(strict=True) / path.name,
+                              target_dir / path.name, allow_symlinks=True) for path in paths]
 
         def ready(entries):
             def work():
