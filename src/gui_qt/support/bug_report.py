@@ -94,7 +94,7 @@ class BugReportOverlay(OverlayBase):
         self._preview.hide()
         layout.addWidget(self._preview)
 
-        self._status = QLabel(self.tr("Sends to Sentry, which receives your IP address."))
+        self._status = QLabel(self.tr("Sends to Sentry, which receives your IP address. (Not visible to the developer)"))
         self._status.setStyleSheet(f"color:{_c(palette, 'TEXT_DIM')};")
         self._status.setWordWrap(True)
         layout.addWidget(self._status)
