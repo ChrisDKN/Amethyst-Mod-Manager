@@ -320,7 +320,7 @@ class ConnectionsSettingsMixin:
             f"{hourly:,}" if hourly >= 0 else "—", f"{daily:,}" if daily >= 0 else "—"))
         self._nexus_connect_button.setEnabled(not clearing and not running)
         self._nexus_copy_button.setEnabled(not clearing)
-        self._nexus_code_button.setEnabled(not clearing and oauth is not None and oauth.is_running)
+        self._nexus_code_button.setEnabled(connection.can_paste_code)
         self._nexus_clear_button.setEnabled(not clearing)
 
     def _close_connections(self):

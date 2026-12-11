@@ -45,6 +45,10 @@ class NexusConnection(QObject):
     def login_running(self):
         return self._login_starting or (self._client is not None and self._client.is_running)
 
+    @property
+    def can_paste_code(self):
+        return not self.clearing and self._client is not None and self._client.is_running
+
     @staticmethod
     def _load_saved_login():
         from Nexus.session import load_saved_nexus_api
@@ -224,7 +228,7 @@ class NexusConnection(QObject):
         self._notify(message, "info")
 
     def paste_code(self):
-        if self._client is None or not self._client.is_running:
+        if not self.can_paste_code:
             self._notify(QCoreApplication.translate(
                 "MainWindow", "Start 'Login via SSO' first, then paste the code."), "warning")
             return
@@ -232,7 +236,7 @@ class NexusConnection(QObject):
         def pasted(blob):
             if not blob or not blob.strip():
                 return
-            if self._client is None or not self._client.is_running:
+            if not self.can_paste_code:
                 self._notify(QCoreApplication.translate(
                     "MainWindow", "The login session has ended - start 'Login via SSO' again."), "warning")
                 return
