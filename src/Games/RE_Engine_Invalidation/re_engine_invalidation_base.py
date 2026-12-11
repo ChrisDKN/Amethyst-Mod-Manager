@@ -2,6 +2,7 @@
 
 import errno
 import json
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -27,6 +28,7 @@ from Utils.re_engine.pak import (
 )
 from Utils.launchers.steam import parse_acf_beta_key
 from Utils.re_engine.tex import convert_tex_v10_to_v34, tex_needs_conversion
+from Utils.re_engine import pak_bridge, pak_mods
 
 _PROFILES_DIR = get_profiles_dir()
 
@@ -51,6 +53,16 @@ class REEngineInvalidationBase(ProfileVFSGameMixin, BaseGame):
     _rt_path_remap: dict[str, str] = {}
     _rt_ext_remap: dict[str, str] = {}
     _NON_RT_BETA_KEY = "dx11_non-rt"
+
+    # Mods shipped as .pak archives (see Utils.re_engine.pak_mods): a mod-root
+    # .pak deploys as re_chunk_000.pak.patch_NNN.pak, a pak_mods/*.pak as
+    # pak_mods/xNNNN-*.pak for REFramework. ``pak_mod_patch_reserve`` empty
+    # placeholder patches precede the mod patches so a game update adding the
+    # next vanilla patch number does not land on a mod.
+    # Opt-in per game: everything PAK-related (install hook, deploy, wizard)
+    # is inert unless a subclass sets this True.
+    supports_pak_mods = False
+    pak_mod_patch_reserve = 5
 
     def __init__(self):
         self._game_path: Path | None = None
@@ -94,7 +106,16 @@ class REEngineInvalidationBase(ProfileVFSGameMixin, BaseGame):
 
     @property
     def mod_required_top_level_folders(self) -> set[str]:
+        if self.supports_pak_mods:
+            return {"reframework", "natives", pak_mods.PAK_MODS_DIR}
         return {"reframework", "natives"}
+
+    @property
+    def additional_install_logic(self) -> list:
+        hooks = list(super().additional_install_logic)
+        if self.supports_pak_mods:
+            hooks.append(pak_mods.normalize_mod_paks)
+        return hooks
 
     @property
     def mod_install_as_is_if_no_match(self) -> bool:
@@ -141,7 +162,17 @@ class REEngineInvalidationBase(ProfileVFSGameMixin, BaseGame):
                 ),
                 dialog_class_path="wizards.re_pak_restore.RePakRestoreWizard",
             ),
-        ]
+        ] + ([
+            WizardTool(
+                id="re_pak_method",
+                label="PAK load method",
+                description=(
+                    "Choose per mod whether its .pak files load natively as "
+                    "game patches or through REFramework's pak_mods folder."
+                ),
+                dialog_class_path="wizards.re_pak_method.RePakMethodWizard",
+            ),
+        ] if self.supports_pak_mods else [])
 
     def get_game_path(self) -> Path | None:
         return self._game_path
@@ -314,6 +345,8 @@ class REEngineInvalidationBase(ProfileVFSGameMixin, BaseGame):
         profile_dir = self.get_profile_root() / "profiles" / profile
         metadata_dir = destination.parent / "re-invalidation-metadata"
         metadata_dir.mkdir(parents=True, exist_ok=True)
+        pak_sources = self._pak_mod_sources(profile, log_fn=log_fn)
+        pak_plan = self._plan_pak_mods(pak_sources, destination, log_fn=log_fn)
         try:
             linked, placed_lower = self._deploy_loose_filemap(
                 filemap=filemap,
@@ -326,9 +359,14 @@ class REEngineInvalidationBase(ProfileVFSGameMixin, BaseGame):
                 progress_fn=progress_fn,
                 state_dir=metadata_dir,
                 write_snapshot=False,
+                exclude={source.legacy_rel.lower() for source in pak_sources},
             )
         finally:
             shutil.rmtree(metadata_dir, ignore_errors=True)
+        # The view is private and discarded on restore: no ownership manifest.
+        linked += self._place_pak_mods(
+            pak_plan, destination, mode=LinkMode.HARDLINK, record=False,
+            heading="  Adding .pak mods to the private view", log_fn=log_fn)
         self._vfs_re_placed_lower = placed_lower
         return linked
 
@@ -345,8 +383,12 @@ class REEngineInvalidationBase(ProfileVFSGameMixin, BaseGame):
         from Utils.filegraph.deploy import legacy_rows
         entries: set[str] = set()
         for relative, owner in legacy_rows():
-            if owner == "[Overwrite]":
-                entries.add(relative.replace("\\", "/").lower())
+            normalized = relative.replace("\\", "/").lower()
+            # PAK mods are renamed into the view by _vfs_populate_data_layer;
+            # never let the generic builder add them under their staged names.
+            if owner == "[Overwrite]" or (
+                    self.supports_pak_mods and pak_mods.classify(normalized)):
+                entries.add(normalized)
         return entries
 
     def _patch_pak_files(
@@ -380,7 +422,10 @@ class REEngineInvalidationBase(ProfileVFSGameMixin, BaseGame):
             return path
 
         hashes = {hash_filepath(_remap_path(path)) for path in placed_lower}
-        pak_files = find_pak_files(self._game_path)
+        pak_files = find_pak_files(
+            self._game_path,
+            exclude_names=(pak_mods.owned_names(self._game_path)
+                           if self.supports_pak_mods else ()))
         if not pak_files:
             _log("  [WARN] No re_chunk_000.pak found - PAK patching skipped.")
             return 0
@@ -469,6 +514,125 @@ class REEngineInvalidationBase(ProfileVFSGameMixin, BaseGame):
                 pass
         return restored_entries
 
+    # ---- .pak mods ---------------------------------------------------------
+    def _pak_mod_guard(self) -> None:
+        """Refuse to deploy over a folder Fluffy Mod Manager still manages.
+
+        Fluffy's renamed mod PAKs are indistinguishable from vanilla patches;
+        deploying would hash-patch them as vanilla and corrupt the mods.
+        """
+        if not self.supports_pak_mods or self._game_path is None:
+            return
+        marker = pak_mods.fluffy_marker(self._game_path)
+        if marker is not None:
+            raise RuntimeError(
+                f"'{marker.name}' is present in the game folder: Fluffy Mod "
+                "Manager still has mods installed.\nUninstall all mods in "
+                "Fluffy Mod Manager and verify the game files in Steam, then "
+                "deploy again."
+            )
+
+    def _pak_mod_sources(self, profile: str,
+                         skip_lower: set[str] | None = None,
+                         log_fn=None) -> list[pak_mods.PakSource]:
+        """PAK mod winners from the pinned plan, lowest priority first."""
+        if not self.supports_pak_mods:
+            return []
+        from Utils.filegraph.deploy import entries
+        profile_dir = self.get_profile_root() / "profiles" / profile
+        mods = [
+            entry for entry in read_modlist(profile_dir / "modlist.txt")
+            if not entry.is_separator and not entry.is_group_header
+        ]
+        order = [entry.name for entry in mods]
+        rows = list(entries(include_vortex=False))
+        sources = pak_mods.collect_sources(
+            rows, order, skip_lower=skip_lower,
+            staging_root=self.get_effective_mod_staging_path(),
+            enabled={entry.name for entry in mods if entry.enabled})
+        if log_fn is not None:
+            # PAK files the plan does not recognize as a patch or pak_mods
+            # source sit in folders the engine never loads PAKs from. Warn
+            # so the user can fix the layout with the load method wizard.
+            misplaced = []
+            for row in rows:
+                legacy = (row.legacy_rel or "").replace("\\", "/").lower()
+                if not legacy.endswith(".pak"):
+                    continue
+                if pak_mods.classify(
+                        row.destination or row.legacy_rel) is not None:
+                    continue
+                if legacy.split("/", 1)[0] in ("natives", "reframework"):
+                    continue
+                if legacy.rsplit("/", 1)[-1] == "re_chunk_000.pak":
+                    continue
+                misplaced.append(row)
+            for row in misplaced[:10]:
+                log_fn(
+                    f"  [WARN] {row.mod_name}: {row.legacy_rel} is in a "
+                    f"folder the game never loads PAKs from - open the PAK "
+                    f"load method wizard to fix it.")
+            if len(misplaced) > 10:
+                log_fn(f"  [WARN] ... and {len(misplaced) - 10} more "
+                       f"misplaced PAK file(s).")
+        return sources
+
+    def _plan_pak_mods(self, sources: list[pak_mods.PakSource], root: Path, *,
+                       log_fn=None) -> tuple[list[pak_mods.Placement], int]:
+        """Number PAK mods for *root* and check no destination is taken.
+
+        Runs before anything is deployed, so a collision with a file Amethyst
+        does not own aborts the deploy with the game folder untouched.
+        Returns (placements, highest vanilla patch number).
+        """
+        _log = log_fn or (lambda _: None)
+        if not sources or self._game_path is None:
+            return [], 0
+        owned = pak_mods.owned_names(self._game_path)
+        numbers = pak_mods.vanilla_patch_numbers(self._game_path, owned)
+        vanilla_max = numbers[-1] if numbers else 0
+        if numbers != list(range(1, vanilla_max + 1)):
+            _log("  [WARN] The game's patch PAK numbers are not contiguous; "
+                 "the engine stops loading at the first missing number.")
+        foreign = pak_mods.foreign_pak_mods(self._game_path, owned)
+        if foreign:
+            _log(f"  [WARN] {len(foreign)} file(s) in pak_mods/ were not "
+                 "placed by Amethyst and will interleave with the load "
+                 "order: " + ", ".join(foreign[:5]))
+        placements = pak_mods.plan_layout(
+            sources, vanilla_max, self.pak_mod_patch_reserve)
+        for item in placements:
+            if os.path.lexists(Path(root) / item.dest_rel):
+                raise RuntimeError(
+                    f"Cannot deploy PAK mod: {item.dest_rel} already exists "
+                    "and was not placed by Amethyst. Remove it (or verify the "
+                    "game files) and deploy again.")
+        return placements, vanilla_max
+
+    def _place_pak_mods(self, plan: tuple[list[pak_mods.Placement], int],
+                        root: Path, *, mode: LinkMode, record: bool,
+                        heading: str, log_fn=None) -> int:
+        """Place a :meth:`_plan_pak_mods` plan under *root*.
+
+        *heading* starts the log line, so each deploy path can fit it into
+        its own step numbering.
+        """
+        _log = log_fn or (lambda _: None)
+        placements, vanilla_max = plan
+        if not placements:
+            return 0
+        _log(f"{heading} "
+             f"(game patches end at {pak_mods.patch_name(vanilla_max)}) ...")
+        created = pak_mods.place(
+            root, placements, mode, log_fn=_log, record=record)
+        native = sum(1 for f in created
+                     if f.method == pak_mods.METHOD_PATCH and not f.placeholder)
+        reframework = sum(1 for f in created
+                          if f.method == pak_mods.METHOD_PAK_MODS)
+        _log(f"  Deployed {native} native patch PAK(s) and {reframework} "
+             "REFramework pak_mods PAK(s).")
+        return native + reframework
+
     def deploy(self, log_fn=None, mode: LinkMode = LinkMode.HARDLINK,
                profile: str = "default", progress_fn=None) -> None:
         """Deploy staged mods and apply the required physical PAK edits.
@@ -501,6 +665,13 @@ class REEngineInvalidationBase(ProfileVFSGameMixin, BaseGame):
         if (self._rt_path_remap or self._rt_ext_remap) and self._is_non_rt_branch():
             _log(f"  Steam beta branch '{self._NON_RT_BETA_KEY}' detected - "
                  "legacy build: keeping natives/x64 paths and .tex.10 textures.")
+
+        self._pak_mod_guard()
+        # Files a previous physical deploy placed must go before numbering
+        # (and before PAK invalidation could see them).
+        if self.supports_pak_mods:
+            pak_bridge.cleanup_runtime(self._game_path, log_fn=_log)
+            pak_mods.remove_owned(self._game_path, log_fn=_log)
 
         if self.vfs_launch_enabled:
             _log(
@@ -557,6 +728,18 @@ class REEngineInvalidationBase(ProfileVFSGameMixin, BaseGame):
             "overwritten vanilla files ..."
         )
         custom_exclude = self._deploy_custom_routing_rules(mode, log_fn)
+        try:
+            pak_sources = self._pak_mod_sources(
+                profile, skip_lower=custom_exclude, log_fn=_log)
+            # Plan (and check) PAK placements before any loose file or PAK
+            # edit, so a placement error leaves the game folder untouched.
+            pak_plan = self._plan_pak_mods(
+                pak_sources, self._game_path, log_fn=_log)
+        except BaseException:
+            if self.effective_custom_routing_rules:
+                self._restore_custom_routing_rules(log_fn)
+            raise
+        pak_exclude = {source.legacy_rel.lower() for source in pak_sources}
         linked_mod, placed_lower = self._deploy_loose_filemap(
             filemap=filemap,
             destination=self._game_path,
@@ -566,13 +749,16 @@ class REEngineInvalidationBase(ProfileVFSGameMixin, BaseGame):
             per_mod_strip=per_mod_strip,
             log_fn=_log,
             progress_fn=progress_fn,
-            exclude=custom_exclude,
+            exclude=custom_exclude | pak_exclude,
         )
         placed_lower.update(self._custom_routing_destinations_under(
             custom_exclude, self._game_path))
         _log(f"  Deployed {linked_mod} mod file(s).")
         self._patch_pak_files(
             placed_lower, profile=profile, log_fn=_log)
+        self._place_pak_mods(
+            pak_plan, self._game_path, mode=mode, record=True,
+            heading="Step 3: Deploying .pak mods", log_fn=_log)
         _log(f"Deploy complete. {linked_mod} mod file(s) deployed.")
 
     def restore(self, log_fn=None, progress_fn=None) -> None:
@@ -581,6 +767,13 @@ class REEngineInvalidationBase(ProfileVFSGameMixin, BaseGame):
 
         if self._game_path is None:
             raise RuntimeError("Game path is not configured.")
+
+        # First: the restore sweep below would otherwise treat these as
+        # runtime-created files and move them into overwrite/.
+        if self.supports_pak_mods:
+            _log("Restore: removing deployed .pak mods ...")
+            pak_bridge.cleanup_runtime(self._game_path, log_fn=_log)
+            pak_mods.remove_owned(self._game_path, log_fn=_log)
 
         self._restore_custom_routing_rules(log_fn)
 

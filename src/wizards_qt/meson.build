@@ -41,6 +41,7 @@ py.install_sources(
   'pgpatcher_view.py',
   'plugin_audit_view.py',
   'proton_step.py',
+  're_pak_method_view.py',
   're_pak_restore_view.py',
   'regulation_merge_view.py',
   'reshade_view.py',

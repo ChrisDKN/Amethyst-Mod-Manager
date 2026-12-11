@@ -6,6 +6,8 @@ from Utils.deployment import CustomRule
 
 class DragonsDogma2(REEngineInvalidationBase):
 
+    supports_pak_mods = True
+
     @property
     def name(self) -> str:
         return "Dragons Dogma 2"

@@ -466,7 +466,7 @@ def _restore_entries_in_pak(pak_path: Path, entries: list[dict], log_fn=None) ->
     return restored
 
 
-def find_pak_files(game_root: Path) -> list[Path]:
+def find_pak_files(game_root: Path, exclude_names=()) -> list[Path]:
     """Return RE Engine PAK files in *game_root*, patch PAKs first.
 
     RE Engine games (RE2, RE3, RE4, RE Village, …) use:
@@ -476,9 +476,17 @@ def find_pak_files(game_root: Path) -> list[Path]:
 
     Patch PAKs are processed first (higher priority), then the main PAK,
     then DLC PAKs.
+
+    ``exclude_names`` lists game-root-relative names to skip - the mod PAKs
+    and placeholders Amethyst placed itself, which must never be patched
+    (they are hardlinks into mod staging).
     """
+    excluded = {str(name).lower() for name in exclude_names}
     main_pak = game_root / "re_chunk_000.pak"
-    patches = sorted(game_root.glob("re_chunk_000.pak.patch_*.pak"), reverse=True)
+    patches = sorted(
+        (p for p in game_root.glob("re_chunk_000.pak.patch_*.pak")
+         if p.name.lower() not in excluded),
+        reverse=True)
     dlc_paks = sorted((game_root / "dlc").glob("*.pak"))
     result = list(patches)
     if main_pak.exists():
