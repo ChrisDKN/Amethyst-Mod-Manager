@@ -510,8 +510,7 @@ class ConfigureGameView(QWidget):
         recovery_layout = QHBoxLayout(self._recovery_bar)
         recovery_layout.setContentsMargins(16, 8, 16, 8)
         recovery_message = QLabel(self.tr(
-            "A previous deployment needs restoring before you can change "
-            "locations. You can restore it here before adding the game."),
+            "Restore the previous deployment here before changing locations."),
             self._recovery_bar)
         recovery_message.setWordWrap(True)
         recovery_layout.addWidget(recovery_message, 1)
@@ -2299,6 +2298,8 @@ class ConfigureGameView(QWidget):
         except (InstanceError, OSError, RuntimeError) as exc:
             self._game_status.setText(str(exc))
             self._game_status.setStyleSheet(f"color:{self._c('TEXT_ERR')};")
+            if isinstance(exc, InstanceError) and exc.name == "game_deployed":
+                self._offer_missing_restore()
 
     def _duplicate_instance(self):
         if self._destructive_busy:
@@ -2969,20 +2970,7 @@ class ConfigureGameView(QWidget):
     def _on_restore(self):
         if self._destructive_busy or not self._game.get_deploy_active():
             return
-        from Utils.deployment.pipeline import missing_restore_paths
-        missing_paths = missing_restore_paths(self._game)
-        if missing_paths:
-            from gui_qt.dialogs.confirm import ConfirmOverlay
-            ConfirmOverlay.show_over(
-                self, self.tr("Restore with missing deployment locations?"),
-                self.tr(
-                    "Amethyst could not find these locations from the previous deployment. "
-                    "If the drive is disconnected, reconnect it before restoring. "
-                    "If the game or prefix moved, continue to restore files at the old "
-                    "locations that remain and keep backups for missing locations in staging."
-                ),
-                lambda ok: self._do_restore(missing_paths=missing_paths) if ok else None,
-                confirm_label=self.tr("Restore"), list_items=[str(path) for path in missing_paths])
+        if self._offer_missing_restore():
             return
         self._confirm(
             self.tr("Restore previous deployment"),
@@ -2992,6 +2980,26 @@ class ConfigureGameView(QWidget):
                 "in this form. After Restore succeeds, save to finish "
                 "adding or reconfiguring the game.").format(self._game.name),
             self._do_restore)
+
+    def _offer_missing_restore(self) -> bool:
+        from Utils.deployment.pipeline import missing_restore_paths
+        from gui_qt.dialogs.confirm import ConfirmOverlay
+
+        missing_paths = missing_restore_paths(self._game)
+        if not missing_paths:
+            return False
+
+        ConfirmOverlay.show_over(
+            self, self.tr("Restore with missing deployment locations?"),
+            self.tr(
+                "Amethyst could not find these locations from the previous deployment. "
+                "If the drive is disconnected, reconnect it before restoring. "
+                "If the game or prefix moved, continue to restore files at the old "
+                "locations that remain and keep backups for missing locations in staging."
+            ),
+            lambda ok: self._do_restore(missing_paths=missing_paths) if ok else None,
+            confirm_label=self.tr("Restore"), list_items=[str(path) for path in missing_paths])
+        return True
 
     def _do_restore(self, *, missing_paths=()):
         if self._destructive_busy:

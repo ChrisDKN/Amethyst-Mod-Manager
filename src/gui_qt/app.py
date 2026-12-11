@@ -12446,7 +12446,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._append_log(f"[game] removed unavailable instance: {name}")
         self._notify(self.tr("Removed {0} from Amethyst.").format(name), "success")
 
-    def _open_configure_game_tab(self, game, from_add_game: bool = False):
+    def _open_configure_game_tab(self, game, from_add_game: bool = False, *,
+                                 restore_previous: bool = False):
         """Open the (live) Configure-Game view as a detachable tab.
 
         *from_add_game* is True when reached via the Add-Game picker (a brand-new
@@ -12470,11 +12471,14 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     and getattr(getattr(existing, "_game", None), "name", None)
                     == game.name):
                 self._configure_game_view = existing
-                existing.refresh_for_profile(game, configure_profile)
-                self._tabs.set_tab_title(
-                    "configure_game",
-                    self._configure_tab_title(game, configure_profile))
+                if not restore_previous:
+                    existing.refresh_for_profile(game, configure_profile)
+                    self._tabs.set_tab_title(
+                        "configure_game",
+                        self._configure_tab_title(game, configure_profile))
                 self._tabs.focus_key("configure_game")
+                if restore_previous:
+                    existing._on_restore()
                 return
             # A Configure form's widgets depend on the handler's capabilities;
             # replace it when Configure is requested for another game.
@@ -12569,6 +12573,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._tabs.open_tab(page,
                             self._configure_tab_title(game, configure_profile),
                             key="configure_game")
+        if restore_previous:
+            page._on_restore()
 
     def _configure_tab_title(self, game, profile_name=None) -> str:
         """Tab label for the configure view, including its actual profile scope."""
@@ -14697,7 +14703,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             return
         from Utils.deployment.pipeline import missing_restore_paths
         if missing_restore_paths(game):
-            self._open_configure_game_tab(game)
+            self._open_configure_game_tab(game, restore_previous=True)
             return
         if not game.is_configured():
             self._notify(self.tr("No configured game selected."), "warning")
