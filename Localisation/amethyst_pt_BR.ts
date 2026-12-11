@@ -1958,19 +1958,19 @@ Feche-o quando terminar e clique em Concluído.</translation>
     </message>
     <message>
       <source>Enter a summary and describe what happened.</source>
-      <translation type="unfinished">Enter a summary and describe what happened.</translation>
+      <translation>Insira um resumo e descreva o que aconteceu.</translation>
     </message>
     <message>
       <source>Keep the report under {0} characters.</source>
-      <translation type="unfinished">Keep the report under {0} characters.</translation>
+      <translation>Mantenha o relatório sob {0} caracteres.</translation>
     </message>
     <message>
       <source>Sending report…</source>
-      <translation type="unfinished">Sending report…</translation>
+      <translation>Enviando relatório…</translation>
     </message>
     <message>
       <source>Could not send the report. Your text is still here. Try again.</source>
-      <translation type="unfinished">Could not send the report. Your text is still here. Try again.</translation>
+      <translation>Não foi possível enviar o relatório. Seu texto ainda está aqui. Tente novamente.</translation>
     </message>
   </context>
   <context>
@@ -3402,7 +3402,7 @@ O cache md5 é preservado. Os arquivos serão baixados novamente conforme necess
     </message>
     <message>
       <source>Restore the previous deployment here before changing locations.</source>
-      <translation type="unfinished">Restore the previous deployment here before changing locations.</translation>
+      <translation>Restaure a implantação anterior aqui antes de mudar locais.</translation>
     </message>
     <message>
       <source>Preserve custom mods.settings priorities, or use the collection's load order when no custom priorities exist. Other mods keep their alphabetical order. Enabled by default. Turn this off to assign all priorities from the modlist. Redeploy to apply changes.</source>
@@ -3758,7 +3758,7 @@ As configurações do perfil padrão não são afetadas.</translation>
     </message>
     <message>
       <source>Required game files or folders are missing: {0}</source>
-      <translation type="unfinished">Required game files or folders are missing: {0}</translation>
+      <translation>Arquivos ou pastas de jogos necessários estão faltando: {0}</translation>
     </message>
     <message>
       <source>Game executable not found on any drive.</source>
@@ -3842,7 +3842,7 @@ Flatpak aplica novo acesso ao sistema de arquivos no próximo lançamento. Reini
     </message>
     <message>
       <source>Select an existing Wine or Proton prefix and a mod path within it.</source>
-      <translation type="unfinished">Select an existing Wine or Proton prefix and a mod path within it.</translation>
+      <translation>Selecione um prefixo Wine ou Proton existente e um caminho de mod dentro dele.</translation>
     </message>
     <message>
       <source>Enter an absolute OpenMW configuration path.</source>
@@ -3922,11 +3922,11 @@ As alterações de local não salvas serão mantidas neste formulário. Após a 
     </message>
     <message>
       <source>Restore with missing deployment locations?</source>
-      <translation type="unfinished">Restore with missing deployment locations?</translation>
+      <translation>Restaurar com locais de implantação ausentes?</translation>
     </message>
     <message>
       <source>Amethyst could not find these locations from the previous deployment. If the drive is disconnected, reconnect it before restoring. If the game or prefix moved, continue to restore files at the old locations that remain and keep backups for missing locations in staging.</source>
-      <translation type="unfinished">Amethyst could not find these locations from the previous deployment. If the drive is disconnected, reconnect it before restoring. If the game or prefix moved, continue to restore files at the old locations that remain and keep backups for missing locations in staging.</translation>
+      <translation>Ametista não conseguiu encontrar esses locais da implantação anterior. Se a unidade for desconectada, reconecte-a antes de restaurar. Caso o jogo ou prefixo se mova, continue restaurando arquivos em locais antigos que permanecem e mantendo backups de locais ausentes em staging.</translation>
     </message>
     <message>
       <source>Restoring previous deployment…</source>
@@ -5404,31 +5404,31 @@ Quando terminar, o aplicativo muda para o novo perfil. Então volte aqui e press
     </message>
     <message>
       <source>Required Install Paths</source>
-      <translation type="unfinished">Required Install Paths</translation>
+      <translation>Caminhos de Instalação Necessários</translation>
     </message>
     <message>
       <source>Files or folders that identify the installation. Enter one path relative to the selected installation folder per line.</source>
-      <translation type="unfinished">Files or folders that identify the installation. Enter one path relative to the selected installation folder per line.</translation>
+      <translation>Arquivos ou pastas que identificam a instalação. Digite um caminho relativo à pasta de instalação selecionada por linha.</translation>
     </message>
     <message>
       <source>Preferred Launch Executable</source>
-      <translation type="unfinished">Preferred Launch Executable</translation>
+      <translation>Executável de Lançamento Preferido</translation>
     </message>
     <message>
       <source>An executable relative to the game root to prefer for Play when present.</source>
-      <translation type="unfinished">An executable relative to the game root to prefer for Play when present.</translation>
+      <translation>Um executável em relação à raiz do jogo para preferir para Jogar quando estiver presente.</translation>
     </message>
     <message>
       <source>e.g. -modded --mode "Custom Game"</source>
-      <translation type="unfinished">e.g. -modded --mode "Custom Game"</translation>
+      <translation>ex: -modded --mode "Jogo Personalizado"</translation>
     </message>
     <message>
       <source>Default Launch Arguments</source>
-      <translation type="unfinished">Default Launch Arguments</translation>
+      <translation>Argumentos de Lançamento Padrão</translation>
     </message>
     <message>
       <source>Arguments to pass when launching the game. Quote arguments that include spaces.</source>
-      <translation type="unfinished">Arguments to pass when launching the game. Quote arguments that include spaces.</translation>
+      <translation>Argumentos para passar ao iniciar o jogo. Cite argumentos que incluam espaços.</translation>
     </message>
     <message>
       <source>Deployment</source>
@@ -5436,27 +5436,27 @@ Quando terminar, o aplicativo muda para o novo perfil. Então volte aqui e press
     </message>
     <message>
       <source>Game installation</source>
-      <translation type="unfinished">Game installation</translation>
+      <translation>Instalação do jogo</translation>
     </message>
     <message>
       <source>Wine or Proton prefix</source>
-      <translation type="unfinished">Wine or Proton prefix</translation>
+      <translation>Prefixo do Vinho ou Proton</translation>
     </message>
     <message>
       <source>Mod Folder Base</source>
-      <translation type="unfinished">Mod Folder Base</translation>
+      <translation>Pasta dos mods base</translation>
     </message>
     <message>
       <source>Choose where the mod sub-folder is located. Prefix destinations use physical deployment.</source>
-      <translation type="unfinished">Choose where the mod sub-folder is located. Prefix destinations use physical deployment.</translation>
+      <translation>Escolha onde a subpasta de mod está localizada. Destinos de prefixo usam o deploy físico.</translation>
     </message>
     <message>
       <source>Create Mod Folder on Deploy</source>
-      <translation type="unfinished">Create Mod Folder on Deploy</translation>
+      <translation>Criar pasta de mods no Deploy</translation>
     </message>
     <message>
       <source>Allow the mod folder to be missing during game setup.</source>
-      <translation type="unfinished">Allow the mod folder to be missing during game setup.</translation>
+      <translation>Permitir que a pasta dos mods esteja faltando durante a configuração do jogo.</translation>
     </message>
     <message>
       <source>Windows Prefix</source>
@@ -5536,11 +5536,11 @@ Quando terminar, o aplicativo muda para o novo perfil. Então volte aqui e press
     </message>
     <message>
       <source>Frameworks</source>
-      <translation type="unfinished">Frameworks</translation>
+      <translation>Frameworks</translation>
     </message>
     <message>
       <source>Set a detection file for the Plugins tab or an executable for the Run menu. Both paths are relative to the game root.</source>
-      <translation type="unfinished">Set a detection file for the Plugins tab or an executable for the Run menu. Both paths are relative to the game root.</translation>
+      <translation>Defina um arquivo de detecção para a guia Plugins ou um executável para o menu Executar. Ambos os caminhos são relativos à raiz do jogo. (Automatic Translation)</translation>
     </message>
     <message>
       <source>Game Sub-folder</source>
@@ -5548,11 +5548,11 @@ Quando terminar, o aplicativo muda para o novo perfil. Então volte aqui e press
     </message>
     <message>
       <source>Path to the mod folder relative to the Wine or Proton prefix.</source>
-      <translation type="unfinished">Path to the mod folder relative to the Wine or Proton prefix.</translation>
+      <translation>Caminho para a pasta do mod relativo ao prefixo do Wine ou Proton.</translation>
     </message>
     <message>
       <source>e.g. drive_c/users/steamuser/AppData/Roaming/MyGame/Mods</source>
-      <translation type="unfinished">e.g. drive_c/users/steamuser/AppData/Roaming/MyGame/Mods</translation>
+      <translation>ex.: drive_c/users/steamuser/AppData/Roaming/MyGame/Mods</translation>
     </message>
     <message>
       <source>e.g. Data   (leave empty for game root)</source>
@@ -5608,11 +5608,11 @@ Quando terminar, o aplicativo muda para o novo perfil. Então volte aqui e press
     </message>
     <message>
       <source>Detection file</source>
-      <translation type="unfinished">Detection file</translation>
+      <translation>Arquivo de detecção</translation>
     </message>
     <message>
       <source>Run executable</source>
-      <translation type="unfinished">Run executable</translation>
+      <translation>Executar executável</translation>
     </message>
     <message>
       <source>Remove framework</source>
@@ -6633,35 +6633,35 @@ Quando o ESLifier termina, ele grava sua saída como o mod '{0}', que aparecerá
     </message>
     <message>
       <source>Step 1: Download ESLifier</source>
-      <translation type="unfinished">Step 1: Download ESLifier</translation>
+      <translation>Etapa 1: Baixar ESLifier</translation>
     </message>
     <message>
       <source>Select the ESLifier Main archive</source>
-      <translation type="unfinished">Select the ESLifier Main archive</translation>
+      <translation>Selecione o arquivo principal do ESLifier</translation>
     </message>
     <message>
       <source>The GitHub download could not be installed. Nexus Premium accounts download the latest Main file automatically. With a free account, open the Nexus files page and download the latest file under Main files. The wizard installs it when the download finishes.</source>
-      <translation type="unfinished">The GitHub download could not be installed. Nexus Premium accounts download the latest Main file automatically. With a free account, open the Nexus files page and download the latest file under Main files. The wizard installs it when the download finishes.</translation>
+      <translation>O download do GitHub não pôde ser instalado. Contas Premium Nexus baixam automaticamente o arquivo principal mais recente. Com uma conta gratuita, abra a página de arquivos Nexus e baixe o arquivo mais recente em arquivos principais. O assistente instala-o quando o download terminar.</translation>
     </message>
     <message>
       <source>Browse for Archive…</source>
-      <translation type="unfinished">Browse for Archive…</translation>
+      <translation>Procurar por Arquivar…</translation>
     </message>
     <message>
       <source>Step 2: Install ESLifier</source>
-      <translation type="unfinished">Step 2: Install ESLifier</translation>
+      <translation>Etapa 2: Instalar ESLifier</translation>
     </message>
     <message>
       <source>Back to Download</source>
-      <translation type="unfinished">Back to Download</translation>
+      <translation>Voltar ao Download</translation>
     </message>
     <message>
       <source>Step 4: Run ESLifier</source>
-      <translation type="unfinished">Step 4: Run ESLifier</translation>
+      <translation>Etapa 4: Executar ESLifier</translation>
     </message>
     <message>
       <source>Step 3: Choose Proton Version</source>
-      <translation type="unfinished">Step 3: Choose Proton Version</translation>
+      <translation>Passo 3: Escolha a Versão do Proton</translation>
     </message>
     <message>
       <source>Launching ESLifier…</source>
@@ -6669,43 +6669,43 @@ Quando o ESLifier termina, ele grava sua saída como o mod '{0}', que aparecerá
     </message>
     <message>
       <source>Checking GitHub for ESLifier…</source>
-      <translation type="unfinished">Checking GitHub for ESLifier…</translation>
+      <translation>Verificando o GitHub para ESLifier…</translation>
     </message>
     <message>
       <source>Downloading ESLifier {0} from GitHub…</source>
-      <translation type="unfinished">Downloading ESLifier {0} from GitHub…</translation>
+      <translation>Baixando ESLifier {0} do GitHub…</translation>
     </message>
     <message>
       <source>Downloading ESLifier from GitHub… {0}%</source>
-      <translation type="unfinished">Downloading ESLifier from GitHub… {0}%</translation>
+      <translation>Baixando ESLifier do GitHub… {0}%</translation>
     </message>
     <message>
       <source>Installing ESLifier…</source>
-      <translation type="unfinished">Installing ESLifier…</translation>
+      <translation>Installing ESLifier…</translation>
     </message>
     <message>
       <source>Checking for the latest Main file…</source>
-      <translation type="unfinished">Checking for the latest Main file…</translation>
+      <translation>Verificando o último arquivo principal…</translation>
     </message>
     <message>
       <source>Downloading ESLifier… {0}%</source>
-      <translation type="unfinished">Downloading ESLifier… {0}%</translation>
+      <translation>Baixando ESLifier… {0}%</translation>
     </message>
     <message>
       <source>Waiting for the browser download to finish…</source>
-      <translation type="unfinished">Waiting for the browser download to finish…</translation>
+      <translation>Aguardando o download do navegador terminar…</translation>
     </message>
     <message>
       <source>Downloading ESLifier from Nexus…</source>
-      <translation type="unfinished">Downloading ESLifier from Nexus…</translation>
+      <translation>Baixando ESLifier do Nexus…</translation>
     </message>
     <message>
       <source>Installing {0}…</source>
-      <translation type="unfinished">Installing {0}…</translation>
+      <translation>Instalando {0}…</translation>
     </message>
     <message>
       <source>Install failed: {0}</source>
-      <translation type="unfinished">Install failed: {0}</translation>
+      <translation>Falha na instalação: {0}</translation>
     </message>
     <message>
       <source>{0} was not found.</source>
@@ -12712,19 +12712,19 @@ Remover este jogo do Amethyst? Apenas suas configurações salvas serão excluí
     </message>
     <message>
       <source>Identify installed mods from supported sources</source>
-      <translation type="unfinished">Identify installed mods from supported sources</translation>
+      <translation>Identificar mods instalados de fontes suportadas</translation>
     </message>
     <message>
       <source>Repository handler updated. Use Game sources to activate it.</source>
-      <translation type="unfinished">Repository handler updated. Use Game sources to activate it.</translation>
+      <translation>Manipulador de repositório atualizado. Use fontes de jogos para ativá-lo.</translation>
     </message>
     <message>
       <source>Could not save the reporting preference: {0}</source>
-      <translation type="unfinished">Could not save the reporting preference: {0}</translation>
+      <translation>Não foi possível salvar a preferência de relatório: {0}</translation>
     </message>
     <message>
       <source>Automatic diagnostic reports</source>
-      <translation type="unfinished">Automatic diagnostic reports</translation>
+      <translation>Relatórios de diagnóstico automáticos</translation>
     </message>
     <message>
       <source>Enable automatic reporting to send crash and critical error reports to Sentry. Selected reports include system information and recent warnings and errors that may contain mod names and paths. Sentry receives your IP address when a report is sent.
@@ -12736,23 +12736,23 @@ Reporting starts after your next restart. You can change this under Settings →
     </message>
     <message>
       <source>Enable reporting</source>
-      <translation type="unfinished">Enable reporting</translation>
+      <translation>Habilitar relatório</translation>
     </message>
     <message>
       <source>Leave reporting off</source>
-      <translation type="unfinished">Leave reporting off</translation>
+      <translation>Sair do relatório desligado</translation>
     </message>
     <message>
       <source>This mod's provider dependencies are missing: {0}</source>
-      <translation type="unfinished">This mod's provider dependencies are missing: {0}</translation>
+      <translation>As dependências deste provedor de mods estão faltando: {0}</translation>
     </message>
     <message>
       <source>Identifying installed mods…</source>
-      <translation type="unfinished">Identifying installed mods…</translation>
+      <translation>Identificando mods instalados…</translation>
     </message>
     <message>
       <source>Identified {0} mod(s); skipped {1}.</source>
-      <translation type="unfinished">Identified {0} mod(s); skipped {1}.</translation>
+      <translation>Identificado mod {0} ; ignorado {1}.</translation>
     </message>
     <message>
       <source>Game changed. Open the manifest again for the selected game.</source>
@@ -12824,19 +12824,19 @@ Pressione Implantação para aplicar seus mods, depois inicie o jogo pelo Steam,
     </message>
     <message>
       <source>Select a New Vegas profile.</source>
-      <translation type="unfinished">Select a New Vegas profile.</translation>
+      <translation>Selecione um Novo Perfil Vegas.</translation>
     </message>
     <message>
       <source>Preparing {0}…</source>
-      <translation type="unfinished">Preparing {0}…</translation>
+      <translation>Preparando {0}…</translation>
     </message>
     <message>
       <source>This profile has no NVForever logs yet.</source>
-      <translation type="unfinished">This profile has no NVForever logs yet.</translation>
+      <translation>Este perfil ainda não possui registros do NVForever.</translation>
     </message>
     <message>
       <source>Launch NVForever to create this profile’s NVForever folder.</source>
-      <translation type="unfinished">Launch NVForever to create this profile’s NVForever folder.</translation>
+      <translation>Inicie o NVForever para criar a pasta NVForever do perfil.</translation>
     </message>
     <message>
       <source>LSFG / MAKO controls</source>
@@ -12852,59 +12852,59 @@ Pressione Implantação para aplicar seus mods, depois inicie o jogo pelo Steam,
     </message>
     <message>
       <source>Install or Update NVForever</source>
-      <translation type="unfinished">Install or Update NVForever</translation>
+      <translation>Instalar ou atualizar o NVForever</translation>
     </message>
     <message>
       <source>NVForever display settings…</source>
-      <translation type="unfinished">NVForever display settings…</translation>
+      <translation>Configurações de exibição NVForever…</translation>
     </message>
     <message>
       <source>Steam launch command…</source>
-      <translation type="unfinished">Steam launch command…</translation>
+      <translation>Comando de inicialização do Steam…</translation>
     </message>
     <message>
       <source>Open NVForever folder</source>
-      <translation type="unfinished">Open NVForever folder</translation>
+      <translation>Abrir pasta NVForever</translation>
     </message>
     <message>
       <source>Open NVForever logs</source>
-      <translation type="unfinished">Open NVForever logs</translation>
+      <translation>Abrir logs do NVForever</translation>
     </message>
     <message>
       <source>Could not create the Steam shortcut. {0}</source>
-      <translation type="unfinished">Could not create the Steam shortcut. {0}</translation>
+      <translation>Não foi possível criar o atalho Steam. {0}</translation>
     </message>
     <message>
       <source>In Steam, choose Games → Add a Non-Steam Game to My Library → Browse, then select this script. Leave forced compatibility off.</source>
-      <translation type="unfinished">In Steam, choose Games → Add a Non-Steam Game to My Library → Browse, then select this script. Leave forced compatibility off.</translation>
+      <translation>No Steam, escolha Jogos → Adicionar uma Partida Não Steam para Minha Biblioteca → Navegar e depois selecione este script. Deixe a compatibilidade forçada desligada.</translation>
     </message>
     <message>
       <source>Shortcut file</source>
-      <translation type="unfinished">Shortcut file</translation>
+      <translation>Arquivo de atalho</translation>
     </message>
     <message>
       <source>This shortcut always launches the {0} profile with NVForever and picks up its current mods and load order.</source>
-      <translation type="unfinished">This shortcut always launches the {0} profile with NVForever and picks up its current mods and load order.</translation>
+      <translation>Este atalho sempre lança o perfil {0} com o NVForever e coleta seus atuais mods e carrega a ordem.</translation>
     </message>
     <message>
       <source>NVForever</source>
-      <translation type="unfinished">NVForever</translation>
+      <translation>NVForever</translation>
     </message>
     <message>
       <source>Could not read NVForever display settings. {0}</source>
-      <translation type="unfinished">Could not read NVForever display settings. {0}</translation>
+      <translation>Não foi possível ler as configurações de exibição do NVForever. {0}</translation>
     </message>
     <message>
       <source>Could not read launch settings: {0}</source>
-      <translation type="unfinished">Could not read launch settings: {0}</translation>
+      <translation>Não foi possível ler as configurações de inicialização: {0}</translation>
     </message>
     <message>
       <source>The selected game or profile changed. Reopen launch settings.</source>
-      <translation type="unfinished">The selected game or profile changed. Reopen launch settings.</translation>
+      <translation>O jogo ou perfil selecionado foi alterado. Reabra as configurações de execução.</translation>
     </message>
     <message>
       <source>Could not save launch settings: {0}</source>
-      <translation type="unfinished">Could not save launch settings: {0}</translation>
+      <translation>Não foi possível salvar as configurações de inicialização: {0}</translation>
     </message>
     <message>
       <source>Waiting for profile updates…</source>
@@ -13474,7 +13474,7 @@ Restaurar agora?</translation>
     </message>
     <message>
       <source>Report Bug</source>
-      <translation type="unfinished">Report Bug</translation>
+      <translation>Relatar erro</translation>
     </message>
     <message>
       <source>Clear Log</source>
@@ -13510,7 +13510,7 @@ Restaurar agora?</translation>
     </message>
     <message>
       <source>Bug report sent. Reference {0}</source>
-      <translation type="unfinished">Bug report sent. Reference {0}</translation>
+      <translation>Relatório de erro enviado. Referência {0}</translation>
     </message>
     <message>
       <source>The log is empty.</source>
@@ -14513,11 +14513,11 @@ Essa ação não pode ser desfeita.</translation>
     </message>
     <message>
       <source>Link to source…</source>
-      <translation type="unfinished">Link to source…</translation>
+      <translation>Link para a fonte…</translation>
     </message>
     <message>
       <source>Edit source link…</source>
-      <translation type="unfinished">Edit source link…</translation>
+      <translation>Editar link de origem…</translation>
     </message>
     <message>
       <source>Custom URL</source>
@@ -14693,15 +14693,15 @@ Essa ação não pode ser desfeita.</translation>
     </message>
     <message>
       <source>View Comments</source>
-      <translation type="unfinished">View Comments</translation>
+      <translation>Ver Comentários</translation>
     </message>
     <message>
       <source>View Comments ({0})</source>
-      <translation type="unfinished">View Comments ({0})</translation>
+      <translation>Visualizar Comentários ({0})</translation>
     </message>
     <message>
       <source>Open in Nexus browser</source>
-      <translation type="unfinished">Open in Nexus browser</translation>
+      <translation>Abrir no navegador Nexus</translation>
     </message>
     <message>
       <source>Open on mod.io</source>
@@ -15767,222 +15767,222 @@ Your modlist was restored before downgrading - use Deploy to put it back.</sourc
     <name>NVForeverDisplayOverlay</name>
     <message>
       <source>NVForever display settings</source>
-      <translation type="unfinished">NVForever display settings</translation>
+      <translation>Configurações de exibição NVForever</translation>
     </message>
     <message>
       <source>Applies to all New Vegas profiles the next time NVForever starts.</source>
-      <translation type="unfinished">Applies to all New Vegas profiles the next time NVForever starts.</translation>
+      <translation>Aplica-se a todos os perfis de New Vegas na próxima vez que o NVForever iniciar.</translation>
     </message>
     <message>
       <source>Full screen</source>
-      <translation type="unfinished">Full screen</translation>
+      <translation>Tela cheia</translation>
     </message>
     <message>
       <source>Monitor</source>
-      <translation type="unfinished">Monitor</translation>
+      <translation>Monitorar</translation>
     </message>
     <message>
       <source>System default</source>
-      <translation type="unfinished">System default</translation>
+      <translation>Padrão do sistema</translation>
     </message>
     <message>
       <source>Window resolution</source>
-      <translation type="unfinished">Window resolution</translation>
+      <translation>Resolução da janela</translation>
     </message>
     <message>
       <source>Fullscreen resolution</source>
-      <translation type="unfinished">Fullscreen resolution</translation>
+      <translation>Resolução de tela cheia</translation>
     </message>
     <message>
       <source>Display sync</source>
-      <translation type="unfinished">Display sync</translation>
+      <translation>Exibir sincronização</translation>
     </message>
     <message>
       <source>Vertical sync</source>
-      <translation type="unfinished">Vertical sync</translation>
+      <translation>Sincronização vertical</translation>
     </message>
     <message>
       <source>Variable refresh</source>
-      <translation type="unfinished">Variable refresh</translation>
+      <translation>Atualização da variável</translation>
     </message>
     <message>
       <source>Off</source>
-      <translation type="unfinished">Off</translation>
+      <translation>Desligado</translation>
     </message>
     <message>
       <source>Frame rate limit</source>
-      <translation type="unfinished">Frame rate limit</translation>
+      <translation>Taxa limite de quadros</translation>
     </message>
     <message>
       <source>Upscaler</source>
-      <translation type="unfinished">Upscaler</translation>
+      <translation>Escala</translation>
     </message>
     <message>
       <source>Upscaling mode</source>
-      <translation type="unfinished">Upscaling mode</translation>
+      <translation>Modo de redimensionamento</translation>
     </message>
     <message>
       <source>Native AA</source>
-      <translation type="unfinished">Native AA</translation>
+      <translation>AA Nativo</translation>
     </message>
     <message>
       <source>Quality</source>
-      <translation type="unfinished">Quality</translation>
+      <translation>Qualidade</translation>
     </message>
     <message>
       <source>Balanced</source>
-      <translation type="unfinished">Balanced</translation>
+      <translation>Equilibrado</translation>
     </message>
     <message>
       <source>Performance</source>
-      <translation type="unfinished">Performance</translation>
+      <translation>Desempenho</translation>
     </message>
     <message>
       <source>Ultra Performance</source>
-      <translation type="unfinished">Ultra Performance</translation>
+      <translation>Ultra Desempenho</translation>
     </message>
     <message>
       <source>Anti-aliasing</source>
-      <translation type="unfinished">Anti-aliasing</translation>
+      <translation>Anti-aliasing</translation>
     </message>
     <message>
       <source>HUD scale</source>
-      <translation type="unfinished">HUD scale</translation>
+      <translation>Escala da HUD</translation>
     </message>
     <message>
       <source>Menu scale</source>
-      <translation type="unfinished">Menu scale</translation>
+      <translation>Escala do menu</translation>
     </message>
     <message>
       <source>FPS counter</source>
-      <translation type="unfinished">FPS counter</translation>
+      <translation>Contador de FPS</translation>
     </message>
     <message>
       <source>Cancel</source>
-      <translation type="unfinished">Cancel</translation>
+      <translation>cancelar</translation>
     </message>
     <message>
       <source>Save</source>
-      <translation type="unfinished">Save</translation>
+      <translation>Guardar</translation>
     </message>
     <message>
       <source>Width x height</source>
-      <translation type="unfinished">Width x height</translation>
+      <translation>Largura x altura</translation>
     </message>
     <message>
       <source>Enter a resolution such as 1280x800, or choose desktop for fullscreen.</source>
-      <translation type="unfinished">Enter a resolution such as 1280x800, or choose desktop for fullscreen.</translation>
+      <translation>Digite uma resolução como 1280x800 ou escolha o desktop para tela cheia.</translation>
     </message>
     <message>
       <source>Could not save NVForever settings. {0}</source>
-      <translation type="unfinished">Could not save NVForever settings. {0}</translation>
+      <translation>Não foi possível salvar as configurações de NVForever. {0}</translation>
     </message>
   </context>
   <context>
     <name>NVForeverView</name>
     <message>
       <source>Install or Update NVForever</source>
-      <translation type="unfinished">Install or Update NVForever</translation>
+      <translation>Instalar ou atualizar o NVForever</translation>
     </message>
     <message>
       <source>NVForever engine</source>
-      <translation type="unfinished">NVForever engine</translation>
+      <translation>Motor NVForever</translation>
     </message>
     <message>
       <source>Run New Vegas natively with your active Amethyst mod list and separate saves for each profile. NVForever provides some script-extender functions internally. Mods that depend on Windows NVSE DLLs may be incompatible.</source>
-      <translation type="unfinished">Run New Vegas natively with your active Amethyst mod list and separate saves for each profile. NVForever provides some script-extender functions internally. Mods that depend on Windows NVSE DLLs may be incompatible.</translation>
+      <translation>Execute novos Vegas nativamente com sua lista ativa de mod Ametista e economiza separadamente para cada perfil. O NVForever fornece algumas funções internas de um extensor de script. Mods que dependem do Windows NVSE DLLs podem ser incompatíveis.</translation>
     </message>
     <message>
       <source>Stable releases only</source>
-      <translation type="unfinished">Stable releases only</translation>
+      <translation>Somente versões estáveis</translation>
     </message>
     <message>
       <source>Install</source>
-      <translation type="unfinished">Install</translation>
+      <translation>Instale</translation>
     </message>
     <message>
       <source>Choose archive…</source>
-      <translation type="unfinished">Choose archive…</translation>
+      <translation>Escolher arquivo…</translation>
     </message>
     <message>
       <source>Check for releases</source>
-      <translation type="unfinished">Check for releases</translation>
+      <translation>Procurar por versões</translation>
     </message>
     <message>
       <source>Cancel</source>
-      <translation type="unfinished">Cancel</translation>
+      <translation>cancelar</translation>
     </message>
     <message>
       <source>NVForever requires a Linux x86-64 host.</source>
-      <translation type="unfinished">NVForever requires a Linux x86-64 host.</translation>
+      <translation>NVForever requer um host Linux x86-64.</translation>
     </message>
     <message>
       <source>Installed version: {0}</source>
-      <translation type="unfinished">Installed version: {0}</translation>
+      <translation>Versão instalada: {0}</translation>
     </message>
     <message>
       <source>NVForever is not installed.</source>
-      <translation type="unfinished">NVForever is not installed.</translation>
+      <translation>O NVForever não está instalado.</translation>
     </message>
     <message>
       <source>Prerelease</source>
-      <translation type="unfinished">Prerelease</translation>
+      <translation>Pré-lançamento</translation>
     </message>
     <message>
       <source>Stable</source>
-      <translation type="unfinished">Stable</translation>
+      <translation>Estável</translation>
     </message>
     <message>
       <source>{0} ({1})</source>
-      <translation type="unfinished">{0} ({1})</translation>
+      <translation>{0} ({1})</translation>
     </message>
     <message>
       <source>No compatible releases</source>
-      <translation type="unfinished">No compatible releases</translation>
+      <translation>Não há versões compatíveis</translation>
     </message>
     <message>
       <source>Update</source>
-      <translation type="unfinished">Update</translation>
+      <translation>Atualização</translation>
     </message>
     <message>
       <source>Cancelling…</source>
-      <translation type="unfinished">Cancelling…</translation>
+      <translation>Cancelando…</translation>
     </message>
     <message>
       <source>Cancelled.</source>
-      <translation type="unfinished">Cancelled.</translation>
+      <translation>Cancelado</translation>
     </message>
     <message>
       <source>NVForever {0} is ready to play.</source>
-      <translation type="unfinished">NVForever {0} is ready to play.</translation>
+      <translation>NVForever {0} está pronto para jogar.</translation>
     </message>
     <message>
       <source>GitHub has no compatible Linux releases.</source>
-      <translation type="unfinished">GitHub has no compatible Linux releases.</translation>
+      <translation>O GitHub não tem versões compatíveis com Linux.</translation>
     </message>
     <message>
       <source>Checking GitHub for NVForever releases…</source>
-      <translation type="unfinished">Checking GitHub for NVForever releases…</translation>
+      <translation>Verificando o GitHub para versões de NVForever…</translation>
     </message>
     <message>
       <source>Choose an NVForever Linux archive</source>
-      <translation type="unfinished">Choose an NVForever Linux archive</translation>
+      <translation>Escolha um arquivo Linux NVForever</translation>
     </message>
     <message>
       <source>Linux release archives</source>
-      <translation type="unfinished">Linux release archives</translation>
+      <translation>Arquivos de lançamento Linux</translation>
     </message>
     <message>
       <source>Installing NVForever…</source>
-      <translation type="unfinished">Installing NVForever…</translation>
+      <translation>Instalando NVForever…</translation>
     </message>
     <message>
       <source>Downloading {0}… {1}%</source>
-      <translation type="unfinished">Downloading {0}… {1}%</translation>
+      <translation>Baixando {0}… {1}%</translation>
     </message>
     <message>
       <source>Downloading {0}…</source>
-      <translation type="unfinished">Downloading {0}…</translation>
+      <translation>Baixando {0}…</translation>
     </message>
   </context>
   <context>
@@ -16417,19 +16417,19 @@ Arquivos instaladores extraídos são removidos após a instalação ou quando v
     </message>
     <message>
       <source>Mod {0}</source>
-      <translation type="unfinished">Mod {0}</translation>
+      <translation>Mod {0}</translation>
     </message>
     <message>
       <source>Images: {0}</source>
-      <translation type="unfinished">Images: {0}</translation>
+      <translation>Imagens: {0}</translation>
     </message>
     <message>
       <source>This Nexus mod belongs to another game.</source>
-      <translation type="unfinished">This Nexus mod belongs to another game.</translation>
+      <translation>Este mod Nexus pertence a outro jogo.</translation>
     </message>
     <message>
       <source>Could not open Nexus mod {0}.</source>
-      <translation type="unfinished">Could not open Nexus mod {0}.</translation>
+      <translation>Não foi possível abrir o mod Nexus {0}.</translation>
     </message>
     <message>
       <source>View details</source>
@@ -16628,62 +16628,62 @@ Por dia: {1}</translation>
     <name>NexusMediaTab</name>
     <message>
       <source>Previous image</source>
-      <translation type="unfinished">Previous image</translation>
+      <translation>Imagem anterior</translation>
     </message>
     <message>
       <source>Next image</source>
-      <translation type="unfinished">Next image</translation>
+      <translation>Próxima imagem</translation>
     </message>
     <message>
       <source>Gallery thumbnails</source>
-      <translation type="unfinished">Gallery thumbnails</translation>
+      <translation>Miniaturas da galeria</translation>
     </message>
     <message>
       <source>Retry</source>
-      <translation type="unfinished">Retry</translation>
+      <translation>Repetir</translation>
     </message>
     <message>
       <source>Adult images hidden</source>
-      <translation type="unfinished">Adult images hidden</translation>
+      <translation>Imagens de adultos ocultas</translation>
     </message>
     <message>
       <source>Loading gallery…</source>
-      <translation type="unfinished">Loading gallery…</translation>
+      <translation>Carregando Galeria…</translation>
     </message>
     <message>
       <source>Could not load the gallery.</source>
-      <translation type="unfinished">Could not load the gallery.</translation>
+      <translation>Não foi possível carregar a galeria.</translation>
     </message>
     <message>
       <source>No gallery images available.</source>
-      <translation type="unfinished">No gallery images available.</translation>
+      <translation>Nenhuma galeria disponível</translation>
     </message>
     <message>
       <source>{0} of {1}</source>
-      <translation type="unfinished">{0} of {1}</translation>
+      <translation>{0} de {1}</translation>
     </message>
     <message>
       <source>Loading image…</source>
-      <translation type="unfinished">Loading image…</translation>
+      <translation>Carregando imagem…</translation>
     </message>
     <message>
       <source>Could not load this image.</source>
-      <translation type="unfinished">Could not load this image.</translation>
+      <translation>Não foi possível carregar esta imagem.</translation>
     </message>
   </context>
   <context>
     <name>NexusModCard</name>
     <message>
       <source>Previous image</source>
-      <translation type="unfinished">Previous image</translation>
+      <translation>Imagem anterior</translation>
     </message>
     <message>
       <source>Next image</source>
-      <translation type="unfinished">Next image</translation>
+      <translation>Próxima imagem</translation>
     </message>
     <message>
       <source>Open image viewer</source>
-      <translation type="unfinished">Open image viewer</translation>
+      <translation>Abrir visualizador de imagens</translation>
     </message>
     <message>
       <source>Select for Download selected</source>
@@ -16723,23 +16723,23 @@ Por dia: {1}</translation>
     </message>
     <message>
       <source>Adult images hidden</source>
-      <translation type="unfinished">Adult images hidden</translation>
+      <translation>Imagens de adultos ocultas</translation>
     </message>
     <message>
       <source>Loading image…</source>
-      <translation type="unfinished">Loading image…</translation>
+      <translation>Carregando imagem…</translation>
     </message>
     <message>
       <source>Could not load the gallery.</source>
-      <translation type="unfinished">Could not load the gallery.</translation>
+      <translation>Não foi possível carregar a galeria.</translation>
     </message>
     <message>
       <source>No gallery images available.</source>
-      <translation type="unfinished">No gallery images available.</translation>
+      <translation>Nenhuma galeria disponível</translation>
     </message>
     <message>
       <source>Could not load this image.</source>
-      <translation type="unfinished">Could not load this image.</translation>
+      <translation>Não foi possível carregar esta imagem.</translation>
     </message>
   </context>
   <context>
@@ -16814,15 +16814,15 @@ Por dia: {1}</translation>
     </message>
     <message>
       <source>Media</source>
-      <translation type="unfinished">Media</translation>
+      <translation>Multimídia</translation>
     </message>
     <message>
       <source>Comments ↗</source>
-      <translation type="unfinished">Comments ↗</translation>
+      <translation>Comentários ↗️</translation>
     </message>
     <message>
       <source>Open this mod's Posts tab in your web browser</source>
-      <translation type="unfinished">Open this mod's Posts tab in your web browser</translation>
+      <translation>Abra a guia Posts deste mod no seu navegador da web</translation>
     </message>
     <message>
       <source>Mod {0}</source>
@@ -17025,7 +17025,7 @@ Por dia: {1}</translation>
     </message>
     <message>
       <source>Qt OpenGL support is unavailable.</source>
-      <translation type="unfinished">Qt OpenGL support is unavailable.</translation>
+      <translation>O suporte a Qt OpenGL não está disponível.</translation>
     </message>
     <message>
       <source>Camera</source>
@@ -17629,11 +17629,11 @@ Verifique os arquivos do jogo na Steam e tente novamente.</translation>
     </message>
     <message>
       <source>Automatically send diagnostic reports</source>
-      <translation type="unfinished">Automatically send diagnostic reports</translation>
+      <translation>Enviar relatórios de diagnóstico automaticamente</translation>
     </message>
     <message>
       <source>Send crash and critical error reports to Sentry after your next restart. Selected reports include system information and recent warnings and errors that may contain mod names and paths. Sentry receives your IP address when a report is sent.</source>
-      <translation type="unfinished">Send crash and critical error reports to Sentry after your next restart. Selected reports include system information and recent warnings and errors that may contain mod names and paths. Sentry receives your IP address when a report is sent.</translation>
+      <translation>Enviar relatórios de erro críticos e crash para o Sentry após sua próxima reinicialização. Os relatórios selecionados incluem informações do sistema e avisos recentes e erros que podem conter nomes e caminhos de mods. O Sentry recebe seu endereço IP quando um relatório é enviado.</translation>
     </message>
     <message>
       <source>Choose Your Theme</source>
@@ -17723,7 +17723,7 @@ Cada jogo tem sua própria subpasta.</translation>
     </message>
     <message>
       <source>Could not save the reporting preference</source>
-      <translation type="unfinished">Could not save the reporting preference</translation>
+      <translation>Não foi possível salvar preferência de relatório</translation>
     </message>
   </context>
   <context>
@@ -20884,7 +20884,7 @@ Escolha Manter se esta for uma variante opcional/alternativa, e não uma substit
     </message>
     <message>
       <source>Check Updates</source>
-      <translation type="unfinished">Check Updates</translation>
+      <translation>Verificar atualizações</translation>
     </message>
     <message>
       <source>View Missing Requirements</source>
@@ -20912,7 +20912,7 @@ Escolha Manter se esta for uma variante opcional/alternativa, e não uma substit
     </message>
     <message>
       <source>Retry Check</source>
-      <translation type="unfinished">Retry Check</translation>
+      <translation>Repetir Verificação</translation>
     </message>
     <message>
       <source>{0}  (not installed)</source>
@@ -20920,11 +20920,11 @@ Escolha Manter se esta for uma variante opcional/alternativa, e não uma substit
     </message>
     <message>
       <source>Requirements check failed for {0}.</source>
-      <translation type="unfinished">Requirements check failed for {0}.</translation>
+      <translation>Verificação de requisitos falhou para {0}.</translation>
     </message>
     <message>
       <source>Requirements have not been checked for {0}.</source>
-      <translation type="unfinished">Requirements have not been checked for {0}.</translation>
+      <translation>Os requisitos não foram verificados para {0}.</translation>
     </message>
     <message>
       <source>(none)</source>
@@ -22641,11 +22641,11 @@ flatpak remote-add --user amethyst https://chrisdkn.github.io/Amethyst-Mod-Manag
     </message>
     <message>
       <source>Override list resolution with screen resolution</source>
-      <translation type="unfinished">Override list resolution with screen resolution</translation>
+      <translation>Substituir a resolução da lista com a resolução da tela</translation>
     </message>
     <message>
       <source>New Wabbajack installs start with the Display resolution override on, set to the primary screen's resolution, instead of keeping the resolution in the list author's game INIs and display-tweak files. Installations that already saved a choice keep it.</source>
-      <translation type="unfinished">New Wabbajack installs start with the Display resolution override on, set to the primary screen's resolution, instead of keeping the resolution in the list author's game INIs and display-tweak files. Installations that already saved a choice keep it.</translation>
+      <translation>Nova instalação do Wabbajack inicia com a substituição da resolução de exibição, definida como resolução principal da tela em vez de manter a resolução no jogo INIs do autor da lista e arquivos pressionados. Instalações que já salvaram uma escolha mantê-la.</translation>
     </message>
     <message>
       <source>Reset dismissed prompts…</source>
@@ -22657,15 +22657,15 @@ flatpak remote-add --user amethyst https://chrisdkn.github.io/Amethyst-Mod-Manag
     </message>
     <message>
       <source>Diagnostics</source>
-      <translation type="unfinished">Diagnostics</translation>
+      <translation>Diagnóstico</translation>
     </message>
     <message>
       <source>Automatically send crash and critical error reports</source>
-      <translation type="unfinished">Automatically send crash and critical error reports</translation>
+      <translation>Enviar automaticamente relatórios de erros críticos e de erros</translation>
     </message>
     <message>
       <source>Enable reporting after your next restart. Amethyst sends queued reports to Sentry when it reopens after a crash or critical error. Selected reports include system information and recent warnings and errors that may contain mod names and paths. Sentry receives your IP address when a report is sent.</source>
-      <translation type="unfinished">Enable reporting after your next restart. Amethyst sends queued reports to Sentry when it reopens after a crash or critical error. Selected reports include system information and recent warnings and errors that may contain mod names and paths. Sentry receives your IP address when a report is sent.</translation>
+      <translation>Ativa os relatórios após o seu próximo recomeço. Ametista envia os relatórios da fila para o Sentry quando ele é reaberto após um erro de travamento ou crítico. Os relatórios selecionados incluem informações do sistema e avisos recentes e erros que podem conter nomes e caminhos de mods. O Sentry recebe seu endereço IP quando um relatório é enviado.</translation>
     </message>
     <message>
       <source>Nothing to reset</source>
@@ -22801,7 +22801,7 @@ flatpak remote-add --user amethyst https://chrisdkn.github.io/Amethyst-Mod-Manag
     </message>
     <message>
       <source>libloot</source>
-      <translation type="unfinished">libloot</translation>
+      <translation>libloot</translation>
     </message>
     <message>
       <source>Run mode</source>
@@ -23550,91 +23550,91 @@ Use Procurar para selecionar um arquivo baixado manualmente.</translation>
     <name>SourceLinkOverlay</name>
     <message>
       <source>Link mod to source</source>
-      <translation type="unfinished">Link mod to source</translation>
+      <translation>Link do mod para o código</translation>
     </message>
     <message>
       <source>Source URL</source>
-      <translation type="unfinished">Source URL</translation>
+      <translation>URL de origem</translation>
     </message>
     <message>
       <source>Resolve</source>
-      <translation type="unfinished">Resolve</translation>
+      <translation>Resolver</translation>
     </message>
     <message>
       <source>Version</source>
-      <translation type="unfinished">Version</translation>
+      <translation>Versão</translation>
     </message>
     <message>
       <source>Link anyway</source>
-      <translation type="unfinished">Link anyway</translation>
+      <translation>Vincular mesmo assim</translation>
     </message>
     <message>
       <source>Cancel</source>
-      <translation type="unfinished">Cancel</translation>
+      <translation>cancelar</translation>
     </message>
     <message>
       <source>Link</source>
-      <translation type="unfinished">Link</translation>
+      <translation>Vincular</translation>
     </message>
     <message>
       <source>Game or profile changed. Start linking again.</source>
-      <translation type="unfinished">Game or profile changed. Start linking again.</translation>
+      <translation>Jogo ou perfil alterado. Comece a vincular novamente.</translation>
     </message>
     <message>
       <source>Resolving…</source>
-      <translation type="unfinished">Resolving…</translation>
+      <translation>Resolvendo…</translation>
     </message>
     <message>
       <source>Nexus Mods</source>
-      <translation type="unfinished">Nexus Mods</translation>
+      <translation>Nexus Mods</translation>
     </message>
     <message>
       <source>Steam Workshop</source>
-      <translation type="unfinished">Steam Workshop</translation>
+      <translation>Oficina Steam</translation>
     </message>
     <message>
       <source>Manager plugin</source>
-      <translation type="unfinished">Manager plugin</translation>
+      <translation>Gerenciador de plugin</translation>
     </message>
     <message>
       <source>Checking the selected version…</source>
-      <translation type="unfinished">Checking the selected version…</translation>
+      <translation>Verificando a versão selecionada…</translation>
     </message>
     <message>
       <source>The original archive matches a different Nexus file.</source>
-      <translation type="unfinished">The original archive matches a different Nexus file.</translation>
+      <translation>O arquivo original corresponde a um arquivo Nexus diferente.</translation>
     </message>
     <message>
       <source>Could not verify the installed version ({0}).</source>
-      <translation type="unfinished">Could not verify the installed version ({0}).</translation>
+      <translation>Não foi possível verificar a versão instalada ({0}).</translation>
     </message>
     <message>
       <source>Verified against the original archive.</source>
-      <translation type="unfinished">Verified against the original archive.</translation>
+      <translation>Verificado contra o arquivo original.</translation>
     </message>
     <message>
       <source>Matches the installed version.</source>
-      <translation type="unfinished">Matches the installed version.</translation>
+      <translation>Corresponde à versão instalada.</translation>
     </message>
     <message>
       <source>Installed version could not be verified.</source>
-      <translation type="unfinished">Installed version could not be verified.</translation>
+      <translation>Versão instalada não pôde ser verificada.</translation>
     </message>
     <message>
       <source>Linking…</source>
-      <translation type="unfinished">Linking…</translation>
+      <translation>Vinculando…</translation>
     </message>
     <message>
       <source>Link cancelled.</source>
-      <translation type="unfinished">Link cancelled.</translation>
+      <translation>Link cancelado.</translation>
     </message>
     <message>
       <source>Replace existing source?</source>
-      <translation type="unfinished">Replace existing source?</translation>
+      <translation>Substituir fonte existente?</translation>
     </message>
     <message>
       <source>Replace</source>
-      <translation type="unfinished">Replace</translation>
+      <translation>Substituir</translation>
     </message>
   </context>
   <context>
@@ -25954,55 +25954,55 @@ ou use "Procurar" para selecioná-lo manualmente.</translation>
     <name>UmmView</name>
     <message>
       <source>Install Unity Mod Manager - {0}</source>
-      <translation type="unfinished">Install Unity Mod Manager - {0}</translation>
+      <translation>Instalar Unity Mod Manager - {0}</translation>
     </message>
     <message>
       <source>Install destination</source>
-      <translation type="unfinished">Install destination</translation>
+      <translation>Instalar destino</translation>
     </message>
     <message>
       <source>Game folder (restores to vanilla first)</source>
-      <translation type="unfinished">Game folder (restores to vanilla first)</translation>
+      <translation>Pasta do jogo (restaura para o vanilla primeiro)</translation>
     </message>
     <message>
       <source>Root_Folder (staging)</source>
-      <translation type="unfinished">Root_Folder (staging)</translation>
+      <translation>Root_Folder (staging)</translation>
     </message>
     <message>
       <source>As a managed mod (root-flagged)</source>
-      <translation type="unfinished">As a managed mod (root-flagged)</translation>
+      <translation>Como um mod gerenciado (root flagged)</translation>
     </message>
     <message>
       <source>Step 1: Get Unity Mod Manager</source>
-      <translation type="unfinished">Step 1: Get Unity Mod Manager</translation>
+      <translation>Passo 1: Obtenha o Gerenciador de Mod da Unidade</translation>
     </message>
     <message>
       <source>Download Unity Mod Manager from Nexus Mods (Files tab, main file),
 then come back here. The archive is found in your Downloads
 folder automatically, or use Browse to select it.</source>
-      <translation type="unfinished">Download Unity Mod Manager from Nexus Mods (Files tab, main file),
-then come back here. The archive is found in your Downloads
-folder automatically, or use Browse to select it.</translation>
+      <translation>Baixe o Unity Mod Manager de Nexus Mods (aba Arquivos, arquivo principal),
+então volte aqui. O arquivo é encontrado na pasta Downloads
+automaticamente ou use a Navegação para selecioná-lo.</translation>
     </message>
     <message>
       <source>Open Download Page</source>
-      <translation type="unfinished">Open Download Page</translation>
+      <translation>Abrir página de download</translation>
     </message>
     <message>
       <source>Browse…</source>
-      <translation type="unfinished">Browse…</translation>
+      <translation>Navegar…</translation>
     </message>
     <message>
       <source>Try Again</source>
-      <translation type="unfinished">Try Again</translation>
+      <translation>Tente novamente</translation>
     </message>
     <message>
       <source>Next →</source>
-      <translation type="unfinished">Next →</translation>
+      <translation>Próximo →</translation>
     </message>
     <message>
       <source>Found: {0}</source>
-      <translation type="unfinished">Found: {0}</translation>
+      <translation>Encontrado: {0}</translation>
     </message>
     <message>
       <source>Unity Mod Manager archive not found in Downloads.
@@ -26012,33 +26012,33 @@ Download it, then press Try Again, or use Browse.</translation>
     </message>
     <message>
       <source>Select the Unity Mod Manager archive</source>
-      <translation type="unfinished">Select the Unity Mod Manager archive</translation>
+      <translation>Selecione o arquivo do Gerenciador de Mod Unity</translation>
     </message>
     <message>
       <source>Selected: {0}</source>
-      <translation type="unfinished">Selected: {0}</translation>
+      <translation>Selecionado: {0}</translation>
     </message>
     <message>
       <source>{0}
 Choose the install destination, then click Next.</source>
-      <translation type="unfinished">{0}
-Choose the install destination, then click Next.</translation>
+      <translation>{0}
+Escolha o destino de instalação e clique em Avançar.</translation>
     </message>
     <message>
       <source>Step 2: Install Unity Mod Manager</source>
-      <translation type="unfinished">Step 2: Install Unity Mod Manager</translation>
+      <translation>Passo 2: Instalar Unity Mod Manager</translation>
     </message>
     <message>
       <source>Done</source>
-      <translation type="unfinished">Done</translation>
+      <translation>Concluído</translation>
     </message>
     <message>
       <source>Error: {0}</source>
-      <translation type="unfinished">Error: {0}</translation>
+      <translation>Erro: {0}</translation>
     </message>
     <message>
       <source>Replace Unity Mod Manager?</source>
-      <translation type="unfinished">Replace Unity Mod Manager?</translation>
+      <translation>Substituir Unity Mod Manager?</translation>
     </message>
     <message>
       <source>This replaces all files in the existing mod folder, including any local changes.
@@ -26050,27 +26050,27 @@ Choose the install destination, then click Next.</translation>
     </message>
     <message>
       <source>Replace</source>
-      <translation type="unfinished">Replace</translation>
+      <translation>Substituir</translation>
     </message>
     <message>
       <source>Cancel</source>
-      <translation type="unfinished">Cancel</translation>
+      <translation>cancelar</translation>
     </message>
     <message>
       <source>Preparing Unity Mod Manager…</source>
-      <translation type="unfinished">Preparing Unity Mod Manager…</translation>
+      <translation>Preparando Unity Mod Manager…</translation>
     </message>
     <message>
       <source>Restoring the game folder…</source>
-      <translation type="unfinished">Restoring the game folder…</translation>
+      <translation>Restaurando a pasta do jogo…</translation>
     </message>
     <message>
       <source>Deploy before launching to configure the Wine DLL override.</source>
-      <translation type="unfinished">Deploy before launching to configure the Wine DLL override.</translation>
+      <translation>Implante antes de iniciar para configurar a substituição de Wine DLL.</translation>
     </message>
     <message>
       <source>Enable Unity Mod Manager in the modlist if needed, then Deploy before launching.</source>
-      <translation type="unfinished">Enable Unity Mod Manager in the modlist if needed, then Deploy before launching.</translation>
+      <translation>Habilite o Gerenciador de Mod Unity na lista de mods, se necessário, então implante antes de iniciar.</translation>
     </message>
     <message>
       <source>Unity Mod Manager installed successfully!
@@ -26079,12 +26079,12 @@ Choose the install destination, then click Next.</translation>
 {2}
 
 Click Done to close.</source>
-      <translation type="unfinished">Unity Mod Manager installed successfully!
-{0} file(s) installed into the {1}.
+      <translation>Unity Mod Manager instalado com sucesso!
+{0} arquivo(s) instalado(s) no {1}.
 
 {2}
 
-Click Done to close.</translation>
+Clique em OK em OK para fechar.</translation>
     </message>
   </context>
   <context>
@@ -28949,11 +28949,11 @@ Publicar faz com que essa revisão seja instalada pelos usuários. Não pode ser
     <name>self._window</name>
     <message>
       <source>An archive operation is already running.</source>
-      <translation type="unfinished">An archive operation is already running.</translation>
+      <translation>Uma operação de arquivo já está em execução.</translation>
     </message>
     <message>
       <source>Archive operation failed: {0}</source>
-      <translation type="unfinished">Archive operation failed: {0}</translation>
+      <translation>Falha na operação de arquivo: {0}</translation>
     </message>
   </context>
   <context>
@@ -29111,39 +29111,39 @@ Publicar faz com que essa revisão seja instalada pelos usuários. Não pode ser
     </message>
     <message>
       <source>Removed {0} archive(s)</source>
-      <translation type="unfinished">Removed {0} archive(s)</translation>
+      <translation>Arquivo(s) {0} removido(s)</translation>
     </message>
     <message>
       <source>Remove archives</source>
-      <translation type="unfinished">Remove archives</translation>
+      <translation>Remover arquivos</translation>
     </message>
     <message>
       <source>Permanently delete {0} archive(s) from disk?</source>
-      <translation type="unfinished">Permanently delete {0} archive(s) from disk?</translation>
+      <translation>Excluir permanentemente o arquivo {0} do disco?</translation>
     </message>
     <message>
       <source>Delete</source>
-      <translation type="unfinished">Delete</translation>
+      <translation>excluir</translation>
     </message>
     <message>
       <source>Selected archives share a destination filename.</source>
-      <translation type="unfinished">Selected archives share a destination filename.</translation>
+      <translation>Arquivos selecionados compartilham um nome de arquivo.</translation>
     </message>
     <message>
       <source>Moved {0} archive(s)</source>
-      <translation type="unfinished">Moved {0} archive(s)</translation>
+      <translation>Arquivos {0} movido(s)</translation>
     </message>
     <message>
       <source>Overwrite archives</source>
-      <translation type="unfinished">Overwrite archives</translation>
+      <translation>Sobrescrever arquivos</translation>
     </message>
     <message>
       <source>{0} file(s) already exist in that folder and will be overwritten.</source>
-      <translation type="unfinished">{0} file(s) already exist in that folder and will be overwritten.</translation>
+      <translation>O arquivo(s) {0} já existe nessa pasta e será substituído.</translation>
     </message>
     <message>
       <source>Overwrite</source>
-      <translation type="unfinished">Overwrite</translation>
+      <translation>Substituir</translation>
     </message>
   </context>
 </TS>
