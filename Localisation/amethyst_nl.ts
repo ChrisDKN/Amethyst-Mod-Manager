@@ -1958,19 +1958,19 @@ Sluit het programma als je klaar bent en klik vervolgens op ‘Gereed’.</trans
     </message>
     <message>
       <source>Enter a summary and describe what happened.</source>
-      <translation type="unfinished">Enter a summary and describe what happened.</translation>
+      <translation>Voer een samenvatting in en beschrijf wat er gebeurd is.</translation>
     </message>
     <message>
       <source>Keep the report under {0} characters.</source>
-      <translation type="unfinished">Keep the report under {0} characters.</translation>
+      <translation>Houd het rapport onder {0} tekens.</translation>
     </message>
     <message>
       <source>Sending report…</source>
-      <translation type="unfinished">Sending report…</translation>
+      <translation>Rapport verzenden…</translation>
     </message>
     <message>
       <source>Could not send the report. Your text is still here. Try again.</source>
-      <translation type="unfinished">Could not send the report. Your text is still here. Try again.</translation>
+      <translation>Het rapport kon niet worden verzonden. Probeer het opnieuw.</translation>
     </message>
   </context>
   <context>
@@ -3402,7 +3402,7 @@ De md5 cache wordt bewaard. Archieven worden indien nodig opnieuw gedownload. Ca
     </message>
     <message>
       <source>Restore the previous deployment here before changing locations.</source>
-      <translation type="unfinished">Restore the previous deployment here before changing locations.</translation>
+      <translation>Herstel de vorige implementatie hier voordat je de locaties wijzigt.</translation>
     </message>
     <message>
       <source>Preserve custom mods.settings priorities, or use the collection's load order when no custom priorities exist. Other mods keep their alphabetical order. Enabled by default. Turn this off to assign all priorities from the modlist. Redeploy to apply changes.</source>
@@ -3758,7 +3758,7 @@ De instellingen van het standaardprofiel blijven ongewijzigd.</translation>
     </message>
     <message>
       <source>Required game files or folders are missing: {0}</source>
-      <translation type="unfinished">Required game files or folders are missing: {0}</translation>
+      <translation>Vereiste spelbestanden of mappen ontbreken: {0}</translation>
     </message>
     <message>
       <source>Game executable not found on any drive.</source>
@@ -3842,7 +3842,7 @@ Flatpak past nieuwe filesystem toegang toe bij de volgende lancering. Herstart n
     </message>
     <message>
       <source>Select an existing Wine or Proton prefix and a mod path within it.</source>
-      <translation type="unfinished">Select an existing Wine or Proton prefix and a mod path within it.</translation>
+      <translation>Selecteer een bestaand Wijn- of Proton voorvoegsel en een mod pad erin.</translation>
     </message>
     <message>
       <source>Enter an absolute OpenMW configuration path.</source>
@@ -3922,11 +3922,11 @@ Je niet-opgeslagen locatie wijzigingen zullen in dit formulier worden bewaard. S
     </message>
     <message>
       <source>Restore with missing deployment locations?</source>
-      <translation type="unfinished">Restore with missing deployment locations?</translation>
+      <translation>Herstellen met ontbrekende implementatie-locaties?</translation>
     </message>
     <message>
       <source>Amethyst could not find these locations from the previous deployment. If the drive is disconnected, reconnect it before restoring. If the game or prefix moved, continue to restore files at the old locations that remain and keep backups for missing locations in staging.</source>
-      <translation type="unfinished">Amethyst could not find these locations from the previous deployment. If the drive is disconnected, reconnect it before restoring. If the game or prefix moved, continue to restore files at the old locations that remain and keep backups for missing locations in staging.</translation>
+      <translation>Deze locaties konden Amethyst niet vinden uit de vorige implementatie. Als de verbinding met de schijf wordt verbroken, verbind deze opnieuw met voordat u herstelt. Als het spel of voorvoegsel is verplaatst, ga dan door met het terugzetten van bestanden op de oude locaties die blijven bestaan en houd back-ups voor ontbrekende locaties in staging.</translation>
     </message>
     <message>
       <source>Restoring previous deployment…</source>
@@ -5404,31 +5404,31 @@ Als het klaar is schakelt de app over naar het nieuwe profiel - kom dan terug en
     </message>
     <message>
       <source>Required Install Paths</source>
-      <translation type="unfinished">Required Install Paths</translation>
+      <translation>Vereiste Installatie Paths</translation>
     </message>
     <message>
       <source>Files or folders that identify the installation. Enter one path relative to the selected installation folder per line.</source>
-      <translation type="unfinished">Files or folders that identify the installation. Enter one path relative to the selected installation folder per line.</translation>
+      <translation>Bestanden of mappen die de installatie identificeren. Voer één pad in ten opzichte van de geselecteerde installatiemap per regel.</translation>
     </message>
     <message>
       <source>Preferred Launch Executable</source>
-      <translation type="unfinished">Preferred Launch Executable</translation>
+      <translation>Geprefereerde Launch Uitvoerbaar</translation>
     </message>
     <message>
       <source>An executable relative to the game root to prefer for Play when present.</source>
-      <translation type="unfinished">An executable relative to the game root to prefer for Play when present.</translation>
+      <translation>Een uitvoerbare relatie ten opzichte van het spel root om te verkiezen voor spelen wanneer aanwezig.</translation>
     </message>
     <message>
       <source>e.g. -modded --mode "Custom Game"</source>
-      <translation type="unfinished">e.g. -modded --mode "Custom Game"</translation>
+      <translation>bijv. -modded --mode "Custom Game"</translation>
     </message>
     <message>
       <source>Default Launch Arguments</source>
-      <translation type="unfinished">Default Launch Arguments</translation>
+      <translation>Standaard Launch Arguments</translation>
     </message>
     <message>
       <source>Arguments to pass when launching the game. Quote arguments that include spaces.</source>
-      <translation type="unfinished">Arguments to pass when launching the game. Quote arguments that include spaces.</translation>
+      <translation>Argumenten om door te voeren bij het spel. Offerte argumenten die spaties bevatten.</translation>
     </message>
     <message>
       <source>Deployment</source>
@@ -5436,27 +5436,27 @@ Als het klaar is schakelt de app over naar het nieuwe profiel - kom dan terug en
     </message>
     <message>
       <source>Game installation</source>
-      <translation type="unfinished">Game installation</translation>
+      <translation>Spel installatie</translation>
     </message>
     <message>
       <source>Wine or Proton prefix</source>
-      <translation type="unfinished">Wine or Proton prefix</translation>
+      <translation>Wijn of Proton voorvoegsel</translation>
     </message>
     <message>
       <source>Mod Folder Base</source>
-      <translation type="unfinished">Mod Folder Base</translation>
+      <translation>Mod map basis</translation>
     </message>
     <message>
       <source>Choose where the mod sub-folder is located. Prefix destinations use physical deployment.</source>
-      <translation type="unfinished">Choose where the mod sub-folder is located. Prefix destinations use physical deployment.</translation>
+      <translation>Kies waar de sub-map van de mod zich bevindt. Voorvoegsel bestemmingen gebruiken fysieke implementatie.</translation>
     </message>
     <message>
       <source>Create Mod Folder on Deploy</source>
-      <translation type="unfinished">Create Mod Folder on Deploy</translation>
+      <translation>Mod map maken op implementatie</translation>
     </message>
     <message>
       <source>Allow the mod folder to be missing during game setup.</source>
-      <translation type="unfinished">Allow the mod folder to be missing during game setup.</translation>
+      <translation>Laat toe dat de mod ontbreekt tijdens het spel instellen.</translation>
     </message>
     <message>
       <source>Windows Prefix</source>
@@ -5536,11 +5536,11 @@ Als het klaar is schakelt de app over naar het nieuwe profiel - kom dan terug en
     </message>
     <message>
       <source>Frameworks</source>
-      <translation type="unfinished">Frameworks</translation>
+      <translation>Frameworks</translation>
     </message>
     <message>
       <source>Set a detection file for the Plugins tab or an executable for the Run menu. Both paths are relative to the game root.</source>
-      <translation type="unfinished">Set a detection file for the Plugins tab or an executable for the Run menu. Both paths are relative to the game root.</translation>
+      <translation>Stel een detectiebestand in voor het tabblad Plugins of een uitvoerbaar bestand voor het Uitvoeren menu. Beide paden zijn relatief aan het spel root.</translation>
     </message>
     <message>
       <source>Game Sub-folder</source>
@@ -5548,11 +5548,11 @@ Als het klaar is schakelt de app over naar het nieuwe profiel - kom dan terug en
     </message>
     <message>
       <source>Path to the mod folder relative to the Wine or Proton prefix.</source>
-      <translation type="unfinished">Path to the mod folder relative to the Wine or Proton prefix.</translation>
+      <translation>Pad naar de mod map relatief aan Wine of Proton voorvoegsel.</translation>
     </message>
     <message>
       <source>e.g. drive_c/users/steamuser/AppData/Roaming/MyGame/Mods</source>
-      <translation type="unfinished">e.g. drive_c/users/steamuser/AppData/Roaming/MyGame/Mods</translation>
+      <translation>bijv. drive_c/users/steamuser/AppData/Roaming/MyGame/Mods</translation>
     </message>
     <message>
       <source>e.g. Data   (leave empty for game root)</source>
@@ -5608,11 +5608,11 @@ Als het klaar is schakelt de app over naar het nieuwe profiel - kom dan terug en
     </message>
     <message>
       <source>Detection file</source>
-      <translation type="unfinished">Detection file</translation>
+      <translation>Detectie bestand</translation>
     </message>
     <message>
       <source>Run executable</source>
-      <translation type="unfinished">Run executable</translation>
+      <translation>Uitvoerbaar uitvoeren</translation>
     </message>
     <message>
       <source>Remove framework</source>
@@ -6635,35 +6635,35 @@ mod ‘{0}’, die in je mod-lijst zal verschijnen.</translation>
     </message>
     <message>
       <source>Step 1: Download ESLifier</source>
-      <translation type="unfinished">Step 1: Download ESLifier</translation>
+      <translation>Stap 1: Download ESLifier</translation>
     </message>
     <message>
       <source>Select the ESLifier Main archive</source>
-      <translation type="unfinished">Select the ESLifier Main archive</translation>
+      <translation>Selecteer de hoofdarchief ESLifier</translation>
     </message>
     <message>
       <source>The GitHub download could not be installed. Nexus Premium accounts download the latest Main file automatically. With a free account, open the Nexus files page and download the latest file under Main files. The wizard installs it when the download finishes.</source>
-      <translation type="unfinished">The GitHub download could not be installed. Nexus Premium accounts download the latest Main file automatically. With a free account, open the Nexus files page and download the latest file under Main files. The wizard installs it when the download finishes.</translation>
+      <translation>De GitHub download kan niet worden geïnstalleerd. Nexus Premium accounts downloaden het nieuwste Main bestand automatisch. Met een gratis account, open de Nexus bestanden pagina en download het laatste bestand onder Hoofdbestanden. De wizard installeert het wanneer de download klaar is.</translation>
     </message>
     <message>
       <source>Browse for Archive…</source>
-      <translation type="unfinished">Browse for Archive…</translation>
+      <translation>Blader naar archief…</translation>
     </message>
     <message>
       <source>Step 2: Install ESLifier</source>
-      <translation type="unfinished">Step 2: Install ESLifier</translation>
+      <translation>Stap 2: Installeer ESLifier</translation>
     </message>
     <message>
       <source>Back to Download</source>
-      <translation type="unfinished">Back to Download</translation>
+      <translation>Terug naar download</translation>
     </message>
     <message>
       <source>Step 4: Run ESLifier</source>
-      <translation type="unfinished">Step 4: Run ESLifier</translation>
+      <translation>Stap 4: Voer ESLifier uit</translation>
     </message>
     <message>
       <source>Step 3: Choose Proton Version</source>
-      <translation type="unfinished">Step 3: Choose Proton Version</translation>
+      <translation>Stap 3: Kies de Proton versie</translation>
     </message>
     <message>
       <source>Launching ESLifier…</source>
@@ -6671,43 +6671,43 @@ mod ‘{0}’, die in je mod-lijst zal verschijnen.</translation>
     </message>
     <message>
       <source>Checking GitHub for ESLifier…</source>
-      <translation type="unfinished">Checking GitHub for ESLifier…</translation>
+      <translation>Controleren op GitHub op ESLifier…</translation>
     </message>
     <message>
       <source>Downloading ESLifier {0} from GitHub…</source>
-      <translation type="unfinished">Downloading ESLifier {0} from GitHub…</translation>
+      <translation>ESLifier {0} aan het downloaden van GitHub…</translation>
     </message>
     <message>
       <source>Downloading ESLifier from GitHub… {0}%</source>
-      <translation type="unfinished">Downloading ESLifier from GitHub… {0}%</translation>
+      <translation>ESLifier aan het downloaden van GitHub… {0}%</translation>
     </message>
     <message>
       <source>Installing ESLifier…</source>
-      <translation type="unfinished">Installing ESLifier…</translation>
+      <translation>Installing ESLifier…</translation>
     </message>
     <message>
       <source>Checking for the latest Main file…</source>
-      <translation type="unfinished">Checking for the latest Main file…</translation>
+      <translation>Controleren op het nieuwste hoofdbestand…</translation>
     </message>
     <message>
       <source>Downloading ESLifier… {0}%</source>
-      <translation type="unfinished">Downloading ESLifier… {0}%</translation>
+      <translation>ESLifier… {0} % aan het downloaden</translation>
     </message>
     <message>
       <source>Waiting for the browser download to finish…</source>
-      <translation type="unfinished">Waiting for the browser download to finish…</translation>
+      <translation>Wachten op de browserdownload om… te voltooien</translation>
     </message>
     <message>
       <source>Downloading ESLifier from Nexus…</source>
-      <translation type="unfinished">Downloading ESLifier from Nexus…</translation>
+      <translation>ESLifier downloaden van Nexus…</translation>
     </message>
     <message>
       <source>Installing {0}…</source>
-      <translation type="unfinished">Installing {0}…</translation>
+      <translation>Installeren {0}…</translation>
     </message>
     <message>
       <source>Install failed: {0}</source>
-      <translation type="unfinished">Install failed: {0}</translation>
+      <translation>Installatie mislukt: {0}</translation>
     </message>
     <message>
       <source>{0} was not found.</source>
@@ -12714,47 +12714,47 @@ Verwijder dit spel van Amethyst? Alleen de opgeslagen configuratie zal verwijder
     </message>
     <message>
       <source>Identify installed mods from supported sources</source>
-      <translation type="unfinished">Identify installed mods from supported sources</translation>
+      <translation>Identificeer geïnstalleerde mods van ondersteunde bronnen</translation>
     </message>
     <message>
       <source>Repository handler updated. Use Game sources to activate it.</source>
-      <translation type="unfinished">Repository handler updated. Use Game sources to activate it.</translation>
+      <translation>Repository handler bijgewerkt. Gebruik Spelbronnen om het te activeren.</translation>
     </message>
     <message>
       <source>Could not save the reporting preference: {0}</source>
-      <translation type="unfinished">Could not save the reporting preference: {0}</translation>
+      <translation>Kon de rapportagevoorkeuren niet opslaan: {0}</translation>
     </message>
     <message>
       <source>Automatic diagnostic reports</source>
-      <translation type="unfinished">Automatic diagnostic reports</translation>
+      <translation>Automatische diagnostische rapporten</translation>
     </message>
     <message>
       <source>Enable automatic reporting to send crash and critical error reports to Sentry. Selected reports include system information and recent warnings and errors that may contain mod names and paths. Sentry receives your IP address when a report is sent.
 
 Reporting starts after your next restart. You can change this under Settings → General → Diagnostics.</source>
-      <translation type="unfinished">Enable automatic reporting to send crash and critical error reports to Sentry. Selected reports include system information and recent warnings and errors that may contain mod names and paths. Sentry receives your IP address when a report is sent.
+      <translation>Schakel automatische rapportage in om crash- en kritische foutmeldingen naar Sentry te sturen. Geselecteerde rapporten bevatten systeeminformatie en recente waarschuwingen en fouten die mod namen en pad kunnen bevatten. Sentry ontvangt uw IP-adres wanneer een rapport wordt verzonden.
 
-Reporting starts after your next restart. You can change this under Settings → General → Diagnostics.</translation>
+Rapportage start na de volgende restart. Je kunt dit wijzigen onder Instellingen → Algemeen → Diagnostics.</translation>
     </message>
     <message>
       <source>Enable reporting</source>
-      <translation type="unfinished">Enable reporting</translation>
+      <translation>Rapportage inschakelen</translation>
     </message>
     <message>
       <source>Leave reporting off</source>
-      <translation type="unfinished">Leave reporting off</translation>
+      <translation>Rapportage uit laten</translation>
     </message>
     <message>
       <source>This mod's provider dependencies are missing: {0}</source>
-      <translation type="unfinished">This mod's provider dependencies are missing: {0}</translation>
+      <translation>Deze module provider afhankelijkheden ontbreken: {0}</translation>
     </message>
     <message>
       <source>Identifying installed mods…</source>
-      <translation type="unfinished">Identifying installed mods…</translation>
+      <translation>Herkennen van geïnstalleerde mods…</translation>
     </message>
     <message>
       <source>Identified {0} mod(s); skipped {1}.</source>
-      <translation type="unfinished">Identified {0} mod(s); skipped {1}.</translation>
+      <translation>Geïdentificeerde {0} mod(s); overgeslagen {1}.</translation>
     </message>
     <message>
       <source>Game changed. Open the manifest again for the selected game.</source>
@@ -12826,19 +12826,19 @@ Druk Deploy om je mods toe te passen en start dan het spel van Steam, Heroic, Lu
     </message>
     <message>
       <source>Select a New Vegas profile.</source>
-      <translation type="unfinished">Select a New Vegas profile.</translation>
+      <translation>Selecteer een nieuw Vegas profiel.</translation>
     </message>
     <message>
       <source>Preparing {0}…</source>
-      <translation type="unfinished">Preparing {0}…</translation>
+      <translation>Voorbereiden van {0}…</translation>
     </message>
     <message>
       <source>This profile has no NVForever logs yet.</source>
-      <translation type="unfinished">This profile has no NVForever logs yet.</translation>
+      <translation>Dit profiel heeft nog geen NVForever logs.</translation>
     </message>
     <message>
       <source>Launch NVForever to create this profile’s NVForever folder.</source>
-      <translation type="unfinished">Launch NVForever to create this profile’s NVForever folder.</translation>
+      <translation>Start NVForever om dit profiel's NVForever map aan te maken.</translation>
     </message>
     <message>
       <source>LSFG / MAKO controls</source>
@@ -12854,7 +12854,7 @@ Druk Deploy om je mods toe te passen en start dan het spel van Steam, Heroic, Lu
     </message>
     <message>
       <source>Install or Update NVForever</source>
-      <translation type="unfinished">Install or Update NVForever</translation>
+      <translation>NVvoor altijd installeren of bijwerken</translation>
     </message>
     <message>
       <source>NVForever display settings…</source>
@@ -12862,51 +12862,51 @@ Druk Deploy om je mods toe te passen en start dan het spel van Steam, Heroic, Lu
     </message>
     <message>
       <source>Steam launch command…</source>
-      <translation type="unfinished">Steam launch command…</translation>
+      <translation>Steam start opdracht…</translation>
     </message>
     <message>
       <source>Open NVForever folder</source>
-      <translation type="unfinished">Open NVForever folder</translation>
+      <translation>Open NVForever map</translation>
     </message>
     <message>
       <source>Open NVForever logs</source>
-      <translation type="unfinished">Open NVForever logs</translation>
+      <translation>Open NVVoorooit Logboeken</translation>
     </message>
     <message>
       <source>Could not create the Steam shortcut. {0}</source>
-      <translation type="unfinished">Could not create the Steam shortcut. {0}</translation>
+      <translation>De Steam snelkoppeling kon niet worden aangemaakt. {0}</translation>
     </message>
     <message>
       <source>In Steam, choose Games → Add a Non-Steam Game to My Library → Browse, then select this script. Leave forced compatibility off.</source>
-      <translation type="unfinished">In Steam, choose Games → Add a Non-Steam Game to My Library → Browse, then select this script. Leave forced compatibility off.</translation>
+      <translation>In Steam kies Spellen → Voeg een Non-Steam Game toe aan Mijn Bibliotheek → Browse, en selecteer vervolgens dit script. Laat geforceerde compatibiliteit uit.</translation>
     </message>
     <message>
       <source>Shortcut file</source>
-      <translation type="unfinished">Shortcut file</translation>
+      <translation>Snelkoppeling bestand</translation>
     </message>
     <message>
       <source>This shortcut always launches the {0} profile with NVForever and picks up its current mods and load order.</source>
-      <translation type="unfinished">This shortcut always launches the {0} profile with NVForever and picks up its current mods and load order.</translation>
+      <translation>Deze snelkoppeling start altijd het {0} profiel met NVForever en pakt de huidige mods en laadvolgorde op.</translation>
     </message>
     <message>
       <source>NVForever</source>
-      <translation type="unfinished">NVForever</translation>
+      <translation>NVVooraltijd</translation>
     </message>
     <message>
       <source>Could not read NVForever display settings. {0}</source>
-      <translation type="unfinished">Could not read NVForever display settings. {0}</translation>
+      <translation>Kan NVForever weergave-instellingen niet lezen. {0}</translation>
     </message>
     <message>
       <source>Could not read launch settings: {0}</source>
-      <translation type="unfinished">Could not read launch settings: {0}</translation>
+      <translation>Kan opstart instellingen niet lezen: {0}</translation>
     </message>
     <message>
       <source>The selected game or profile changed. Reopen launch settings.</source>
-      <translation type="unfinished">The selected game or profile changed. Reopen launch settings.</translation>
+      <translation>Het geselecteerde spel of profiel is veranderd. Heropen opstart instellingen.</translation>
     </message>
     <message>
       <source>Could not save launch settings: {0}</source>
-      <translation type="unfinished">Could not save launch settings: {0}</translation>
+      <translation>Kon opstart instellingen niet opslaan: {0}</translation>
     </message>
     <message>
       <source>Waiting for profile updates…</source>
@@ -13476,7 +13476,7 @@ Nu herstellen?</translation>
     </message>
     <message>
       <source>Report Bug</source>
-      <translation type="unfinished">Report Bug</translation>
+      <translation>Bug melden</translation>
     </message>
     <message>
       <source>Clear Log</source>
@@ -13512,7 +13512,7 @@ Nu herstellen?</translation>
     </message>
     <message>
       <source>Bug report sent. Reference {0}</source>
-      <translation type="unfinished">Bug report sent. Reference {0}</translation>
+      <translation>Foutrapport verzonden. Referentie {0}</translation>
     </message>
     <message>
       <source>The log is empty.</source>
@@ -14515,7 +14515,7 @@ Dit kan niet ongedaan worden gemaakt.</translation>
     </message>
     <message>
       <source>Link to source…</source>
-      <translation type="unfinished">Link to source…</translation>
+      <translation>Link naar bron…</translation>
     </message>
     <message>
       <source>Edit source link…</source>
@@ -14695,15 +14695,15 @@ Dit kan niet ongedaan worden gemaakt.</translation>
     </message>
     <message>
       <source>View Comments</source>
-      <translation type="unfinished">View Comments</translation>
+      <translation>Bekijk reacties</translation>
     </message>
     <message>
       <source>View Comments ({0})</source>
-      <translation type="unfinished">View Comments ({0})</translation>
+      <translation>Bekijk opmerkingen ({0})</translation>
     </message>
     <message>
       <source>Open in Nexus browser</source>
-      <translation type="unfinished">Open in Nexus browser</translation>
+      <translation>Openen in Nexus browser</translation>
     </message>
     <message>
       <source>Open on mod.io</source>
@@ -15771,138 +15771,138 @@ Your modlist was restored before downgrading - use Deploy to put it back.</sourc
     <name>NVForeverDisplayOverlay</name>
     <message>
       <source>NVForever display settings</source>
-      <translation type="unfinished">NVForever display settings</translation>
+      <translation>NVVoorever weergave instellingen</translation>
     </message>
     <message>
       <source>Applies to all New Vegas profiles the next time NVForever starts.</source>
-      <translation type="unfinished">Applies to all New Vegas profiles the next time NVForever starts.</translation>
+      <translation>Van toepassing op alle nieuwe Vegas profielen de volgende keer dat NVForever start.</translation>
     </message>
     <message>
       <source>Full screen</source>
-      <translation type="unfinished">Full screen</translation>
+      <translation>Volledig scherm</translation>
     </message>
     <message>
       <source>Monitor</source>
-      <translation type="unfinished">Monitor</translation>
+      <translation>monitoren</translation>
     </message>
     <message>
       <source>System default</source>
-      <translation type="unfinished">System default</translation>
+      <translation>Standaard systeeminstelling</translation>
     </message>
     <message>
       <source>Window resolution</source>
-      <translation type="unfinished">Window resolution</translation>
+      <translation>Resolutie venster</translation>
     </message>
     <message>
       <source>Fullscreen resolution</source>
-      <translation type="unfinished">Fullscreen resolution</translation>
+      <translation>Volledig scherm resolutie</translation>
     </message>
     <message>
       <source>Display sync</source>
-      <translation type="unfinished">Display sync</translation>
+      <translation>Synchronisatie weergeven</translation>
     </message>
     <message>
       <source>Vertical sync</source>
-      <translation type="unfinished">Vertical sync</translation>
+      <translation>Verticale synchronisatie</translation>
     </message>
     <message>
       <source>Variable refresh</source>
-      <translation type="unfinished">Variable refresh</translation>
+      <translation>Variabele vernieuwen</translation>
     </message>
     <message>
       <source>Off</source>
-      <translation type="unfinished">Off</translation>
+      <translation>UIT</translation>
     </message>
     <message>
       <source>Frame rate limit</source>
-      <translation type="unfinished">Frame rate limit</translation>
+      <translation>Frame rate limiet</translation>
     </message>
     <message>
       <source>Upscaler</source>
-      <translation type="unfinished">Upscaler</translation>
+      <translation>Upscaler</translation>
     </message>
     <message>
       <source>Upscaling mode</source>
-      <translation type="unfinished">Upscaling mode</translation>
+      <translation>Upscaling modus</translation>
     </message>
     <message>
       <source>Native AA</source>
-      <translation type="unfinished">Native AA</translation>
+      <translation>Oorspronkelijke AA</translation>
     </message>
     <message>
       <source>Quality</source>
-      <translation type="unfinished">Quality</translation>
+      <translation>Kwaliteit</translation>
     </message>
     <message>
       <source>Balanced</source>
-      <translation type="unfinished">Balanced</translation>
+      <translation>Evenwichtig</translation>
     </message>
     <message>
       <source>Performance</source>
-      <translation type="unfinished">Performance</translation>
+      <translation>Prestaties</translation>
     </message>
     <message>
       <source>Ultra Performance</source>
-      <translation type="unfinished">Ultra Performance</translation>
+      <translation>Ultra Prestatie</translation>
     </message>
     <message>
       <source>Anti-aliasing</source>
-      <translation type="unfinished">Anti-aliasing</translation>
+      <translation>Anti-aliasing</translation>
     </message>
     <message>
       <source>HUD scale</source>
-      <translation type="unfinished">HUD scale</translation>
+      <translation>HUD schaal</translation>
     </message>
     <message>
       <source>Menu scale</source>
-      <translation type="unfinished">Menu scale</translation>
+      <translation>Menu schaal</translation>
     </message>
     <message>
       <source>FPS counter</source>
-      <translation type="unfinished">FPS counter</translation>
+      <translation>FPS teller</translation>
     </message>
     <message>
       <source>Cancel</source>
-      <translation type="unfinished">Cancel</translation>
+      <translation>annuleren</translation>
     </message>
     <message>
       <source>Save</source>
-      <translation type="unfinished">Save</translation>
+      <translation>Opslaan</translation>
     </message>
     <message>
       <source>Width x height</source>
-      <translation type="unfinished">Width x height</translation>
+      <translation>Breedte x hoogte</translation>
     </message>
     <message>
       <source>Enter a resolution such as 1280x800, or choose desktop for fullscreen.</source>
-      <translation type="unfinished">Enter a resolution such as 1280x800, or choose desktop for fullscreen.</translation>
+      <translation>Voer een resolutie in zoals 1280x800, of kies desktop voor volledig scherm.</translation>
     </message>
     <message>
       <source>Could not save NVForever settings. {0}</source>
-      <translation type="unfinished">Could not save NVForever settings. {0}</translation>
+      <translation>Kon NVEeuwige instellingen niet opslaan. {0}</translation>
     </message>
   </context>
   <context>
     <name>NVForeverView</name>
     <message>
       <source>Install or Update NVForever</source>
-      <translation type="unfinished">Install or Update NVForever</translation>
+      <translation>NVvoor altijd installeren of bijwerken</translation>
     </message>
     <message>
       <source>NVForever engine</source>
-      <translation type="unfinished">NVForever engine</translation>
+      <translation>NVForever motor</translation>
     </message>
     <message>
       <source>Run New Vegas natively with your active Amethyst mod list and separate saves for each profile. NVForever provides some script-extender functions internally. Mods that depend on Windows NVSE DLLs may be incompatible.</source>
-      <translation type="unfinished">Run New Vegas natively with your active Amethyst mod list and separate saves for each profile. NVForever provides some script-extender functions internally. Mods that depend on Windows NVSE DLLs may be incompatible.</translation>
+      <translation>Voer nieuwe Vegas in met je actieve Amethyst mod lijst en aparte saves voor elk profiel. NVForever biedt een aantal script-extender functies intern. Mods die afhankelijk zijn van Windows NVSE DLLs kunnen niet compatibel zijn.</translation>
     </message>
     <message>
       <source>Stable releases only</source>
-      <translation type="unfinished">Stable releases only</translation>
+      <translation>Alleen stabiele releases</translation>
     </message>
     <message>
       <source>Install</source>
-      <translation type="unfinished">Install</translation>
+      <translation>Installeren</translation>
     </message>
     <message>
       <source>Choose archive…</source>
@@ -15910,43 +15910,43 @@ Your modlist was restored before downgrading - use Deploy to put it back.</sourc
     </message>
     <message>
       <source>Check for releases</source>
-      <translation type="unfinished">Check for releases</translation>
+      <translation>Controleer op releases</translation>
     </message>
     <message>
       <source>Cancel</source>
-      <translation type="unfinished">Cancel</translation>
+      <translation>annuleren</translation>
     </message>
     <message>
       <source>NVForever requires a Linux x86-64 host.</source>
-      <translation type="unfinished">NVForever requires a Linux x86-64 host.</translation>
+      <translation>NVForever vereist een Linux x86-64 host.</translation>
     </message>
     <message>
       <source>Installed version: {0}</source>
-      <translation type="unfinished">Installed version: {0}</translation>
+      <translation>Geïnstalleerde versie: {0}</translation>
     </message>
     <message>
       <source>NVForever is not installed.</source>
-      <translation type="unfinished">NVForever is not installed.</translation>
+      <translation>NVForever is niet geïnstalleerd.</translation>
     </message>
     <message>
       <source>Prerelease</source>
-      <translation type="unfinished">Prerelease</translation>
+      <translation>Drankelease</translation>
     </message>
     <message>
       <source>Stable</source>
-      <translation type="unfinished">Stable</translation>
+      <translation>Stabiel</translation>
     </message>
     <message>
       <source>{0} ({1})</source>
-      <translation type="unfinished">{0} ({1})</translation>
+      <translation>{0} ({1})</translation>
     </message>
     <message>
       <source>No compatible releases</source>
-      <translation type="unfinished">No compatible releases</translation>
+      <translation>Geen compatibele releases</translation>
     </message>
     <message>
       <source>Update</source>
-      <translation type="unfinished">Update</translation>
+      <translation>Vernieuwen</translation>
     </message>
     <message>
       <source>Cancelling…</source>
@@ -15954,27 +15954,27 @@ Your modlist was restored before downgrading - use Deploy to put it back.</sourc
     </message>
     <message>
       <source>Cancelled.</source>
-      <translation type="unfinished">Cancelled.</translation>
+      <translation>Geannuleerd.</translation>
     </message>
     <message>
       <source>NVForever {0} is ready to play.</source>
-      <translation type="unfinished">NVForever {0} is ready to play.</translation>
+      <translation>NVForever {0} is klaar om te spelen.</translation>
     </message>
     <message>
       <source>GitHub has no compatible Linux releases.</source>
-      <translation type="unfinished">GitHub has no compatible Linux releases.</translation>
+      <translation>GitHub heeft geen compatibele Linux releases.</translation>
     </message>
     <message>
       <source>Checking GitHub for NVForever releases…</source>
-      <translation type="unfinished">Checking GitHub for NVForever releases…</translation>
+      <translation>GitHub controleren op NVForever releases…</translation>
     </message>
     <message>
       <source>Choose an NVForever Linux archive</source>
-      <translation type="unfinished">Choose an NVForever Linux archive</translation>
+      <translation>Kies een NVForever Linux archief</translation>
     </message>
     <message>
       <source>Linux release archives</source>
-      <translation type="unfinished">Linux release archives</translation>
+      <translation>Linux release archieven</translation>
     </message>
     <message>
       <source>Installing NVForever…</source>
@@ -15982,11 +15982,11 @@ Your modlist was restored before downgrading - use Deploy to put it back.</sourc
     </message>
     <message>
       <source>Downloading {0}… {1}%</source>
-      <translation type="unfinished">Downloading {0}… {1}%</translation>
+      <translation>Downloaden {0}… {1}%</translation>
     </message>
     <message>
       <source>Downloading {0}…</source>
-      <translation type="unfinished">Downloading {0}…</translation>
+      <translation>Downloaden {0}…</translation>
     </message>
   </context>
   <context>
@@ -16421,19 +16421,19 @@ Uitgepakt installatiebestanden worden verwijderd na de installatie of wanneer u 
     </message>
     <message>
       <source>Mod {0}</source>
-      <translation type="unfinished">Mod {0}</translation>
+      <translation>Mod {0}</translation>
     </message>
     <message>
       <source>Images: {0}</source>
-      <translation type="unfinished">Images: {0}</translation>
+      <translation>Afbeeldingen: {0}</translation>
     </message>
     <message>
       <source>This Nexus mod belongs to another game.</source>
-      <translation type="unfinished">This Nexus mod belongs to another game.</translation>
+      <translation>Deze Nexus mod behoort tot een ander spel.</translation>
     </message>
     <message>
       <source>Could not open Nexus mod {0}.</source>
-      <translation type="unfinished">Could not open Nexus mod {0}.</translation>
+      <translation>Kan Nexus mod {0} niet openen.</translation>
     </message>
     <message>
       <source>View details</source>
@@ -16632,39 +16632,39 @@ Per dag: {1}</translation>
     <name>NexusMediaTab</name>
     <message>
       <source>Previous image</source>
-      <translation type="unfinished">Previous image</translation>
+      <translation>Vorige afbeelding</translation>
     </message>
     <message>
       <source>Next image</source>
-      <translation type="unfinished">Next image</translation>
+      <translation>Volgende afbeelding</translation>
     </message>
     <message>
       <source>Gallery thumbnails</source>
-      <translation type="unfinished">Gallery thumbnails</translation>
+      <translation>Galerij miniaturen</translation>
     </message>
     <message>
       <source>Retry</source>
-      <translation type="unfinished">Retry</translation>
+      <translation>Opnieuw</translation>
     </message>
     <message>
       <source>Adult images hidden</source>
-      <translation type="unfinished">Adult images hidden</translation>
+      <translation>Volwassene afbeeldingen verborgen</translation>
     </message>
     <message>
       <source>Loading gallery…</source>
-      <translation type="unfinished">Loading gallery…</translation>
+      <translation>Laden van galerij…</translation>
     </message>
     <message>
       <source>Could not load the gallery.</source>
-      <translation type="unfinished">Could not load the gallery.</translation>
+      <translation>De galerij kon niet worden geladen.</translation>
     </message>
     <message>
       <source>No gallery images available.</source>
-      <translation type="unfinished">No gallery images available.</translation>
+      <translation>Geen galerijafbeeldingen beschikbaar.</translation>
     </message>
     <message>
       <source>{0} of {1}</source>
-      <translation type="unfinished">{0} of {1}</translation>
+      <translation>{0} van {1}</translation>
     </message>
     <message>
       <source>Loading image…</source>
@@ -16672,22 +16672,22 @@ Per dag: {1}</translation>
     </message>
     <message>
       <source>Could not load this image.</source>
-      <translation type="unfinished">Could not load this image.</translation>
+      <translation>Kon deze afbeelding niet laden.</translation>
     </message>
   </context>
   <context>
     <name>NexusModCard</name>
     <message>
       <source>Previous image</source>
-      <translation type="unfinished">Previous image</translation>
+      <translation>Vorige afbeelding</translation>
     </message>
     <message>
       <source>Next image</source>
-      <translation type="unfinished">Next image</translation>
+      <translation>Volgende afbeelding</translation>
     </message>
     <message>
       <source>Open image viewer</source>
-      <translation type="unfinished">Open image viewer</translation>
+      <translation>Afbeeldingsweergave openen</translation>
     </message>
     <message>
       <source>Select for Download selected</source>
@@ -16727,7 +16727,7 @@ Per dag: {1}</translation>
     </message>
     <message>
       <source>Adult images hidden</source>
-      <translation type="unfinished">Adult images hidden</translation>
+      <translation>Volwassene afbeeldingen verborgen</translation>
     </message>
     <message>
       <source>Loading image…</source>
@@ -16735,15 +16735,15 @@ Per dag: {1}</translation>
     </message>
     <message>
       <source>Could not load the gallery.</source>
-      <translation type="unfinished">Could not load the gallery.</translation>
+      <translation>De galerij kon niet worden geladen.</translation>
     </message>
     <message>
       <source>No gallery images available.</source>
-      <translation type="unfinished">No gallery images available.</translation>
+      <translation>Geen galerijafbeeldingen beschikbaar.</translation>
     </message>
     <message>
       <source>Could not load this image.</source>
-      <translation type="unfinished">Could not load this image.</translation>
+      <translation>Kon deze afbeelding niet laden.</translation>
     </message>
   </context>
   <context>
@@ -16818,15 +16818,15 @@ Per dag: {1}</translation>
     </message>
     <message>
       <source>Media</source>
-      <translation type="unfinished">Media</translation>
+      <translation>Medium</translation>
     </message>
     <message>
       <source>Comments ↗</source>
-      <translation type="unfinished">Comments ↗</translation>
+      <translation>Opmerkingen ↗️</translation>
     </message>
     <message>
       <source>Open this mod's Posts tab in your web browser</source>
-      <translation type="unfinished">Open this mod's Posts tab in your web browser</translation>
+      <translation>Open het tabblad van deze mod's posts in uw webbrowser</translation>
     </message>
     <message>
       <source>Mod {0}</source>
@@ -17029,7 +17029,7 @@ Per dag: {1}</translation>
     </message>
     <message>
       <source>Qt OpenGL support is unavailable.</source>
-      <translation type="unfinished">Qt OpenGL support is unavailable.</translation>
+      <translation>Qt OpenGL ondersteuning is niet beschikbaar.</translation>
     </message>
     <message>
       <source>Camera</source>
@@ -17633,11 +17633,11 @@ Controleer de spelbestanden in Steam en probeer het opnieuw.</translation>
     </message>
     <message>
       <source>Automatically send diagnostic reports</source>
-      <translation type="unfinished">Automatically send diagnostic reports</translation>
+      <translation>Automatisch verzenden van diagnostische rapporten</translation>
     </message>
     <message>
       <source>Send crash and critical error reports to Sentry after your next restart. Selected reports include system information and recent warnings and errors that may contain mod names and paths. Sentry receives your IP address when a report is sent.</source>
-      <translation type="unfinished">Send crash and critical error reports to Sentry after your next restart. Selected reports include system information and recent warnings and errors that may contain mod names and paths. Sentry receives your IP address when a report is sent.</translation>
+      <translation>Crash en kritieke foutmeldingen verzenden naar Sentry na uw volgende herstart. Geselecteerde rapporten bevatten systeeminformatie en recente waarschuwingen en fouten die mod namen en pad kunnen bevatten. Sentry ontvangt uw IP-adres wanneer een rapport wordt verzonden.</translation>
     </message>
     <message>
       <source>Choose Your Theme</source>
@@ -17727,7 +17727,7 @@ Elke game krijgt een eigen submap.</translation>
     </message>
     <message>
       <source>Could not save the reporting preference</source>
-      <translation type="unfinished">Could not save the reporting preference</translation>
+      <translation>Kon de rapportagevoorkeur niet opslaan</translation>
     </message>
   </context>
   <context>
@@ -20888,7 +20888,7 @@ Kies 'Behouden' als dit een optionele/alternatieve variant is in plaats van een 
     </message>
     <message>
       <source>Check Updates</source>
-      <translation type="unfinished">Check Updates</translation>
+      <translation>Controleren op updates</translation>
     </message>
     <message>
       <source>View Missing Requirements</source>
@@ -20916,7 +20916,7 @@ Kies 'Behouden' als dit een optionele/alternatieve variant is in plaats van een 
     </message>
     <message>
       <source>Retry Check</source>
-      <translation type="unfinished">Retry Check</translation>
+      <translation>Opnieuw controleren</translation>
     </message>
     <message>
       <source>{0}  (not installed)</source>
@@ -20924,11 +20924,11 @@ Kies 'Behouden' als dit een optionele/alternatieve variant is in plaats van een 
     </message>
     <message>
       <source>Requirements check failed for {0}.</source>
-      <translation type="unfinished">Requirements check failed for {0}.</translation>
+      <translation>Controle van vereisten voor {0} mislukt.</translation>
     </message>
     <message>
       <source>Requirements have not been checked for {0}.</source>
-      <translation type="unfinished">Requirements have not been checked for {0}.</translation>
+      <translation>Vereisten zijn niet gecontroleerd op {0}.</translation>
     </message>
     <message>
       <source>(none)</source>
@@ -22647,11 +22647,11 @@ flatpak remote-add --user amethist https://chrisdkn.github.io/Amethyst-Mod-Manag
     </message>
     <message>
       <source>Override list resolution with screen resolution</source>
-      <translation type="unfinished">Override list resolution with screen resolution</translation>
+      <translation>Overschrijf de lijstresolutie met schermresolutie</translation>
     </message>
     <message>
       <source>New Wabbajack installs start with the Display resolution override on, set to the primary screen's resolution, instead of keeping the resolution in the list author's game INIs and display-tweak files. Installations that already saved a choice keep it.</source>
-      <translation type="unfinished">New Wabbajack installs start with the Display resolution override on, set to the primary screen's resolution, instead of keeping the resolution in the list author's game INIs and display-tweak files. Installations that already saved a choice keep it.</translation>
+      <translation>Nieuwe Wabbajack installaties beginnen met de weergaveresolutie overschrijving, instellen op de resolutie van het primaire scherm in plaats van de resolutie in het spel INI's van de auteur te houden en bestanden te tonen. Installaties die al een keuze hebben opgeslagen.</translation>
     </message>
     <message>
       <source>Reset dismissed prompts…</source>
@@ -22663,15 +22663,15 @@ flatpak remote-add --user amethist https://chrisdkn.github.io/Amethyst-Mod-Manag
     </message>
     <message>
       <source>Diagnostics</source>
-      <translation type="unfinished">Diagnostics</translation>
+      <translation>Diagnose</translation>
     </message>
     <message>
       <source>Automatically send crash and critical error reports</source>
-      <translation type="unfinished">Automatically send crash and critical error reports</translation>
+      <translation>Automatisch crash- en kritieke foutrapporten verzenden</translation>
     </message>
     <message>
       <source>Enable reporting after your next restart. Amethyst sends queued reports to Sentry when it reopens after a crash or critical error. Selected reports include system information and recent warnings and errors that may contain mod names and paths. Sentry receives your IP address when a report is sent.</source>
-      <translation type="unfinished">Enable reporting after your next restart. Amethyst sends queued reports to Sentry when it reopens after a crash or critical error. Selected reports include system information and recent warnings and errors that may contain mod names and paths. Sentry receives your IP address when a report is sent.</translation>
+      <translation>Schakel rapportage in na uw volgende herstart. Amethyst stuurt in de wachtrij naar Sentry wanneer het heropend wordt na een crash of kritieke fout. Geselecteerde rapporten bevatten systeeminformatie en recente waarschuwingen en fouten die mod namen en pad kunnen bevatten. Sentry ontvangt uw IP-adres wanneer een rapport wordt verzonden.</translation>
     </message>
     <message>
       <source>Nothing to reset</source>
@@ -22807,7 +22807,7 @@ flatpak remote-add --user amethist https://chrisdkn.github.io/Amethyst-Mod-Manag
     </message>
     <message>
       <source>libloot</source>
-      <translation type="unfinished">libloot</translation>
+      <translation>libloot</translation>
     </message>
     <message>
       <source>Run mode</source>
@@ -23557,35 +23557,35 @@ Gebruik Bladeren om een handmatig gedownload archief te selecteren.</translation
     <name>SourceLinkOverlay</name>
     <message>
       <source>Link mod to source</source>
-      <translation type="unfinished">Link mod to source</translation>
+      <translation>Link mod aan bron</translation>
     </message>
     <message>
       <source>Source URL</source>
-      <translation type="unfinished">Source URL</translation>
+      <translation>Bron URL</translation>
     </message>
     <message>
       <source>Resolve</source>
-      <translation type="unfinished">Resolve</translation>
+      <translation>Oplossen</translation>
     </message>
     <message>
       <source>Version</source>
-      <translation type="unfinished">Version</translation>
+      <translation>Versie</translation>
     </message>
     <message>
       <source>Link anyway</source>
-      <translation type="unfinished">Link anyway</translation>
+      <translation>Toch koppelen</translation>
     </message>
     <message>
       <source>Cancel</source>
-      <translation type="unfinished">Cancel</translation>
+      <translation>annuleren</translation>
     </message>
     <message>
       <source>Link</source>
-      <translation type="unfinished">Link</translation>
+      <translation>Koppeling</translation>
     </message>
     <message>
       <source>Game or profile changed. Start linking again.</source>
-      <translation type="unfinished">Game or profile changed. Start linking again.</translation>
+      <translation>Spel of profiel veranderd. Begin opnieuw met linken.</translation>
     </message>
     <message>
       <source>Resolving…</source>
@@ -23593,39 +23593,39 @@ Gebruik Bladeren om een handmatig gedownload archief te selecteren.</translation
     </message>
     <message>
       <source>Nexus Mods</source>
-      <translation type="unfinished">Nexus Mods</translation>
+      <translation>Nexus Mods</translation>
     </message>
     <message>
       <source>Steam Workshop</source>
-      <translation type="unfinished">Steam Workshop</translation>
+      <translation>Steam Workshop</translation>
     </message>
     <message>
       <source>Manager plugin</source>
-      <translation type="unfinished">Manager plugin</translation>
+      <translation>Manager plugin</translation>
     </message>
     <message>
       <source>Checking the selected version…</source>
-      <translation type="unfinished">Checking the selected version…</translation>
+      <translation>Controleren van geselecteerde versie…</translation>
     </message>
     <message>
       <source>The original archive matches a different Nexus file.</source>
-      <translation type="unfinished">The original archive matches a different Nexus file.</translation>
+      <translation>Het originele archief komt overeen met een ander Nexus bestand.</translation>
     </message>
     <message>
       <source>Could not verify the installed version ({0}).</source>
-      <translation type="unfinished">Could not verify the installed version ({0}).</translation>
+      <translation>De geïnstalleerde versie kan niet geverifieerd worden ({0}).</translation>
     </message>
     <message>
       <source>Verified against the original archive.</source>
-      <translation type="unfinished">Verified against the original archive.</translation>
+      <translation>Geverifieerd tegen het oorspronkelijke archief.</translation>
     </message>
     <message>
       <source>Matches the installed version.</source>
-      <translation type="unfinished">Matches the installed version.</translation>
+      <translation>Komt overeen met de geïnstalleerde versie.</translation>
     </message>
     <message>
       <source>Installed version could not be verified.</source>
-      <translation type="unfinished">Installed version could not be verified.</translation>
+      <translation>Geïnstalleerde versie kon niet worden geverifieerd.</translation>
     </message>
     <message>
       <source>Linking…</source>
@@ -23633,15 +23633,15 @@ Gebruik Bladeren om een handmatig gedownload archief te selecteren.</translation
     </message>
     <message>
       <source>Link cancelled.</source>
-      <translation type="unfinished">Link cancelled.</translation>
+      <translation>Link geannuleerd.</translation>
     </message>
     <message>
       <source>Replace existing source?</source>
-      <translation type="unfinished">Replace existing source?</translation>
+      <translation>Bestaande bron vervangen?</translation>
     </message>
     <message>
       <source>Replace</source>
-      <translation type="unfinished">Replace</translation>
+      <translation>Vervangen</translation>
     </message>
   </context>
   <context>
@@ -25961,39 +25961,39 @@ of gebruik ‘Bladeren’ om het handmatig te selecteren.</translation>
     <name>UmmView</name>
     <message>
       <source>Install Unity Mod Manager - {0}</source>
-      <translation type="unfinished">Install Unity Mod Manager - {0}</translation>
+      <translation>Unity Mod Manager installeren - {0}</translation>
     </message>
     <message>
       <source>Install destination</source>
-      <translation type="unfinished">Install destination</translation>
+      <translation>Installeer bestemming</translation>
     </message>
     <message>
       <source>Game folder (restores to vanilla first)</source>
-      <translation type="unfinished">Game folder (restores to vanilla first)</translation>
+      <translation>Spelmap (herstelt eerst vanilla)</translation>
     </message>
     <message>
       <source>Root_Folder (staging)</source>
-      <translation type="unfinished">Root_Folder (staging)</translation>
+      <translation>Root_Map (staging)</translation>
     </message>
     <message>
       <source>As a managed mod (root-flagged)</source>
-      <translation type="unfinished">As a managed mod (root-flagged)</translation>
+      <translation>Als een beheerde mod (root-flagged)</translation>
     </message>
     <message>
       <source>Step 1: Get Unity Mod Manager</source>
-      <translation type="unfinished">Step 1: Get Unity Mod Manager</translation>
+      <translation>Stap 1: Krijg Unity Mod Manager</translation>
     </message>
     <message>
       <source>Download Unity Mod Manager from Nexus Mods (Files tab, main file),
 then come back here. The archive is found in your Downloads
 folder automatically, or use Browse to select it.</source>
-      <translation type="unfinished">Download Unity Mod Manager from Nexus Mods (Files tab, main file),
-then come back here. The archive is found in your Downloads
-folder automatically, or use Browse to select it.</translation>
+      <translation>Download Unity Mod Manager van Nexus Mods (Files tab, hoofdbestand),
+en kom hier terug. Het archief wordt automatisch gevonden in de map Downloads
+of gebruik Bladeren om het te selecteren.</translation>
     </message>
     <message>
       <source>Open Download Page</source>
-      <translation type="unfinished">Open Download Page</translation>
+      <translation>Download pagina openen</translation>
     </message>
     <message>
       <source>Browse…</source>
@@ -26001,67 +26001,67 @@ folder automatically, or use Browse to select it.</translation>
     </message>
     <message>
       <source>Try Again</source>
-      <translation type="unfinished">Try Again</translation>
+      <translation>Probeer opnieuw</translation>
     </message>
     <message>
       <source>Next →</source>
-      <translation type="unfinished">Next →</translation>
+      <translation>Volgende →</translation>
     </message>
     <message>
       <source>Found: {0}</source>
-      <translation type="unfinished">Found: {0}</translation>
+      <translation>Gevonden: {0}</translation>
     </message>
     <message>
       <source>Unity Mod Manager archive not found in Downloads.
 Download it, then press Try Again, or use Browse.</source>
-      <translation type="unfinished">Unity Mod Manager archive not found in Downloads.
-Download it, then press Try Again, or use Browse.</translation>
+      <translation>Unity Mod Manager archief niet gevonden in Downloads.
+Download het en druk vervolgens op Probeer Opnieuw of gebruik Bladeren.</translation>
     </message>
     <message>
       <source>Select the Unity Mod Manager archive</source>
-      <translation type="unfinished">Select the Unity Mod Manager archive</translation>
+      <translation>Selecteer het Unity Mod Manager archief</translation>
     </message>
     <message>
       <source>Selected: {0}</source>
-      <translation type="unfinished">Selected: {0}</translation>
+      <translation>Geselecteerd: {0}</translation>
     </message>
     <message>
       <source>{0}
 Choose the install destination, then click Next.</source>
-      <translation type="unfinished">{0}
-Choose the install destination, then click Next.</translation>
+      <translation>{0}
+Kies de installatiebestemming en klik daarna op Volgende.</translation>
     </message>
     <message>
       <source>Step 2: Install Unity Mod Manager</source>
-      <translation type="unfinished">Step 2: Install Unity Mod Manager</translation>
+      <translation>Stap 2: Installeer Unity Mod Manager</translation>
     </message>
     <message>
       <source>Done</source>
-      <translation type="unfinished">Done</translation>
+      <translation>Voltooid</translation>
     </message>
     <message>
       <source>Error: {0}</source>
-      <translation type="unfinished">Error: {0}</translation>
+      <translation>Fout: {0}</translation>
     </message>
     <message>
       <source>Replace Unity Mod Manager?</source>
-      <translation type="unfinished">Replace Unity Mod Manager?</translation>
+      <translation>Unity Mod Manager vervangen?</translation>
     </message>
     <message>
       <source>This replaces all files in the existing mod folder, including any local changes.
 
 {0}</source>
-      <translation type="unfinished">This replaces all files in the existing mod folder, including any local changes.
+      <translation>Dit vervangt alle bestanden in de bestaande mod map, inclusief eventuele lokale wijzigingen.
 
 {0}</translation>
     </message>
     <message>
       <source>Replace</source>
-      <translation type="unfinished">Replace</translation>
+      <translation>Vervangen</translation>
     </message>
     <message>
       <source>Cancel</source>
-      <translation type="unfinished">Cancel</translation>
+      <translation>annuleren</translation>
     </message>
     <message>
       <source>Preparing Unity Mod Manager…</source>
@@ -26073,11 +26073,11 @@ Choose the install destination, then click Next.</translation>
     </message>
     <message>
       <source>Deploy before launching to configure the Wine DLL override.</source>
-      <translation type="unfinished">Deploy before launching to configure the Wine DLL override.</translation>
+      <translation>Implementeer voordat u start om Wine DLL overschrijving te configureren.</translation>
     </message>
     <message>
       <source>Enable Unity Mod Manager in the modlist if needed, then Deploy before launching.</source>
-      <translation type="unfinished">Enable Unity Mod Manager in the modlist if needed, then Deploy before launching.</translation>
+      <translation>Eenheid Mod Manager inschakelen in de modlist indien nodig, implementeren voordat u begint.</translation>
     </message>
     <message>
       <source>Unity Mod Manager installed successfully!
@@ -28960,11 +28960,11 @@ Publishing maakt deze revisie de ene gebruikers installeren. Het kan niet on-gep
     <name>self._window</name>
     <message>
       <source>An archive operation is already running.</source>
-      <translation type="unfinished">An archive operation is already running.</translation>
+      <translation>Een archiefbewerking wordt al uitgevoerd.</translation>
     </message>
     <message>
       <source>Archive operation failed: {0}</source>
-      <translation type="unfinished">Archive operation failed: {0}</translation>
+      <translation>Archiefbewerking mislukt: {0}</translation>
     </message>
   </context>
   <context>
@@ -29122,39 +29122,39 @@ Publishing maakt deze revisie de ene gebruikers installeren. Het kan niet on-gep
     </message>
     <message>
       <source>Removed {0} archive(s)</source>
-      <translation type="unfinished">Removed {0} archive(s)</translation>
+      <translation>{0} archief(s) verwijderd</translation>
     </message>
     <message>
       <source>Remove archives</source>
-      <translation type="unfinished">Remove archives</translation>
+      <translation>Verwijder archieven</translation>
     </message>
     <message>
       <source>Permanently delete {0} archive(s) from disk?</source>
-      <translation type="unfinished">Permanently delete {0} archive(s) from disk?</translation>
+      <translation>{0} archief(s) permanent verwijderen van schijf?</translation>
     </message>
     <message>
       <source>Delete</source>
-      <translation type="unfinished">Delete</translation>
+      <translation>Verwijderen</translation>
     </message>
     <message>
       <source>Selected archives share a destination filename.</source>
-      <translation type="unfinished">Selected archives share a destination filename.</translation>
+      <translation>Geselecteerde archieven delen een bestemming bestandsnaam.</translation>
     </message>
     <message>
       <source>Moved {0} archive(s)</source>
-      <translation type="unfinished">Moved {0} archive(s)</translation>
+      <translation>{0} archief verplaatst</translation>
     </message>
     <message>
       <source>Overwrite archives</source>
-      <translation type="unfinished">Overwrite archives</translation>
+      <translation>Archieven overschrijven</translation>
     </message>
     <message>
       <source>{0} file(s) already exist in that folder and will be overwritten.</source>
-      <translation type="unfinished">{0} file(s) already exist in that folder and will be overwritten.</translation>
+      <translation>{0} bestand(en) bestaan al in die map en zullen worden overschreven.</translation>
     </message>
     <message>
       <source>Overwrite</source>
-      <translation type="unfinished">Overwrite</translation>
+      <translation>Overschrijf</translation>
     </message>
   </context>
 </TS>
