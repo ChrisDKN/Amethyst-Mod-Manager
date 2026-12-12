@@ -63,6 +63,7 @@ _EVENT_KEYS = {"event_id", "timestamp", "level", "platform", "release", "environ
 _SYSTEM_CONTEXT = "amethyst_system"
 _COLLECTION_CONTEXT = "amethyst_collection"
 _LAUNCH_CONTEXT = "amethyst_launch"
+_PLUGIN_CONTEXT = "amethyst_plugin"
 _CONTEXT_FIELDS = {
     _COLLECTION_CONTEXT: ("name", "game_name", "slug", "domain", "revision", "source", "mode",
                           "selected_mods", "required_folders", "missing_files", "missing_modlist_rows",
@@ -98,6 +99,7 @@ class Failure(Enum):
     NEXUS_AUTH = "Nexus authentication failed"
     NEXUS_REQUIREMENTS = "Nexus requirements check failed"
     WIZARD_INSTALL = "Wizard tool installation failed"
+    PLUGIN_CLOSE = "Qt plugin close failed"
     LOOT_SORT = "LOOT plugin sorting failed"
     NIF_OPENGL = "NIF viewer OpenGL failed"
 
@@ -109,7 +111,7 @@ _FAILURES_WITH_LOGS = {kind.name.lower() for kind in (
 )}
 _FAILURES_WITH_FRAMES = {kind.name.lower() for kind in (
     Failure.DEPLOY, Failure.DEPLOY_RECOVERY, Failure.RESTORE, Failure.MOD_INSTALL_STATE,
-    Failure.GAME_LAUNCH, Failure.COLLECTION_INSTALL, Failure.FILEGRAPH_PROFILE_LOAD,
+    Failure.GAME_LAUNCH, Failure.COLLECTION_INSTALL, Failure.FILEGRAPH_PROFILE_LOAD, Failure.PLUGIN_CLOSE,
 )}
 
 
@@ -263,7 +265,7 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
                    graphics: dict | None = None, workflow: str = "", stage: str = "",
                    step: str = "", warnings: tuple[str, ...] | None = None,
                    breadcrumbs: tuple[dict, ...] = (), collection: dict | None = None,
-                   launch: dict | None = None) -> None:
+                   launch: dict | None = None, plugin: dict | None = None) -> None:
     sink = _failure_sink
     if sink is None:
         return
@@ -304,6 +306,18 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
                     tags[key] = value
         elif kind in (Failure.GAME_LAUNCH, Failure.WIZARD_LAUNCH) and launch:
             event["contexts"] = {_LAUNCH_CONTEXT: _operation_context(_LAUNCH_CONTEXT, launch)}
+        elif kind is Failure.PLUGIN_CLOSE and plugin:
+            context = {}
+            plugin_id = plugin.get("id", "")
+            if isinstance(plugin_id, str) and re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,99}", plugin_id):
+                context["id"] = tags["plugin_id"] = plugin_id
+                fingerprint.append(f"plugin_id:{plugin_id}")
+            version = plugin.get("version", "")
+            if isinstance(version, str) and re.fullmatch(r"v?[0-9][a-zA-Z0-9.+_-]{0,47}", version):
+                context["version"] = version
+            if error is not None and _CODE.fullmatch(type(error).__name__):
+                context["exception_type"] = type(error).__name__
+            event["contexts"] = {_PLUGIN_CONTEXT: context}
         stages = breadcrumbs or (scope.stages.copy() if scope is not None else ())
         event["breadcrumbs"] = _breadcrumb_history(stages, _breadcrumb(
             "operation_failed", tags.copy(), level="error"))
@@ -505,7 +519,7 @@ def _post_envelope(auth, envelope) -> None:
 def _prepare_sentry_event(event: dict, _hint) -> dict:
     payload = {key: event[key] for key in _EVENT_KEYS & event.keys()}
     contexts = {key: info for key, info in (event.get("contexts") or {}).items()
-                if key in (_SYSTEM_CONTEXT, _COLLECTION_CONTEXT, _LAUNCH_CONTEXT)
+                if key in (_SYSTEM_CONTEXT, _COLLECTION_CONTEXT, _LAUNCH_CONTEXT, _PLUGIN_CONTEXT)
                 and isinstance(info, dict) and info}
     if contexts:
         payload["contexts"] = contexts
