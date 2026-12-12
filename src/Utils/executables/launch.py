@@ -3108,6 +3108,10 @@ def run_tool_logged(
     refuses to exit (see the registry comment above). Pass *owner* - normally
     the wizard view - to let that wizard reap only its own tools.
     """
+    from collections import deque
+
+    from Utils.diagnostics.crash_reports import failure_reporting_enabled
+    from Utils.diagnostics.report_logs import automatic_warning_lines
     from Utils.launchers.steam import proton_run_command
 
     label = label or exe.name
@@ -3192,7 +3196,8 @@ def run_tool_logged(
         )
     except OSError as exc:
         log_fn(f"{label}: failed to launch - {exc}")
-        launch_report.wizard_failure(owner, "proton", error=exc)
+        launch_report.wizard_failure(owner, "proton", error=exc,
+                                     game=game, runner_build=proton_script.parent.name)
         raise
 
     # Registered for the whole blocking read below: this loop is exactly where
@@ -3202,6 +3207,7 @@ def run_tool_logged(
         proc, label, proton_script,
         env.get("STEAM_COMPAT_DATA_PATH") or env.get("WINEPREFIX"),
         owner=owner)
+    warnings = deque(maxlen=12) if owner is not None and failure_reporting_enabled() else None
     try:
         # A patcher can run for an hour with no input; without this the Deck
         # autosuspends mid-build and Wine rarely survives the resume.
@@ -3212,11 +3218,16 @@ def run_tool_logged(
                 line = line.rstrip("\n")
                 if line:
                     log_fn(f"{label}: {line}")
+                    if warnings is not None and time.monotonic() - started <= launch_report.EARLY_EXIT_SECONDS:
+                        warnings.extend(automatic_warning_lines(line, process_output=True))
             rc = proc.wait()
     finally:
         stopped = _forget_live_tool(token)
     if not stopped:
-        launch_report.wizard_failure(owner, "proton", started=started, status=rc)
+        launch_report.wizard_failure(
+            owner, "proton", started=started, status=rc, game=game,
+            runner_build=proton_script.parent.name,
+            warnings=tuple(warnings) if warnings is not None else None)
     if rc != 0:
         log_fn(f"{label}: exited with code {rc}")
     return rc

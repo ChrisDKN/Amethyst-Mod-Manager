@@ -302,7 +302,7 @@ def mark_exit(rep: Optional[LaunchReport], started: float, rc: int,
 
 def wizard_failure(owner, runner: str, *, started: float | None = None,
                    status: int | None = None, error: BaseException | None = None,
-                   warnings: tuple[str, ...] | None = None, game=None) -> None:
+                   warnings: tuple[str, ...] | None = None, game=None, runner_build: str = "") -> None:
     elapsed = time.monotonic() - started if started is not None else None
     if owner is None or (elapsed is not None and (
             not status or status in (-15, -9, -2, 130, 137, 143)
@@ -312,7 +312,11 @@ def wizard_failure(owner, runner: str, *, started: float | None = None,
     component = built_in_component(owner, "wizards_qt")
     if component:
         outcome = "early_exit" if started is not None else "launch_failed"
+        if game is None:
+            game = getattr(owner, "_game", None)
         launch = {"game_name": getattr(game, "name", "")}
+        if _PROTON_BUILD.fullmatch(runner_build):
+            launch["runner"] = runner_build
         if elapsed is not None:
             launch["exit_after_ms"] = round(elapsed * 1000)
             if warnings is not None:
