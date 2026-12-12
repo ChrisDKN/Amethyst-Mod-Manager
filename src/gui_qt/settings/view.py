@@ -1483,6 +1483,7 @@ class SettingsView(ConnectionsSettingsMixin, OverlayBase):
                          "to Sentry when it reopens after a crash or critical error. "
                          "Selected reports include system information and recent warnings and errors "
                          "that may contain mod names and paths. "
+                         "Collection failures can include the Nexus collection name and revision, and the game name. "
                          "Sentry receives your IP address when a report is sent."))
         self._finish_section(g)
 

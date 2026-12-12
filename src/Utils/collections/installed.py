@@ -110,7 +110,24 @@ def list_appended_collections(profile_dir, log_fn=None) -> list[dict]:
 def collection_title(record: dict, fallback="") -> str:
     card = record.get("card") or {}
     info = (record.get("manifest") or {}).get("info") or {}
+    if not isinstance(info, dict):
+        info = {}
     return str(card.get("name") or info.get("name") or fallback or record.get("slug") or "")
+
+
+def collection_diagnostics(game, record: dict, *, mode: str, local: bool = False) -> dict:
+    slug = record.get("slug") or ""
+    card = record.get("card") or {}
+    local = local or slug.startswith("import_")
+    context = {
+        "game_name": getattr(game, "name", ""),
+        "domain": card.get("game_domain") or getattr(game, "nexus_game_domain", ""),
+        "source": "local_import" if local else "nexus",
+        "mode": mode,
+    }
+    if not local:
+        context.update(name=collection_title(record), slug=slug, revision=record.get("revision"))
+    return context
 
 
 def primary_collection(profile_dir: Path, settings=None) -> dict | None:

@@ -14,6 +14,7 @@ from Utils.diagnostics.privacy import redact_paths
 
 import re
 import threading
+from collections import deque
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -352,7 +353,10 @@ class TTWView(WizardViewBase):
             r"\b(Building ready BSA|Extracting|Patching|Cleaning up)[^\r\n]*")
 
         from time import monotonic
+        from Utils.diagnostics.crash_reports import failure_reporting_enabled
+        from Utils.diagnostics.report_logs import automatic_warning_lines
         from Utils.processes.report import wizard_failure
+        warnings = deque(maxlen=12) if failure_reporting_enabled() else None
         started = None
         try:
             from Utils.mods.links import require_local_destination
@@ -364,7 +368,7 @@ class TTWView(WizardViewBase):
                 stderr=subprocess.STDOUT, text=True, bufsize=1)
         except Exception as exc:
             if started is not None:
-                wizard_failure(self, "native", error=exc)
+                wizard_failure(self, "native", error=exc, game=game)
             safe_emit(self._run_status_sig2,
                       self.tr("Launch error: {0}").format(exc), RED)
             self._log(f"TTW Wizard: launch error: {exc}")
@@ -379,6 +383,8 @@ class TTWView(WizardViewBase):
                     continue
                 self._log(f"TTW: {line}")
                 safe_emit(self._run_log_sig, line)
+                if warnings is not None:
+                    warnings.extend(automatic_warning_lines(line, process_output=True))
                 failure_hint = failure_hint or patch_failure_hint(line)
                 m = activity_re.search(line)
                 if m:
@@ -388,7 +394,8 @@ class TTWView(WizardViewBase):
             self._log(f"TTW Wizard: error reading installer output: {exc}")
 
         rc = proc.wait()
-        wizard_failure(self, "native", started=started, status=rc)
+        wizard_failure(self, "native", started=started, status=rc, game=game,
+                       warnings=tuple(warnings) if warnings is not None else None)
         if rc != 0:
             if failure_hint:
                 _rlog(failure_hint)

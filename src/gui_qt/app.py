@@ -4148,6 +4148,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self.tr("Enable automatic reporting to send crash and critical error reports to Sentry. "
                     "Selected reports include system information and recent warnings and errors "
                     "that may contain mod names and paths. "
+                    "Collection failures can include the Nexus collection name and revision, and the game name. "
                     "Sentry receives your IP address when a report is sent.\n\n"
                     "Reporting starts after your next restart. You can change this under "
                     "Settings → General → Diagnostics."),
@@ -7583,8 +7584,13 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
                     from Utils.operations import OperationBusy, OperationCancelled
                     if not isinstance(exc, (OperationBusy, OperationCancelled, InterruptedError)):
+                        from Utils.collections.installed import collection_diagnostics
+
                         report_failure(Failure.COLLECTION_INSTALL,
-                                       component=built_in_component(game, "Games"), error=exc)
+                                       component=built_in_component(game, "Games"), error=exc,
+                                       collection=collection_diagnostics(
+                                           game, ownership.record if ownership is not None else {}, mode=mode,
+                                           local=bool(info.get("bundle_zip") or self._col_r2_import)))
                 if ownership is not None:
                     try:
                         ownership.finish("incomplete")
@@ -8283,11 +8289,14 @@ class MainWindow(QMainWindow, PluginPanelControls):
             report.required_folders.extend(staged)
             if error:
                 if not report.has_failures:
+                    from Utils.collections.installed import collection_diagnostics
                     from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
 
+                    record = self._col_ownership.record if self._col_ownership is not None else {}
                     report_failure(Failure.COLLECTION_INSTALL, component=built_in_component(game, "Games"),
                                    reason="finalization_failed", workflow="collection_install",
-                                   stage="restore_local_bundle")
+                                   stage="restore_local_bundle",
+                                   collection=collection_diagnostics(game, record, mode="import", local=True))
                 report.failed_stages.append(error)
             else:
                 from Utils.collections.options import BUNDLE_PENDING

@@ -13,6 +13,10 @@ MAX_LOG_LINES = 40
 MAX_BREADCRUMBS = 8
 LOG_FILENAME = "amethyst-diagnostics.log"
 _STEAM_RUNTIME_LEVEL = re.compile(r"(?:pressure-vessel|pv|srt|steam-runtime)-[\w.-]+\[\d+\]: ([EW]): ")
+_PROCESS_DIAGNOSTIC = re.compile(
+    r"\b(?:err:|panic(?:ked)?\b|permission denied\b|segmentation fault\b|not found\b)",
+    re.IGNORECASE,
+)
 _SYSTEM_VALUE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9 ._+,()/-]{0,119}")
 _URL_PARAMETERS = re.compile(
     r"""((?:[a-z][a-z0-9+.-]*://|(?<![\w/\\])/)(?:<user>|<redacted>|[^\s"'<>?#])*[?#])"""
@@ -59,13 +63,17 @@ def warning_lines(message: str):
             yield redact_report_text(line)[:512]
 
 
-def automatic_warning_lines(message: str):
+def redact_automatic_text(text: str) -> str:
+    safe = _AUTH_HEADER.sub(r"\1<redacted>", _AUTOMATIC_URL.sub("<url>", text))
+    return redact_report_text(_PRIVATE_VALUE.sub(r"\1<redacted>", safe))
+
+
+def automatic_warning_lines(message: str, *, process_output: bool = False):
     for line in message.splitlines():
         if line.startswith("diag ") or _LOCAL_LOG_DETAILS.search(line):
             continue
-        if classify_log_line(line):
-            safe = _AUTH_HEADER.sub(r"\1<redacted>", _AUTOMATIC_URL.sub("<url>", line))
-            yield redact_report_text(_PRIVATE_VALUE.sub(r"\1<redacted>", safe))[:512]
+        if classify_log_line(line) or (process_output and _PROCESS_DIAGNOSTIC.search(line)):
+            yield redact_automatic_text(line)[:512]
 
 
 def report_system_info() -> dict[str, str]:

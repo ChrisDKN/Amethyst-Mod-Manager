@@ -2076,6 +2076,7 @@ def run_collection_install(
             log(f"Collection install: error processing bundled assets: {exc}")
 
     # Existing-profile reconciliation runs after bundled content is staged.
+    mark_reporting_stage("write_modlist")
     if overwrite_existing is None and update_context is None and not _col_pause.is_set():
         _write_new_profile_modlist(profile_dir, modlist_path, install_order, log)
     elif _is_append_run and update_context is None and not _col_pause.is_set():
@@ -2286,6 +2287,7 @@ def run_collection_install(
     if (_amethyst_state and modlist_path.is_file() and not _col_pause.is_set()
             and overwrite_existing is None and update_context is None
             and not _is_append_run):
+        mark_reporting_stage("restore_profile_snapshot")
         try:
             _am_stats = _apply_amethyst_profile_state(
                 profile_dir, modlist_path, _amethyst_state, log,
@@ -2313,8 +2315,11 @@ def run_collection_install(
     except Exception:
         pass
 
+    collection_diagnostics_fields = {}
     if not _col_cancel.is_set() and not _col_pause.is_set():
         mark_reporting_stage("verify_required_files")
+        missing_file_ids = set()
+        required_file_folders = {}
         if update_context is not None and ownership is not None:
             update_context["retire"] = _retirement_candidates(
                 ownership.members.values(), install_order, _bundled_folders,
@@ -2336,8 +2341,12 @@ def run_collection_install(
             if folder and (Path(staging_path) / folder).is_dir():
                 if not getattr(mod, "optional", False):
                     report.required_folders.append(folder)
+                    if type(fid) is int and fid > 0:
+                        required_file_folders[fid] = folder
             elif not getattr(mod, "optional", False):
                 report.missing_required.append(name)
+                if type(fid) is int and fid > 0:
+                    missing_file_ids.add(fid)
                 log(f"Collection install warning: required mod missing: {name} "
                     f"({outcome.get('status', 'unknown')}: {outcome.get('detail', '')})")
         report.required_folders.extend(_bundled_folders)
@@ -2357,9 +2366,20 @@ def run_collection_install(
             retiring = {name.casefold() for name in update_context.get("retire", ())}
             if any(name.casefold() in retiring for name in report.required_folders):
                 record_failure("verify_revision", "New revision still depends on an old mod queued for removal")
+        mark_reporting_stage("verify_modlist")
         listed = {entry.name for entry in read_modlist(modlist_path) if not entry.is_separator}
-        if any(folder not in listed for folder in report.required_folders):
+        missing_rows = set(report.required_folders).difference(listed)
+        if missing_rows:
             record_failure("verify_modlist", "Required mods are missing from the profile modlist")
+            missing_file_ids.update(fid for fid, folder in required_file_folders.items()
+                                    if folder in missing_rows)
+        listed_folded = {folder.casefold() for folder in listed} if missing_rows else set()
+        collection_diagnostics_fields = {
+            "selected_mods": len(mods), "required_folders": len(report.required_folders),
+            "missing_files": len(report.missing_required), "missing_modlist_rows": len(missing_rows),
+            "case_mismatches": sum(folder.casefold() in listed_folded for folder in missing_rows),
+            "missing_nexus_file_ids": ",".join(map(str, sorted(missing_file_ids)[:12])),
+        }
         report.verified = True
         if report.has_failures:
             _set_status("Required installation work failed - see the log.")
@@ -2397,11 +2417,20 @@ def run_collection_install(
         ownership.finish(status, report=report.to_dict())
 
     if report.verified and report.has_failures and not _col_stop.is_set():
+        from Utils.collections.installed import collection_diagnostics
         missing = bool(report.missing_required)
+        mode = "append" if _is_append_run else "install"
+        if update_context is not None:
+            mode = "update"
+        context = collection_diagnostics(
+            game, ownership.record, mode=mode,
+            local=bool(local_bundle_zip or collection_schema.get("r2Import")))
+        context.update(collection_diagnostics_fields)
         report_failure(Failure.COLLECTION_INSTALL, component=built_in_component(game, "Games"),
                        reason="required_files_missing" if missing else "finalization_failed",
                        workflow="collection_install",
-                       stage="verify_required_files" if missing else next(iter(failure_stages), ""))
+                       stage="verify_required_files" if missing else next(iter(failure_stages), ""),
+                       collection=context)
 
     # Terminal handling
     if _col_cancel.is_set():

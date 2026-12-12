@@ -27,7 +27,7 @@ from Utils.diagnostics import stderr
 from Utils.diagnostics.privacy import redact_paths
 from Utils.diagnostics.report_logs import (
     LOG_FILENAME, MAX_BREADCRUMBS, MAX_LOG_BYTES, MAX_LOG_LINES, automatic_warning_lines,
-    format_report_log, redact_report_text, report_system_info,
+    format_report_log, redact_automatic_text, redact_report_text, report_system_info,
 )
 from Utils.diagnostics.system import app_version, run_mode
 from Utils.filegraph.models import is_filegraph_lock_contention
@@ -61,6 +61,14 @@ _SENTRY_CATEGORIES = {"", "error", "attachment", "feedback"}
 _EVENT_KEYS = {"event_id", "timestamp", "level", "platform", "release", "environment",
                "tags", "exception", "extra", "fingerprint", "breadcrumbs", "sdk"}
 _SYSTEM_CONTEXT = "amethyst_system"
+_COLLECTION_CONTEXT = "amethyst_collection"
+_LAUNCH_CONTEXT = "amethyst_launch"
+_CONTEXT_FIELDS = {
+    _COLLECTION_CONTEXT: ("name", "game_name", "slug", "domain", "revision", "source", "mode",
+                          "selected_mods", "required_folders", "missing_files", "missing_modlist_rows",
+                          "case_mismatches", "missing_nexus_file_ids"),
+    _LAUNCH_CONTEXT: ("game_name", "runner", "exit_after_ms", "output"),
+}
 _SYSTEM_TAGS = {"distribution": "distro", "architecture": "architecture", "session_type": "session_type"}
 _CODE = re.compile(r"[a-zA-Z0-9_]{1,64}")
 _GL_FIELDS = ("renderer", "vendor", "version", "glsl", "surface", "qt_platform")
@@ -97,11 +105,11 @@ class Failure(Enum):
 _FAILURES_WITH_LOGS = {kind.name.lower() for kind in (
     Failure.DEPLOY, Failure.DEPLOY_RECOVERY, Failure.RESTORE, Failure.MOD_INSTALL_STATE,
     Failure.GAME_LAUNCH, Failure.WABBAJACK_INSTALL, Failure.COLLECTION_INSTALL, Failure.LOOT_SORT,
-    Failure.FILEGRAPH_PROFILE_LOAD, Failure.NIF_OPENGL, Failure.WIZARD_INSTALL,
+    Failure.FILEGRAPH_PROFILE_LOAD, Failure.NIF_OPENGL, Failure.WIZARD_INSTALL, Failure.WIZARD_LAUNCH,
 )}
 _FAILURES_WITH_FRAMES = {kind.name.lower() for kind in (
     Failure.DEPLOY, Failure.DEPLOY_RECOVERY, Failure.RESTORE, Failure.MOD_INSTALL_STATE,
-    Failure.GAME_LAUNCH, Failure.FILEGRAPH_PROFILE_LOAD,
+    Failure.GAME_LAUNCH, Failure.COLLECTION_INSTALL, Failure.FILEGRAPH_PROFILE_LOAD,
 )}
 
 
@@ -239,11 +247,23 @@ def built_in_component(owner, package: str) -> str:
     return ""
 
 
+def _operation_context(name: str, fields: dict) -> dict:
+    context = {}
+    for key in _CONTEXT_FIELDS[name]:
+        value = fields.get(key)
+        if type(value) is int and 0 <= value <= 2**31 - 1:
+            context[key] = value
+        elif isinstance(value, str) and value.strip():
+            context[key] = " ".join(redact_automatic_text(value).split())[:160]
+    return context
+
+
 def report_failure(kind: Failure, *, component: str = "", reason: str = "",
                    status: int | None = None, error: BaseException | None = None,
                    graphics: dict | None = None, workflow: str = "", stage: str = "",
                    step: str = "", warnings: tuple[str, ...] | None = None,
-                   breadcrumbs: tuple[dict, ...] = ()) -> None:
+                   breadcrumbs: tuple[dict, ...] = (), collection: dict | None = None,
+                   launch: dict | None = None) -> None:
     sink = _failure_sink
     if sink is None:
         return
@@ -275,6 +295,15 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
             "exception": {"values": [{"type": "AmethystOperationError", "value": kind.value,
                                       "mechanism": {"type": "generic", "handled": True}}]},
         }
+        if kind is Failure.COLLECTION_INSTALL and collection:
+            context = _operation_context(_COLLECTION_CONTEXT, collection)
+            event["contexts"] = {_COLLECTION_CONTEXT: context}
+            for key, field in (("collection_slug", "slug"), ("game_domain", "domain")):
+                value = context.get(field, "")
+                if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", value):
+                    tags[key] = value
+        elif kind in (Failure.GAME_LAUNCH, Failure.WIZARD_LAUNCH) and launch:
+            event["contexts"] = {_LAUNCH_CONTEXT: _operation_context(_LAUNCH_CONTEXT, launch)}
         stages = breadcrumbs or (scope.stages.copy() if scope is not None else ())
         event["breadcrumbs"] = _breadcrumb_history(stages, _breadcrumb(
             "operation_failed", tags.copy(), level="error"))
@@ -475,9 +504,11 @@ def _post_envelope(auth, envelope) -> None:
 
 def _prepare_sentry_event(event: dict, _hint) -> dict:
     payload = {key: event[key] for key in _EVENT_KEYS & event.keys()}
-    system_info = event.get("contexts", {}).get(_SYSTEM_CONTEXT)
-    if isinstance(system_info, dict) and system_info:
-        payload["contexts"] = {_SYSTEM_CONTEXT: system_info}
+    contexts = {key: info for key, info in (event.get("contexts") or {}).items()
+                if key in (_SYSTEM_CONTEXT, _COLLECTION_CONTEXT, _LAUNCH_CONTEXT)
+                and isinstance(info, dict) and info}
+    if contexts:
+        payload["contexts"] = contexts
     return payload
 
 
@@ -713,7 +744,7 @@ def start() -> None:
             except Exception:
                 system_info = {}
             if system_info:
-                event["contexts"] = {_SYSTEM_CONTEXT: system_info}
+                event.setdefault("contexts", {})[_SYSTEM_CONTEXT] = system_info
                 tags.update({tag: system_info[key] for key, tag in _SYSTEM_TAGS.items()
                              if key in system_info})
             report = {

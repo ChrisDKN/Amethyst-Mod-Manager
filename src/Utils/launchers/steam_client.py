@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from Utils.launchers.steam import steam_client_running
+from Utils.processes import report as launch_report
 
 
 # Amethyst can itself be launched as a Steam shortcut or from a game's Steam
@@ -123,7 +124,9 @@ def ensure_steam_client_running(log_fn=None, timeout: float = 30.0) -> bool:
     The function is synchronous and is called only from the Play worker.
     """
     _log = log_fn or (lambda _message: None)
+    launch_report.mark_stage("steam_client_check")
     if steam_client_running(strict=True):
+        launch_report.mark_stage("steam_client_already_running")
         _log("Play: Steam client is already running.")
         return True
 
@@ -158,6 +161,7 @@ def ensure_steam_client_running(log_fn=None, timeout: float = 30.0) -> bool:
             candidates.append(["snap", "run", "steam", "-silent"])
 
     if not candidates:
+        launch_report.mark_stage("steam_client_launcher_missing")
         _log("Play: Steam is not running and no Steam client launcher was found.")
         return False
 
@@ -165,12 +169,15 @@ def ensure_steam_client_running(log_fn=None, timeout: float = 30.0) -> bool:
     deadline = time.monotonic() + timeout
     stable_since: float | None = None
     saw_login_state = False
+    saw_ipc = False
     # ``xdg-open`` follows the user's registered Steam distribution. Once a
     # launcher accepts the request (stays alive or exits successfully), give it
     # the whole remaining timeout: starting another distribution fallback
     # because a cold client is slow could start two different Steam clients.
     # Fall through only when a candidate cannot spawn or explicitly fails.
     for command in candidates:
+        launcher = command[2] if command[0] == "flatpak-spawn" else command[0]
+        launch_report.mark_stage(f"steam_client_start_{launcher.replace('-', '_')}")
         try:
             proc = subprocess.Popen(
                 command,
@@ -182,21 +189,29 @@ def ensure_steam_client_running(log_fn=None, timeout: float = 30.0) -> bool:
                 start_new_session=True,
             )
         except OSError as exc:
+            launch_report.mark_stage("steam_client_spawn_failed")
             _log(f"Play: could not start Steam via {command[0]}: {exc}")
             continue
 
         while time.monotonic() < deadline:
             if steam_client_running(strict=True):
                 now = time.monotonic()
+                if not saw_ipc:
+                    launch_report.mark_stage("steam_client_ipc_seen")
+                    saw_ipc = True
                 if stable_since is None:
                     stable_since = now
                 login_ready, saw_state = _steam_login_ready_since(login_cursors)
+                if saw_state and not saw_login_state:
+                    launch_report.mark_stage("steam_client_login_state_seen")
                 saw_login_state = saw_login_state or saw_state
                 if login_ready and steam_client_running(strict=True):
+                    launch_report.mark_stage("steam_client_ready")
                     _log("Play: Steam client is signed in and ready.")
                     return True
                 if (not saw_login_state
                         and now - stable_since >= _UNKNOWN_LOGIN_SETTLE):
+                    launch_report.mark_stage("steam_client_ready_without_login_log")
                     _log(
                         "Play: Steam client IPC is ready; its login state "
                         "was not available."
@@ -206,8 +221,9 @@ def ensure_steam_client_running(log_fn=None, timeout: float = 30.0) -> bool:
                 stable_since = None
             rc = proc.poll()
             if rc is not None and rc != 0:
+                launch_report.mark_stage("steam_client_launcher_failed")
                 _log(
-                    f"Play: Steam launcher {command[0]} exited with code "
+                    f"Play warning: Steam launcher {launcher} exited with code "
                     f"{rc}; trying the next client route."
                 )
                 break
@@ -217,8 +233,10 @@ def ensure_steam_client_running(log_fn=None, timeout: float = 30.0) -> bool:
 
     login_ready, _saw_state = _steam_login_ready_since(login_cursors)
     if login_ready and steam_client_running(strict=True):
+        launch_report.mark_stage("steam_client_ready")
         _log("Play: Steam client is signed in and ready.")
         return True
+    launch_report.mark_stage("steam_client_timeout" if time.monotonic() >= deadline else "steam_client_not_ready")
     _log(
         "Play: Steam did not become ready in time. Finish starting/signing "
         "in to Steam, then press Play again."

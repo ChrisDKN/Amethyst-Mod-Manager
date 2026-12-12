@@ -1763,21 +1763,26 @@ def spawn_process_watched(cmd: list, *, env: "dict | None" = None,
         # start (me3 with no matching Proton, say) explains itself there, and
         # that explanation is what the failure popup should show instead of a
         # bare exit code.
-        tail = ""
+        tail = None
+        report_tail = None
         if errfile is not None:
             try:
                 errfile.seek(0, os.SEEK_END)
                 size = errfile.tell()
-                errfile.seek(max(0, size - 4096))
-                tail = errfile.read().decode(errors="replace").strip()
+                offset = max(0, size - 4096)
+                errfile.seek(offset)
+                captured = errfile.read(4096).decode(errors="replace")
+                tail = captured.strip()
+                # Redaction needs the start of the line to recognize secret fields.
+                report_tail = captured.partition("\n")[2].strip() if offset else tail
             except Exception:
-                tail = ""
+                pass
             finally:
                 try:
                     errfile.close()
                 except Exception:
                     pass
-        launch_report.mark_exit(rep, started, rc, label, stderr_tail=tail)
+        launch_report.mark_exit(rep, started, rc, label, stderr_tail=tail, diagnostic_tail=report_tail)
         elapsed = time.monotonic() - started
         if rc == 0 and elapsed > launch_report.EARLY_EXIT_SECONDS:
             log_fn(f"{label}: exited cleanly (rc=0)")
@@ -1795,7 +1800,7 @@ def spawn_process_watched(cmd: list, *, env: "dict | None" = None,
                    "means it handed off to another process).")
         else:
             log_fn(f"{label}: exited with code {rc} after {elapsed:.1f}s")
-        for line in tail.splitlines()[-8:]:
+        for line in (tail or "").splitlines()[-8:]:
             if line.strip():
                 log_fn(f"{label}:   {line}")
 
@@ -4343,6 +4348,7 @@ def launch_exe_via_proton(
         launch_report.set_route("vfs_wine" if vfs_launch else "wine")
     elif umu_bin is not None:
         launch_report.set_route("vfs_umu" if vfs_launch else "umu")
+    launch_report.set_runner(proton_script.parent.name)
 
     # winecfg's "Show dot files", so the exe's own file dialogs can browse to
     # the manager's dot-dirs (profiles, staged mods). This resolver doesn't go

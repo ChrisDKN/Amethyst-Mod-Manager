@@ -15,6 +15,7 @@ bound (tool launches, wizards, CLI) every call is a no-op.
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from collections import deque
@@ -27,6 +28,8 @@ from Utils.diagnostics.report_logs import MAX_BREADCRUMBS, MAX_LOG_LINES, automa
 # ground. Later exits are the user quitting (or a mid-session crash), which is
 # not something to raise a "couldn't launch" popup for.
 EARLY_EXIT_SECONDS = 30.0
+_PROTON_BUILD = re.compile(
+    r"(?i)(?:GE-Proton|Proton(?:-GE)?)[- ]?\d[0-9.-]*(?:-[ab])?|Proton (?:Experimental|Hotfix)")
 
 _local = threading.local()
 
@@ -44,6 +47,7 @@ class LaunchReport:
         self._game = game
         self._workflow = workflow
         self._route = ""
+        self._runner = ""
         self._handoff_status: int | None = None
         self._handoff_error: OSError | None = None
         self._warnings: deque[str] | None = None
@@ -72,18 +76,34 @@ class LaunchReport:
                 self._warnings.extend(automatic_warning_lines(text.partition("\n")[0]))
 
     def mark_spawned(self) -> None:
-        self._spawned = True
+        with self._lock:
+            self._spawned = True
+            self._record_stage("process_started")
 
     def set_route(self, route: str) -> None:
         with self._lock:
-            if route != self._route and self._warnings is not None and not self._fired and not self._cancelled:
-                from Utils.diagnostics.crash_reports import reporting_breadcrumb
-                entry = reporting_breadcrumb(self._workflow or "game_launch", route)
-                if entry is not None:
-                    self._breadcrumbs.append(entry)
+            if route != self._route:
+                self._record_stage(route)
+                self._runner = ""
             self._route = route
             self._handoff_status = None
             self._handoff_error = None
+
+    def _record_stage(self, stage: str) -> None:
+        if self._warnings is not None and not self._fired and not self._cancelled:
+            from Utils.diagnostics.crash_reports import reporting_breadcrumb
+            entry = reporting_breadcrumb(self._workflow or "game_launch", stage)
+            if entry is not None:
+                self._breadcrumbs.append(entry)
+
+    def mark_stage(self, stage: str) -> None:
+        with self._lock:
+            self._record_stage(stage)
+
+    def set_runner(self, name: str) -> None:
+        with self._lock:
+            if self._warnings is not None and _PROTON_BUILD.fullmatch(name):
+                self._runner = name
 
     def note_handoff_failure(self, *, status: int | None = None, error: OSError | None = None) -> None:
         with self._lock:
@@ -101,12 +121,15 @@ class LaunchReport:
             self._cancelled = True
 
     def mark_failed(self, detail: str = "", *, status: int | None = None,
-                    step: str = "", error: BaseException | None = None) -> None:
+                    step: str = "", error: BaseException | None = None,
+                    elapsed: float | None = None, stderr_tail: str | None = None) -> None:
         with self._lock:
             if self._fired or self._cancelled:
                 return
             self._fired = True
             cb, note, route = self._on_fail, self._last_note, self._route
+            runner = self._runner
+            collect_output = self._warnings is not None
             warnings = tuple(self._warnings or ())
             breadcrumbs = tuple(self._breadcrumbs)
             early_exit = status is not None
@@ -116,11 +139,22 @@ class LaunchReport:
                 status, error = self._handoff_status, self._handoff_error
         if self._game is not None:
             from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+            launch = {"game_name": getattr(self._game, "name", ""), "runner": runner}
+            if elapsed is not None:
+                launch["exit_after_ms"] = round(elapsed * 1000)
+                output = ()
+                if collect_output and stderr_tail:
+                    output = tuple(automatic_warning_lines(stderr_tail, process_output=True))[-12:]
+                output_status = "unavailable" if stderr_tail is None else "empty"
+                if stderr_tail:
+                    output_status = "warnings_attached" if output else "no_warning_lines"
+                launch["output"] = output_status
+                warnings += output
             report_failure(Failure.GAME_LAUNCH, component=built_in_component(self._game, "Games"),
                            reason="early_exit" if early_exit else "launch_failed",
                            status=status, error=error, workflow=self._workflow,
                            stage=route, step=step or ("process_exit" if early_exit else "start_process"),
-                           warnings=warnings or None, breadcrumbs=breadcrumbs)
+                           warnings=warnings or None, breadcrumbs=breadcrumbs, launch=launch)
         try:
             cb(detail or note)
         except Exception:
@@ -178,6 +212,18 @@ def set_route(route: str) -> None:
     rep = current()
     if rep is not None:
         rep.set_route(route)
+
+
+def mark_stage(stage: str) -> None:
+    rep = current()
+    if rep is not None:
+        rep.mark_stage(stage)
+
+
+def set_runner(name: str) -> None:
+    rep = current()
+    if rep is not None:
+        rep.set_runner(name)
 
 
 def mark_failed(detail: str = "", *, step: str = "", error: BaseException | None = None) -> None:
@@ -239,30 +285,39 @@ def explain_stderr(tail: str) -> str:
 
 
 def mark_exit(rep: Optional[LaunchReport], started: float, rc: int,
-              label: str, stderr_tail: str = "") -> None:
+              label: str, stderr_tail: str | None = None, *,
+              diagnostic_tail: str | None = None) -> None:
     """Report a watched process's exit: only an immediate non-zero one counts
     as a failed launch (see EARLY_EXIT_SECONDS)."""
     if rep is None or rc == 0:
         return
-    if time.monotonic() - started > EARLY_EXIT_SECONDS:
+    elapsed = time.monotonic() - started
+    if elapsed > EARLY_EXIT_SECONDS:
         return
-    advice = explain_stderr(stderr_tail)
-    if advice:
-        rep.mark_failed(advice, status=rc, step="loader_proton_missing")
-        return
-    rep.mark_failed(f"{label} exited immediately with code {rc}.", status=rc)
+    advice = explain_stderr(stderr_tail or "")
+    rep.mark_failed(advice or f"{label} exited immediately with code {rc}.", status=rc,
+                    step="loader_proton_missing" if advice else "process_exit", elapsed=elapsed,
+                    stderr_tail=diagnostic_tail)
 
 
 def wizard_failure(owner, runner: str, *, started: float | None = None,
-                   status: int | None = None, error: BaseException | None = None) -> None:
-    if owner is None or (started is not None and (
+                   status: int | None = None, error: BaseException | None = None,
+                   warnings: tuple[str, ...] | None = None, game=None) -> None:
+    elapsed = time.monotonic() - started if started is not None else None
+    if owner is None or (elapsed is not None and (
             not status or status in (-15, -9, -2, 130, 137, 143)
-            or time.monotonic() - started > EARLY_EXIT_SECONDS)):
+            or elapsed > EARLY_EXIT_SECONDS)):
         return
     from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
     component = built_in_component(owner, "wizards_qt")
     if component:
         outcome = "early_exit" if started is not None else "launch_failed"
+        launch = {"game_name": getattr(game, "name", "")}
+        if elapsed is not None:
+            launch["exit_after_ms"] = round(elapsed * 1000)
+            if warnings is not None:
+                launch["output"] = "warnings_attached" if warnings else "no_warning_lines"
         report_failure(Failure.WIZARD_LAUNCH, component=component, reason=f"{runner}_{outcome}",
                        stage=runner, step="process_exit" if started is not None else "start_process",
-                       status=error.errno if isinstance(error, OSError) else status)
+                       status=error.errno if isinstance(error, OSError) else status,
+                       warnings=warnings, launch=launch)
