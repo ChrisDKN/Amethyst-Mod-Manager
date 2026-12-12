@@ -22813,6 +22813,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             return
         self._clear_filegraph_progress(gen)
         self._set_filegraph_loading(False)
+        snapshot = data.snapshot
         if timing is not None:
             timing.mark("conflict result reached the Qt thread")
         # This build's result is accepted. If it performed the latched full
@@ -22820,7 +22821,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # A rescan that was superseded mid-build never reaches here, so its
         # latch survives for the next build - the request can't be lost.
         _did = getattr(self, "_conflict_gen_did_rescan", None)
-        if _did is not None and _did[0] == gen and _did[1]:
+        if snapshot is not None and _did is not None and _did[0] == gen and _did[1]:
             self._pending_rescan_index = False
         from Utils.diagnostics.performance import span
         # Profile-switch milestone: the conflict/filemap build (usually the
@@ -22844,7 +22845,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 == resolution_delta.base_generation
         )
         incremental_delta = bool(
-            getattr(data, "projection_is_incremental", False)
+            snapshot is not None
+            and getattr(data, "projection_is_incremental", False)
             and resolution_delta is not None
             and not resolution_delta.full_rebuild
             and resolution_delta.base_generation > 0
@@ -22878,7 +22880,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             # These maps now describe the on-disk modlist - arm the move
             # fast-path (see _move_skips_rebuild). Only valid if no newer
             # rebuild was queued meanwhile; the gen check above ensures that.
-            self._conflict_maps_current = True
+            self._conflict_maps_current = snapshot is not None
             phase_started = timing.now() if timing is not None else None
             with span("model.apply_conflict_delta" if incremental_delta
                       else "model.set_filemap_results"):
@@ -23017,8 +23019,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
             # immutable snapshot.  Record the baseline only after they have all
             # accepted it, so a later native delta cannot be applied to a
             # partially reset/profile-mismatched UI.
-            self._conflict_ui_profile_id = data.profile_id
-            self._conflict_ui_generation = data.snapshot.generation
+            self._conflict_ui_profile_id = data.profile_id if snapshot is not None else None
+            self._conflict_ui_generation = snapshot.generation if snapshot is not None else 0
             if timing is not None and plugins_reload_needed:
                 timing.mark("post-conflict Plugins reload queued")
         if getattr(self, "_deploy_refresh_pending", False):
@@ -23044,7 +23046,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 self._restore_refresh_pending = False
                 self._restore_refresh_conflicts_done = False
         phase_started = timing.now() if timing is not None else None
-        self._maybe_auto_deploy()
+        if snapshot is not None:
+            self._maybe_auto_deploy()
         if timing is not None:
             timing.mark("post-conflict auto-deploy check complete",
                         phase_started=phase_started)
