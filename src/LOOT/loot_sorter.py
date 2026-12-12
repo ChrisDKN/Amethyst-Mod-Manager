@@ -1134,7 +1134,7 @@ def _sort_game(game, plugin_names, sortable, paths, locked_positions=None,
                         "Review or unlock these plugins and sort again: "
                         + ", ".join(locked_positions))
         except loot.CyclicInteractionError as e:
-            raise RuntimeError(f"LOOT found a cyclic dependency: {e}") from e
+            raise LootCycleError(f"LOOT found a cyclic dependency: {e}") from e
 
     moved = sum(a.lower() != b.lower() for a, b in zip(plugin_names, sorted_names))
     try:
