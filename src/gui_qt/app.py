@@ -18277,9 +18277,13 @@ class MainWindow(QMainWindow, PluginPanelControls):
         for sig in (self._modlist_model.layoutChanged,
                     self._modlist_model.groups_changed,
                     self._modlist_model.rowsMoved,
-                    self._modlist_model.rowsInserted,
-                    self._modlist_model.rowsRemoved):
+                    self._modlist_model.rowsInserted):
             sig.connect(self._on_modlist_layout_changed)
+        # Defer row hiding until Qt has finished processing the removal.
+        removal_refresh = QTimer(self)
+        removal_refresh.setSingleShot(True)
+        removal_refresh.timeout.connect(self._on_modlist_layout_changed)
+        self._modlist_model.rowsRemoved.connect(lambda *_: removal_refresh.start())
         return self._modlist_view
 
     def _selected_modlist_view(self):
