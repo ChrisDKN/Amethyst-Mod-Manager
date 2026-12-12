@@ -100,11 +100,17 @@ def report_system_info() -> dict[str, str]:
     }
 
 
-def format_report_log(lines) -> bytes:
+def format_report_log(lines, *, launch: dict | None = None) -> bytes:
     recent = deque(lines, maxlen=MAX_LOG_LINES)
     header = "System information\n" + "".join(
         f"{key.replace('_', ' ').capitalize()}: {value}\n" for key, value in report_system_info().items())
-    heading = (header + "\nRecent warnings and errors\n").encode("utf-8", "replace")
+    if launch:
+        header += "\nLaunch information\n" + "".join(
+            f"{key.replace('_', ' ').capitalize()}: {value}\n"
+            for key, value in launch.items())
+    if recent or not launch:
+        header += "\nRecent warnings and errors\n"
+    heading = header.encode("utf-8", "replace")
     encoded = deque(line.encode("utf-8", "replace") + b"\n" for line in recent)
     size = len(heading) + sum(map(len, encoded))
     while size > MAX_LOG_BYTES and encoded:

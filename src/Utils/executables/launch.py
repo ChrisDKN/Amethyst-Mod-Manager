@@ -4470,6 +4470,7 @@ def launch_exe_via_proton(
 
     if winetricks_style:
         launch_report.set_route("wine")
+        launch_report.set_runner(proton_script.parent.name)
         # Per-exe opt-in mirrored from the wizards' Proton step: bypass the
         # Proton session and run bare `wine start.exe` against the resolved
         # prefix (see run_tool_winetricks_style). The prefix itself is still

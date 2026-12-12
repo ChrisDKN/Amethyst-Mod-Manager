@@ -32,9 +32,59 @@ from Utils.diagnostics.report_logs import MAX_BREADCRUMBS, MAX_LOG_LINES, automa
 # not something to raise a "couldn't launch" popup for.
 EARLY_EXIT_SECONDS = 30.0
 _PROTON_BUILD = re.compile(
-    r"(?i)(?:GE-Proton|Proton(?:-GE)?)[- ]?\d[0-9.-]*(?:-[ab])?|Proton (?:Experimental|Hotfix)")
+    r"(?i)(?:GE-Proton|Proton(?:-GE)?)[- ]?\d[0-9.-]*(?:-[ab])?|Proton (?:- )?(?:Experimental|Hotfix)")
+_DEPLOY_MODES = {"hardlink", "symlink", "copy", "vfs"}
+_LAUNCH_TARGETS = {
+    "play_game": "game",
+    "play_executable": "executable",
+    "play_framework": "framework",
+    "play_nvforever": "nvforever",
+}
 
 _local = threading.local()
+
+
+def _deploy_mode_name(mode) -> str:
+    name = getattr(mode, "name", mode)
+    if isinstance(name, str) and name.lower() in _DEPLOY_MODES:
+        return name.lower()
+    return ""
+
+
+def _launch_context(game, component: str, workflow: str) -> dict:
+    context = {"target": _LAUNCH_TARGETS.get(workflow, "")}
+    try:
+        if getattr(game, "manager_plugin_id", None):
+            context["game_source"] = "plugin"
+        elif component == "custom_game":
+            context["game_source"] = "custom"
+        elif component:
+            context.update(game_name=game.handler_name, game_id=game.game_id)
+    except Exception:
+        pass
+
+    try:
+        if getattr(game, "vfs_deploy_active", False) or getattr(game, "vfs_launch_enabled", False):
+            context["deploy_mode"] = "vfs"
+        elif callable(getattr(game, "deploy", None)):
+            get_mode = getattr(game, "get_deploy_mode", None)
+            context["deploy_mode"] = _deploy_mode_name(get_mode()) if callable(get_mode) else "hardlink"
+    except Exception:
+        pass
+
+    try:
+        state = game._read_deploy_state()
+    except FileNotFoundError:
+        state = {}
+    except Exception:
+        state = None
+    active = state.get("deploy_active", False) if isinstance(state, dict) else None
+    if active is True:
+        context["deployment_state"] = "active"
+        context["active_deploy_mode"] = _deploy_mode_name(state.get("last_deploy_mode"))
+    else:
+        context["deployment_state"] = "inactive" if active is False else "unknown"
+    return context
 
 
 class LaunchReport:
@@ -47,7 +97,8 @@ class LaunchReport:
         self._fired = False
         self._cancelled = False
         self._last_note = ""
-        self._game = game
+        self._component = ""
+        self._launch_context = None
         self._workflow = workflow
         self._route = ""
         self._runner = ""
@@ -56,8 +107,12 @@ class LaunchReport:
         self._warnings: deque[str] | None = None
         self._breadcrumbs: deque[dict] = deque(maxlen=MAX_BREADCRUMBS)
         if game is not None:
-            from Utils.diagnostics.crash_reports import failure_reporting_enabled, reporting_breadcrumb
+            from Utils.diagnostics.crash_reports import (
+                built_in_component, failure_reporting_enabled, reporting_breadcrumb,
+            )
             if failure_reporting_enabled():
+                self._component = built_in_component(game, "Games")
+                self._launch_context = _launch_context(game, self._component, workflow)
                 self._warnings = deque(maxlen=MAX_LOG_LINES)
                 entry = reporting_breadcrumb(workflow or "game_launch", "started")
                 if entry is not None:
@@ -140,9 +195,9 @@ class LaunchReport:
                 warnings += (f"Game process exited with code {status} during launch.",)
             if step == "launcher_handoff_failed":
                 status, error = self._handoff_status, self._handoff_error
-        if self._game is not None:
-            from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
-            launch = {"game_name": getattr(self._game, "name", ""), "runner": runner}
+        if self._launch_context is not None:
+            from Utils.diagnostics.crash_reports import Failure, report_failure
+            launch = {**self._launch_context, "runner": runner}
             if elapsed is not None:
                 launch["exit_after_ms"] = round(elapsed * 1000)
                 output = ()
@@ -153,7 +208,7 @@ class LaunchReport:
                     output_status = "warnings_attached" if output else "no_warning_lines"
                 launch["output"] = output_status
                 warnings += output
-            report_failure(Failure.GAME_LAUNCH, component=built_in_component(self._game, "Games"),
+            report_failure(Failure.GAME_LAUNCH, component=self._component,
                            reason="early_exit" if early_exit else "launch_failed",
                            status=status, error=error, workflow=self._workflow,
                            stage=route, step=step or ("process_exit" if early_exit else "start_process"),

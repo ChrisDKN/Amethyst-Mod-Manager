@@ -2278,10 +2278,13 @@ class BaseGame(ABC):
         except (OSError, ValueError):
             return "default"
 
+    def _read_deploy_state(self):
+        return json.loads(self._deploy_state_file.read_text(encoding="utf-8"))
+
     def get_deploy_active(self) -> bool:
         """Return True if mods are currently deployed to the game folder."""
         try:
-            data = json.loads(self._deploy_state_file.read_text(encoding="utf-8"))
+            data = self._read_deploy_state()
             return bool(data.get("deploy_active", False))
         except FileNotFoundError:
             return False
@@ -2301,7 +2304,7 @@ class BaseGame(ABC):
         the on-disk links don't match what the current mode would produce, so
         a full restore + redeploy is required."""
         try:
-            data = json.loads(self._deploy_state_file.read_text(encoding="utf-8"))
+            data = self._read_deploy_state()
             return data.get("last_deploy_mode") or None
         except (OSError, ValueError):
             return None

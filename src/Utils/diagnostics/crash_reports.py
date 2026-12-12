@@ -68,10 +68,14 @@ _CONTEXT_FIELDS = {
     _COLLECTION_CONTEXT: ("name", "game_name", "slug", "domain", "revision", "source", "mode",
                           "selected_mods", "required_folders", "missing_files", "missing_modlist_rows",
                           "case_mismatches", "missing_nexus_file_ids"),
-    _LAUNCH_CONTEXT: ("game_name", "runner", "exit_after_ms", "output"),
+    _LAUNCH_CONTEXT: ("game_name", "game_id", "game_source", "target", "deploy_mode",
+                      "deployment_state", "active_deploy_mode", "route", "failure_step",
+                      "runner", "exit_status", "exit_after_ms", "error_code", "exception_type",
+                      "output"),
 }
 _SYSTEM_TAGS = {"distribution": "distro", "architecture": "architecture", "session_type": "session_type"}
 _CODE = re.compile(r"[a-zA-Z0-9_]{1,64}")
+_TAG_ID = re.compile(r"[a-zA-Z0-9_-]{1,64}")
 _GL_FIELDS = ("renderer", "vendor", "version", "glsl", "surface", "qt_platform")
 _NIF_GL_CALLBACKS = {"initializeGL", "paintGL", "resizeGL", "resizeEvent", "showEvent", "event",
                      "_on_context_lost", "release_gl", "_render_offscreen", "_grab"}
@@ -302,10 +306,21 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
             event["contexts"] = {_COLLECTION_CONTEXT: context}
             for key, field in (("collection_slug", "slug"), ("game_domain", "domain")):
                 value = context.get(field, "")
-                if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", value):
+                if isinstance(value, str) and _TAG_ID.fullmatch(value):
                     tags[key] = value
         elif kind in (Failure.GAME_LAUNCH, Failure.WIZARD_LAUNCH) and launch:
-            event["contexts"] = {_LAUNCH_CONTEXT: _operation_context(_LAUNCH_CONTEXT, launch)}
+            if kind is Failure.GAME_LAUNCH:
+                launch = {**launch, "route": tags.get("stage"), "failure_step": tags.get("step"),
+                          "exit_status": tags.get("status"), "error_code": tags.get("error")}
+                if error is not None and _CODE.fullmatch(type(error).__name__):
+                    launch["exception_type"] = type(error).__name__
+            context = _operation_context(_LAUNCH_CONTEXT, launch)
+            event["contexts"] = {_LAUNCH_CONTEXT: context}
+            if kind is Failure.GAME_LAUNCH:
+                for key in ("game_id", "game_source", "deploy_mode", "deployment_state", "active_deploy_mode"):
+                    value = context.get(key)
+                    if isinstance(value, str) and _TAG_ID.fullmatch(value):
+                        tags[key] = value
         elif kind is Failure.PLUGIN_CLOSE and plugin:
             context = {}
             plugin_id = plugin.get("id", "")
@@ -721,9 +736,12 @@ def _failure_recorder(directory, consent, release, queue_report):
             scope = _workflow.get()
             if warnings is None and scope is not None:
                 warnings = scope.warnings.copy()
-            if warnings and event["tags"]["operation"] in _FAILURES_WITH_LOGS:
+            operation = event["tags"]["operation"]
+            launch = (event.get("contexts", {}).get(_LAUNCH_CONTEXT)
+                      if operation == "game_launch" else None)
+            if (warnings or launch) and operation in _FAILURES_WITH_LOGS:
                 try:
-                    fields = {"log": format_report_log(warnings).decode("utf-8")}
+                    fields = {"log": format_report_log(warnings or (), launch=launch).decode("utf-8")}
                 except Exception:
                     pass
             if queue_report(event_id, {"timestamp": now, **event}, handled=True, **fields):
