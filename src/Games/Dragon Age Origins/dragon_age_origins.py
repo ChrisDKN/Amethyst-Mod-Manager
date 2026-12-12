@@ -38,6 +38,7 @@ from Utils.deployment import (
     expand_separator_link_modes, expand_separator_raw_deploy,
     cleanup_custom_deploy_dirs, restore_custom_rules,
 )
+from Utils.deployment.shared import RestoreIncompleteError
 from Utils.mods.modlist import read_modlist
 from Utils.config_paths import get_profiles_dir
 
@@ -215,10 +216,40 @@ class DragonAgeOrigins(BaseGame):
     # Deployment
     # -----------------------------------------------------------------------
 
-    def _core_dir_for(self, subdir: Path) -> Path:
-        """Return the per-subfolder vanilla backup dir, e.g.
-        packages/core/override → packages/core/override_Core."""
-        return subdir.parent / (subdir.name + "_Core")
+    def _managed_paths(self, data_root: Path, *, restoring: bool = False):
+        names = {}
+        if data_root.is_dir():
+            for path in data_root.iterdir():
+                names.setdefault(path.name.casefold(), []).append(path)
+        for relative in _MANAGED_SUBDIRS:
+            live = data_root / relative
+            backup = live.with_name(live.name + "_Core")
+            if len(relative.parts) == 1:
+                backups = names.get(backup.name.casefold(), ())
+                if len(backups) > 1:
+                    raise RestoreIncompleteError(f"Multiple Dragon Age backups match {backup.name}.")
+                if backups:
+                    backup = backups[0]
+                    # The backup spelling records where the original folder lived.
+                    live = backup.with_name(backup.name[:-len("_Core")])
+                if not restoring:
+                    variants = names.get(relative.name.casefold(), ())
+                    if len(variants) > 1:
+                        raise RestoreIncompleteError(
+                            f"Multiple Dragon Age folders match {relative.name}: "
+                            + ", ".join(sorted(path.name for path in variants)))
+                    if variants:
+                        if backups and variants[0].name != live.name:
+                            raise RestoreIncompleteError(
+                                f"Restore {backup.name} before deploying into {variants[0].name}.")
+                        live = variants[0]
+                        if not backups:
+                            backup = live.with_name(live.name + "_Core")
+            if not restoring or backup.is_dir() or backup.is_symlink():
+                for path in (live, backup):
+                    if path.is_symlink() or (path.exists() and not path.is_dir()):
+                        raise RestoreIncompleteError(f"Invalid Dragon Age deployment directory: {path}.")
+                yield live, backup
 
     def deploy(self, log_fn=None, mode: LinkMode = LinkMode.HARDLINK,
                profile: str = "default", progress_fn=None) -> None:
@@ -266,6 +297,7 @@ class DragonAgeOrigins(BaseGame):
                 f"filemap.txt not found: {filemap}\n"
                 "Run 'Build Filemap' before deploying."
             )
+        managed_paths = tuple(self._managed_paths(data_root))
 
         profile_dir = self.get_profile_root() / "profiles" / profile
         per_mod_strip = load_per_mod_strip_prefixes(profile_dir)
@@ -296,11 +328,10 @@ class DragonAgeOrigins(BaseGame):
             _log(f"  Routed {len(custom_exclude)} file(s) to game root.")
 
         _log("Step 1: Backing up managed subfolders → <subdir>_Core/ ...")
-        for sub in _MANAGED_SUBDIRS:
-            sub_path = data_root / sub
-            core_path = data_root / self._core_dir_for(sub)
+        for sub_path, core_path in managed_paths:
+            sub_path.mkdir(parents=True, exist_ok=True)
             move_to_core(sub_path, core_dir=core_path, log_fn=_log)
-            _log(f"  {sub}: backed up existing files → {core_path.name}/.")
+            _log(f"  {sub_path.relative_to(data_root)}: backed up existing files → {core_path.name}/.")
 
         _log(f"Step 2: Transferring mod files into data folder ({mode.name}) ...")
         linked_mod, placed = deploy_filemap(
@@ -318,14 +349,12 @@ class DragonAgeOrigins(BaseGame):
 
         _log("Step 3: Filling gaps with vanilla files per subfolder ...")
         linked_core = 0
-        for sub in _MANAGED_SUBDIRS:
-            sub_path = data_root / sub
-            core_path = data_root / self._core_dir_for(sub)
+        for sub_path, core_path in managed_paths:
             if not core_path.is_dir():
                 continue
             # placed is data-root-relative; deploy_core compares against the
             # subfolder's own tree, so filter to this subfolder's placements.
-            sub_prefix = str(sub).replace("\\", "/").lower() + "/"
+            sub_prefix = sub_path.relative_to(data_root).as_posix().lower() + "/"
             sub_placed = {
                 p[len(sub_prefix):] for p in placed
                 if p.lower().startswith(sub_prefix)
@@ -373,6 +402,9 @@ class DragonAgeOrigins(BaseGame):
                 "in the game settings."
             )
 
+        from Utils.deployment.missing_installation import archive_if_missing
+        managed_paths = tuple(self._managed_paths(data_root, restoring=True))
+
         if self._game_path:
             _log("Restore: removing custom-routed bin_ship/ files ...")
             restore_custom_rules(
@@ -386,8 +418,6 @@ class DragonAgeOrigins(BaseGame):
         _profile_dir = self._active_profile_dir
         _entries = read_modlist(_profile_dir / "modlist.txt") if _profile_dir else []
         cleanup_custom_deploy_dirs(_profile_dir, _entries, log_fn=_log, game=self)
-        from Utils.deployment.missing_installation import archive_if_missing
-
         if archive_if_missing(data_root):
             return
 
@@ -407,20 +437,16 @@ class DragonAgeOrigins(BaseGame):
         # sub-path of overwrite/ - pass index_path explicitly so the rescued-
         # files index update doesn't land in overwrite/<sub>/modindex.bin.
         index_path = self.get_effective_filemap_path().parent / "modindex.bin"
-        for sub in _MANAGED_SUBDIRS:
-            sub_path = data_root / sub
-            core_path = data_root / self._core_dir_for(sub)
-            if not core_path.is_dir():
-                continue
+        for sub_path, core_path in managed_paths:
             n = restore_data_core(
                 sub_path,
                 core_dir=core_path,
-                overwrite_dir=overwrite_dir / sub if overwrite_dir else None,
+                overwrite_dir=overwrite_dir / sub_path.relative_to(data_root) if overwrite_dir else None,
                 index_path=index_path,
                 log_fn=_log,
                 game=self, profile_dir=self._active_profile_dir,
             )
-            _log(f"  {sub}: restored {n} vanilla file(s).")
+            _log(f"  {sub_path.relative_to(data_root)}: restored {n} vanilla file(s).")
             restored += n
         if restored:
             _log(f"  Restored {restored} vanilla file(s) total. Core dirs removed.")
