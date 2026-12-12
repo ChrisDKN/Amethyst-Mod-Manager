@@ -32,7 +32,9 @@ from Utils.diagnostics.crash_reports import (
     Failure, built_in_component, mark_reporting_stage, record_reporting_warning,
     report_failure, reporting_workflow,
 )
-from Utils.filegraph.models import FileGraphCancelled, FileGraphRecoveryRequired
+from Utils.filegraph.models import (
+    FileGraphCancelled, FileGraphRecoveryRequired, is_filegraph_lock_contention,
+)
 from Utils.operations import OperationCancelled
 from Utils.profiles.backup import create_backup
 from Utils.wine.dll_config import (
@@ -1366,7 +1368,9 @@ def _run_deploy_pipeline(
                    if _filegraph_deployment_started or isinstance(
                        e, (RestoreIncompleteError, FileGraphRecoveryRequired))
                    else Failure.DEPLOY)
+        busy = is_filegraph_lock_contention(e)
         reason = ""
+        report_error = e
         if _filegraph_deployment_started:
             try:
                 from Utils.filegraph.deploy import finish as finish_filegraph_deployment
@@ -1374,13 +1378,19 @@ def _run_deploy_pipeline(
             except Exception as journal_error:
                 log_fn(f"Deployment recovery journal warning: {journal_error}")
                 reason = "journal_update_failed"
+                if busy:
+                    report_error = journal_error
             _filegraph_deployment_started = False
-        timeline.mark("deployment failed")
-        log_fn(f"Deploy FAILED after {time.perf_counter() - _t_start:.1f}s: "
-               f"{e}\n{traceback.format_exc()}")
+        if busy:
+            timeline.mark("deployment blocked by mod library lock")
+            log_fn(f"Deploy warning: {e}")
+        else:
+            timeline.mark("deployment failed")
+            log_fn(f"Deploy FAILED after {time.perf_counter() - _t_start:.1f}s: "
+                   f"{e}\n{traceback.format_exc()}")
         if reason or not isinstance(e, (OperationCancelled, FileGraphCancelled, InterruptedError)):
             report_failure(failure, component=built_in_component(game, "Games"),
-                           reason=reason, error=e)
+                           reason=reason, error=report_error)
         if error_fn is not None:
             error_fn(str(e))
         return False
@@ -1539,10 +1549,13 @@ def _run_restore_pipeline(
         ok = True
     except Exception as exc:
         failure = exc
-        log_fn(
-            f"Restore FAILED after {time.perf_counter() - started:.1f}s: "
-            f"{exc}\n{traceback.format_exc()}"
-        )
+        if is_filegraph_lock_contention(exc):
+            log_fn(f"Restore warning: {exc}")
+        else:
+            log_fn(
+                f"Restore FAILED after {time.perf_counter() - started:.1f}s: "
+                f"{exc}\n{traceback.format_exc()}"
+            )
     finally:
         try:
             game.set_active_profile_dir(
@@ -1550,7 +1563,7 @@ def _run_restore_pipeline(
             game.load_paths(**(path_load_options or {}))
         except Exception as exc:
             log_fn(f"Restore profile reset warning: {exc}")
-            if failure is None:
+            if failure is None or is_filegraph_lock_contention(failure):
                 mark_reporting_stage("reset_active_profile")
                 failure = exc
             ok = False

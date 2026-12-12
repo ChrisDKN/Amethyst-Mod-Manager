@@ -26,7 +26,7 @@ from Utils.filegraph.adapter import (
 from Utils.filegraph.models import (
     AssetCopy, CatalogStatus, ConflictState, ConflictSummary, DeployedStateEntry,
     DeployEntry, DeploymentPlan, FileGraphBusy, FileGraphCancelled,
-    FileGraphRecoveryRequired, FileGraphStale, ModFile, OperationRecord,
+    FileGraphLockBusy, FileGraphRecoveryRequired, FileGraphStale, ModFile, OperationRecord,
     RefreshProgress, ResolutionDelta, SnapshotExport, Winner,
 )
 from Utils.filegraph.native import (
@@ -67,7 +67,7 @@ def _native_error(exc: BaseException) -> BaseException:
     if (lowered.startswith("filegraph library is busy:")
             or "database is locked" in lowered
             or "database is busy" in lowered):
-        return FileGraphBusy(
+        return FileGraphLockBusy(
             "This mod library is being changed by another Amethyst process. "
             "Close the other process or wait for its Refresh/deployment to finish. "
             f"Details: {text}"
@@ -1600,7 +1600,7 @@ class FileGraphService:
             if status not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
                 deadline = time.monotonic() + 5
             elif time.monotonic() >= deadline:
-                raise FileGraphBusy("Amethyst is updating the mod catalog. Retry when Refresh finishes.")
+                raise FileGraphLockBusy("Amethyst is updating the mod catalog. Retry when Refresh finishes.")
 
         try:
             uri = database.resolve().as_uri() + "?mode=ro"
