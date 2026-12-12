@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QFormLayout, QPlainTextEdit, QTableWidget, QTableWidgetItem, QHeaderView, QScrollArea,
     QGridLayout, QFrame, QToolButton, QMenu, QSizePolicy, QProgressBar,
 )
+from shiboken6 import isValid
 
 from gui_qt.runtime.safe_emit import safe_emit
 from gui_qt.appearance.theme import active_palette, _c
@@ -44,8 +45,12 @@ _VIEWS = weakref.WeakSet()
 def pause_for_shutdown():
     pending = False
     for view in list(_VIEWS):
+        if not isValid(view):
+            _VIEWS.discard(view)
+            continue
         view.prepare_shutdown()
-        pending |= view._shutdown_thread.is_alive()
+        thread = view._shutdown_thread
+        pending |= thread is not None and thread.is_alive()
     return pending
 
 
