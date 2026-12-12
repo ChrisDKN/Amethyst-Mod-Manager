@@ -58,9 +58,7 @@ class PluginPanelTab(QWidget, PluginPanelControls):
             self.search.installEventFilter(self)
         self._build_filters()
         if index == 4:
-            self.view.on_move = self._on_downloads_move
             self.view.on_toggle_hidden = self._on_downloads_toggle_hidden
-            self.view.on_remove = self._on_downloads_remove
             self.view.selection_changed.connect(self._update_downloads_footer)
             self._update_downloads_footer()
         if index == 1:
@@ -261,12 +259,6 @@ class PluginPanelTab(QWidget, PluginPanelControls):
 
     def _on_downloads_locations(self):
         self.host._on_downloads_locations()
-
-    def _on_downloads_move(self, paths=None):
-        self.host._on_downloads_move(paths, view=self.view)
-
-    def _on_downloads_remove(self, paths=None):
-        self.host._on_downloads_remove(paths, view=self.view)
 
     def _on_downloads_toggle_hidden(self, paths=None, hidden=None):
         self.host._on_downloads_toggle_hidden(paths, hidden, view=self.view)

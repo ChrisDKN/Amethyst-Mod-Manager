@@ -333,7 +333,8 @@ class PluginPanelControls:
             self.tr("Move Selected"), compact=True)
         self._dl_move_btn.setFixedHeight(self._FOOT_BTN_H)
         self._dl_move_btn.setEnabled(False)
-        self._dl_move_btn.clicked.connect(lambda: self._on_downloads_move())
+        self._dl_move_btn.clicked.connect(
+            lambda: self._downloads_view.move_selected())
         self._dl_hide_btn = self._text_button(
             self.tr("Hide Selected"), compact=True)
         self._dl_hide_btn.setFixedHeight(self._FOOT_BTN_H)
@@ -343,7 +344,8 @@ class PluginPanelControls:
             self.tr("Remove Selected"), _c(self._pal, "BTN_DANGER"), compact=True)
         self._dl_remove_btn.setFixedHeight(self._FOOT_BTN_H)
         self._dl_remove_btn.setEnabled(False)
-        self._dl_remove_btn.clicked.connect(lambda: self._on_downloads_remove())
+        self._dl_remove_btn.clicked.connect(
+            lambda: self._downloads_view.remove_selected())
         self._dl_locations_btn = self._text_button(
             self.tr("Locations"), compact=True)
         self._dl_locations_btn.setFixedHeight(self._FOOT_BTN_H)

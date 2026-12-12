@@ -698,3 +698,13 @@ class DownloadsView(QWidget):
         paths = self.checked_paths()
         if paths and self.on_install is not None:
             self.on_install(paths)
+
+    def move_selected(self):
+        paths = self.checked_paths()
+        if paths and self.on_move is not None:
+            self.on_move(paths)
+
+    def remove_selected(self):
+        paths = self.checked_paths()
+        if paths and self.on_remove is not None:
+            self.on_remove(paths)
