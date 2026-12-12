@@ -1538,11 +1538,16 @@ def heroic_app_names_for_launch(game) -> list:
     runs only when neither is set, since generic launcher names collide
     across games (e.g. FalloutLauncher.exe ships with both Fallout 3 GOTY
     and classic Fallout on GOG)."""
+    from Games.heroic_appnames import canonical_heroic_app_name
+
     names = [n for n in (getattr(game, "heroic_app_names", []) or []) if n]
     saved = _saved_launcher_id(game, "heroic_app_name")
     if saved and saved not in names:
         # Saved first: it records what configure actually resolved to, so it
         # beats the handler's declared list.
+        saved = canonical_heroic_app_name(getattr(game, "game_id", ""), saved)
+        if saved in names:
+            names.remove(saved)
         names.insert(0, saved)
     if names:
         return names

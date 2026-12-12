@@ -1,3 +1,21 @@
+- v2.6.6
+## Changes
+- Expanded Sentry diagnostics for failed Collection installs, game launches, and native and Proton wizard launches.
+- Stopped sending Sentry reports for ordinary Filegraph lock contention.
+- Added the failed lookup step and sanitized error details to Nexus file requirement reports.
+## Bug Fixes
+- Fixed Move Selected and Remove Selected in the Downloads view.
+- Fixed a crash when the Filegraph conflict refresh returns an empty result.
+- Fixed LOOT dependency cycles being reported as generic sort failures.
+- Fixed a potential Qt crash when removing mods while mod-list search or filters update row visibility.
+- Fixed a potential Qt crash when logging exceptions from Qt callbacks.
+- Fixed Dragon Age: Origins deployment and Restore for installations with different capitalization of the data directory.
+- Fixed a potential crash when Wabbajack shuts down after its view has closed.
+- Fixed a potential crash when Qt plugins fail while closing their windows.
+- Fixed Heroic detection and launch for Epic Fallout New Vegas. Amethyst detects the language folder and uses the base game's Epic ID for launch and prefix lookup.
+
+---
+
 - v2.6.5
 ## Game Support
 - Added Pathfinder: Kingmaker (#831)

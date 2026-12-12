@@ -29,12 +29,13 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING, Callable
 
-from Nexus.nexus_api import FileDependencyCandidate, NexusModRequirement
+from Nexus.nexus_api import FileDependencyCandidate, NexusAPIError, NexusModRequirement
 from Nexus.nexus_requirements import (
     GameScope,
     _alternative_satisfied_for_game,
     _is_external_for_game,
 )
+from Utils.diagnostics.crash_reports import record_reporting_warning
 
 if TYPE_CHECKING:
     from Nexus.nexus_api import NexusAPI
@@ -148,6 +149,16 @@ def resolve_all_definitions(
     return out
 
 
+def _record_lookup_failure(step: str, error: BaseException | None = None) -> None:
+    if error is None:
+        detail = "no game ID returned"
+    else:
+        detail = type(error.__cause__ or error).__name__
+        if isinstance(error, NexusAPIError) and 100 <= error.status_code <= 599:
+            detail += f", HTTP {error.status_code}"
+    record_reporting_warning(f"WARNING: Nexus file requirements {step} failed ({detail}).")
+
+
 def compute_file_level_all(
     api: "NexusAPI",
     source_metas: list["NexusModMeta"],
@@ -166,6 +177,7 @@ def compute_file_level_all(
     """
     if not file_reqs_enabled():
         return {}
+    step = "game ID lookup"
     try:
         game_id_cache: dict[str, int] = {}
         uid_sources: dict[int, set[int]] = {}
@@ -177,9 +189,15 @@ def compute_file_level_all(
             if not domain:
                 continue
             if domain not in game_id_cache:
-                game_id_cache[domain] = api._resolve_game_id(domain)
+                error = None
+                try:
+                    game_id_cache[domain] = api._resolve_game_id(domain, raise_on_error=True)
+                except Exception as exc:
+                    game_id_cache[domain] = 0
+                    error = exc
                 if not game_id_cache[domain]:
                     log(f"File-level requirements: could not resolve Nexus game ID for {domain}.")
+                    _record_lookup_failure(step, error)
             gid = game_id_cache[domain]
             if gid <= 0:
                 if failed_mod_ids is not None:
@@ -191,6 +209,7 @@ def compute_file_level_all(
         if not uid_sources:
             return {}
 
+        step = "dependency candidates batch"
         candidates = api.get_file_dependency_candidates_batch(list(uid_sources))
         if not candidates:
             return {}
@@ -199,6 +218,7 @@ def compute_file_level_all(
         if not all_by_uid:
             return {}
 
+        step = "dependency mod details"
         rep_uids = {c.mod_uid for reps in all_by_uid.values() for c in reps}
         mod_details = api.get_mods_batch(sorted(rep_uids))
 
@@ -221,6 +241,7 @@ def compute_file_level_all(
         return result
     except Exception as exc:
         log(f"File-level requirements (all) check skipped ({exc})")
+        _record_lookup_failure(step, exc)
         if failed_mod_ids is not None:
             failed_mod_ids.update(m.mod_id for m in source_metas if m.file_id > 0)
         return {}

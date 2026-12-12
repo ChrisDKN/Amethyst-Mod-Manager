@@ -35,7 +35,9 @@ from Nexus.nexus_meta import (
     read_meta, set_meta_keys, write_meta)
 from Utils.config_paths import get_requirement_external_tool_mod_ids_path
 from Utils.ca_bundle import resolve_ca_bundle
-from Utils.diagnostics.crash_reports import mark_reporting_stage, reporting_operation
+from Utils.diagnostics.crash_reports import (
+    mark_reporting_stage, reporting_operation, reporting_snapshot,
+)
 from Utils.mods.metadata import meta_file_lock
 
 ProgressCallback = Callable[[str], None]
@@ -811,7 +813,8 @@ def check_requirements_from_gql(
     if lookup_incomplete or file_failed:
         from Utils.diagnostics.crash_reports import Failure, report_failure
         report_failure(Failure.NEXUS_REQUIREMENTS,
-                       reason="mod_lookup_incomplete" if lookup_incomplete else "file_lookup_incomplete")
+                       reason="mod_lookup_incomplete" if lookup_incomplete else "file_lookup_incomplete",
+                       **reporting_snapshot())
 
     results: list[MissingRequirementInfo] = []
 

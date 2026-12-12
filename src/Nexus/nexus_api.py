@@ -1556,7 +1556,7 @@ class NexusAPI:
 
     # -- Files --------------------------------------------------------------
 
-    def _resolve_game_id(self, game_domain: str) -> int:
+    def _resolve_game_id(self, game_domain: str, *, raise_on_error: bool = False) -> int:
         """Return the numeric Nexus game ID for a domain, cached per session.
 
         Returns 0 on failure (caller should fall back to REST).
@@ -1569,14 +1569,20 @@ class NexusAPI:
                 f'{{ game(domainName: "{game_domain}") {{ id }} }}',
                 op="GraphQL resolveGameId")
             if not resp.ok:
+                if raise_on_error:
+                    raise NexusAPIError("Nexus game ID lookup failed", resp.status_code)
                 return 0
             payload = resp.json()
             if "errors" in payload:
+                if raise_on_error:
+                    raise NexusResponseError("Nexus game ID lookup returned GraphQL errors")
                 return 0
             gid = int(
                 ((payload.get("data") or {}).get("game") or {}).get("id") or 0
             )
         except Exception:
+            if raise_on_error:
+                raise
             return 0
         if gid:
             self._game_id_cache[game_domain] = gid
