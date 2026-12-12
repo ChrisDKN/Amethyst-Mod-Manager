@@ -120,14 +120,15 @@ def dev_log(message: str) -> None:
         pass
 
 
-def app_log(message: str) -> None:
+def app_log(message: str, *, defer: bool = False) -> None:
     """Write a message to the application log panel (thread-safe).
 
     Messages produced before the GUI sink exists are retained in a bounded
-    queue and replayed when :func:`set_app_log` wires the panel.
+    queue and replayed when :func:`set_app_log` wires the panel. Deferred
+    messages use the same queue even on the GUI thread.
     """
     message = redact_paths(message)
-    if _log_fn is None:
+    if defer or _log_fn is None:
         _enqueue(str(message))
         return
     try:
