@@ -15,11 +15,14 @@ bound (tool launches, wizards, CLI) every call is a no-op.
 
 from __future__ import annotations
 
+import errno
 import re
 import threading
 import time
 from collections import deque
 from contextlib import contextmanager
+from os import SEEK_END
+from pathlib import Path
 from typing import Callable, Optional
 
 from Utils.diagnostics.report_logs import MAX_BREADCRUMBS, MAX_LOG_LINES, automatic_warning_lines
@@ -300,28 +303,84 @@ def mark_exit(rep: Optional[LaunchReport], started: float, rc: int,
                     stderr_tail=diagnostic_tail)
 
 
-def wizard_failure(owner, runner: str, *, started: float | None = None,
+class WizardOutput:
+    def __init__(self):
+        self.lines: deque[str] = deque(maxlen=12)
+        self.has_output = False
+
+    def add(self, text: str) -> None:
+        if text.strip():
+            self.has_output = True
+            self.lines.extend(automatic_warning_lines(text, process_output=True))
+
+    def read_tail(self, path: Path) -> None:
+        try:
+            with path.open("rb") as stream:
+                size = stream.seek(0, SEEK_END)
+                offset = max(0, size - 8192)
+                stream.seek(offset)
+                tail = stream.read(8192)
+            self.has_output |= bool(tail)
+            if offset:
+                tail = tail.partition(b"\n")[2]
+            self.add(tail.decode("utf-8", "replace"))
+        except OSError:
+            pass
+
+
+def capture_wizard_output(owner) -> WizardOutput | None:
+    if owner is None:
+        return None
+    from Utils.diagnostics.crash_reports import failure_reporting_enabled
+
+    return WizardOutput() if failure_reporting_enabled() else None
+
+
+def wizard_failure(owner, runner: str, *, started: float | None = None, finished: float | None = None,
                    status: int | None = None, error: BaseException | None = None,
-                   warnings: tuple[str, ...] | None = None, game=None, runner_build: str = "") -> None:
-    elapsed = time.monotonic() - started if started is not None else None
+                   output: WizardOutput | None = None, game=None, runner_build: str = "",
+                   step: str = "") -> None:
+    elapsed = None
+    if started is not None:
+        elapsed = (time.monotonic() if finished is None else finished) - started
     if owner is None or (elapsed is not None and (
             not status or status in (-15, -9, -2, 130, 137, 143)
             or elapsed > EARLY_EXIT_SECONDS)):
         return
-    from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+    from Utils.diagnostics.crash_reports import (
+        Failure, built_in_component, failure_reporting_enabled, report_failure,
+    )
+    if not failure_reporting_enabled():
+        return
     component = built_in_component(owner, "wizards_qt")
     if component:
         outcome = "early_exit" if started is not None else "launch_failed"
+        step = step or ("process_exit" if started is not None else "start_process")
         if game is None:
             game = getattr(owner, "_game", None)
         launch = {"game_name": getattr(game, "name", "")}
+        notes = [f"Wizard: {component}", f"Launch route: {runner}", f"Failure step: {step}"]
         if _PROTON_BUILD.fullmatch(runner_build):
             launch["runner"] = runner_build
+            notes.append(f"Runner build: {runner_build}")
         if elapsed is not None:
             launch["exit_after_ms"] = round(elapsed * 1000)
-            if warnings is not None:
-                launch["output"] = "warnings_attached" if warnings else "no_warning_lines"
+            notes.append(f"Process exited with code {status} after {elapsed:.2f} seconds.")
+        if error is not None:
+            notes.append(f"Launch exception: {type(error).__name__}.")
+            if isinstance(error, OSError) and error.errno in errno.errorcode:
+                notes.append(f"OS error: {errno.errorcode[error.errno]} ({error.errno}).")
+        if output is not None and output.lines:
+            launch["output"] = "warnings_attached"
+            notes.append("Captured process warnings and errors:")
+            notes.extend(output.lines)
+        elif output is not None and output.has_output:
+            launch["output"] = "no_warning_lines"
+            notes.append("The process produced output without recognized diagnostic lines.")
+        else:
+            launch["output"] = "empty" if output is not None else "unavailable"
+            notes.append("No process output was captured.")
         report_failure(Failure.WIZARD_LAUNCH, component=component, reason=f"{runner}_{outcome}",
-                       stage=runner, step="process_exit" if started is not None else "start_process",
+                       stage=runner, step=step,
                        status=error.errno if isinstance(error, OSError) else status,
-                       warnings=warnings, launch=launch)
+                       warnings=tuple(notes), launch=launch)
