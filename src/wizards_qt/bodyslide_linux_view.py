@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QHBoxLayout, QProgressBar, QPushButton, QWidget,
+    QCheckBox, QHBoxLayout, QProgressBar, QPushButton, QWidget,
 )
 
 from gui_qt.runtime.safe_emit import safe_emit
@@ -239,6 +239,18 @@ class BodySlideLinuxView(WizardViewBase):
 
         lay.addWidget(self._output_widget)
 
+        from Utils.bethesda.bodyslide_linux import (
+            load_wayland_enabled, save_wayland_enabled)
+        self._wayland_chk = QCheckBox(self.tr(
+            "Launch with the Wayland backend (GDK_BACKEND=wayland)"))
+        self._wayland_chk.setChecked(load_wayland_enabled())
+        self._wayland_chk.toggled.connect(save_wayland_enabled)
+        lay.addWidget(self._wayland_chk)
+        self._make_note(lay, self.tr(
+            "Only turn this on when the tool stays on \"loading\" under "
+            "Wayland. The GTK build normally picks the right backend itself, "
+            "and forcing the wrong one can leave it with no window at all."))
+
         self._deploy_status = self._make_status(lay)
         lay.addStretch(1)
         brow = QWidget()
@@ -309,12 +321,13 @@ class BodySlideLinuxView(WizardViewBase):
         game, name, program = self._game, self._name, self._program
         profile, output_mod_name = self._profile(), self._output_mod_name
         output_dir = game.get_effective_mod_staging_path() / output_mod_name
+        wayland = self._wayland_chk.isChecked()
 
         def worker():
             from Utils.bethesda.bodyslide_linux import build_env, run_logged
             try:
                 output_dir.mkdir(parents=True, exist_ok=True)
-                env = build_env(game, profile, output_dir,
+                env = build_env(game, profile, output_dir, wayland=wayland,
                                 log_fn=self._log_tool)
                 self._warn_if_no_slider_data(game)
                 self._log_tool(f"game data: {env.get('BSOS_GAME_DATA_PATH')}")
