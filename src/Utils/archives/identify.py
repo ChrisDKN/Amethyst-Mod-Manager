@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import os
+import struct
 import tarfile
 import zipfile
+import zlib
 from enum import StrEnum
+from pathlib import Path
 
 
 class ArchiveType(StrEnum):
@@ -18,6 +22,8 @@ class ArchiveType(StrEnum):
 
 
 TAR_TYPES = {ArchiveType.TAR, ArchiveType.GZIP, ArchiveType.BZIP2, ArchiveType.XZ}
+_SEVEN_ZIP_SIGNATURE = b"7z\xbc\xaf\x27\x1c"
+_SEVEN_ZIP_START = struct.Struct("<6sBBIQQI")
 
 
 def identify_archive(path) -> ArchiveType:
@@ -27,7 +33,7 @@ def identify_archive(path) -> ArchiveType:
     for signatures, kind in (
         ((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08", b"PK\x06\x06"), ArchiveType.ZIP),
         ((b"Rar!\x1a\x07\x00", b"Rar!\x1a\x07\x01\x00"), ArchiveType.RAR),
-        ((b"7z\xbc\xaf\x27\x1c",), ArchiveType.SEVEN_ZIP),
+        ((_SEVEN_ZIP_SIGNATURE,), ArchiveType.SEVEN_ZIP),
         ((b"\x1f\x8b\x08",), ArchiveType.GZIP),
         ((b"BZh1", b"BZh2", b"BZh3", b"BZh4", b"BZh5", b"BZh6", b"BZh7", b"BZh8", b"BZh9"), ArchiveType.BZIP2),
         ((b"\xfd7zXZ\x00",), ArchiveType.XZ),
@@ -40,6 +46,25 @@ def identify_archive(path) -> ArchiveType:
     except tarfile.HeaderError:
         return ArchiveType.UNKNOWN
     return ArchiveType.TAR
+
+
+def is_truncated_7z(path: Path) -> bool:
+    if not path.name.lower().removesuffix(".part").endswith(".7z"):
+        return False
+    try:
+        if not path.is_file():
+            return False
+        with path.open("rb") as source:
+            header = source.read(_SEVEN_ZIP_START.size)
+            size = os.fstat(source.fileno()).st_size
+    except OSError:
+        return False
+    if len(header) != _SEVEN_ZIP_START.size:
+        return header.startswith(_SEVEN_ZIP_SIGNATURE)
+    signature, major, _, crc, offset, length, _ = _SEVEN_ZIP_START.unpack(header)
+    return (signature == _SEVEN_ZIP_SIGNATURE and major == 0
+            and zlib.crc32(header[12:]) == crc
+            and _SEVEN_ZIP_START.size + offset + length > size)
 
 
 def may_be_zip(path, archive_type: ArchiveType) -> bool:

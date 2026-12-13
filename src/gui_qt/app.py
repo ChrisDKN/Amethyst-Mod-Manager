@@ -17023,6 +17023,55 @@ class MainWindow(QMainWindow, PluginPanelControls):
             card_h=400,
         )
 
+    def _repair_truncated_install_archive(self, archive: Path) -> Path | None:
+        from Nexus.nexus_download import NexusDownloader
+        from Nexus.nexus_meta import managed_download_identity
+        from Utils.archives.identify import is_truncated_7z
+        from Utils.config_paths import get_download_cache_dir_for_game
+
+        if not is_truncated_7z(archive) or archive.is_symlink():
+            return archive
+        identity = managed_download_identity(archive)
+        cache = get_download_cache_dir_for_game(self._install_game.name)
+        if identity is None or archive.parent.resolve() != cache.resolve():
+            return archive
+
+        domain, mod_id, file_id = identity
+        if not re.fullmatch(r"[a-z0-9_-]+", domain):
+            return archive
+        api = self._nexus_api
+        if api is None:
+            self._append_log(f"Install failed: {archive.name} is incomplete. "
+                             "Sign in to Nexus Mods and try again.")
+            return None
+
+        import time
+        link = getattr(self, "_nxm_resume_links", {}).get(identity)
+        valid_link = link is not None and link.expires > time.time()
+        if not valid_link and not api.validate().is_premium:
+            self._append_log(f"Install failed: {archive.name} is incomplete. "
+                             "Click Mod Manager Download on Nexus to replace it: "
+                             f"https://www.nexusmods.com/{domain}/mods/{mod_id}"
+                             f"?tab=files&file_id={file_id}")
+            return None
+
+        self._append_log(f"{archive.name} is incomplete. Downloading a fresh copy from Nexus Mods.")
+
+        def progress(done, total):
+            percent = min(100, done * 100 // total) if total else 0
+            self._op_progress.emit(percent, 100 if total else 0, self.tr("Redownloading archive…"))
+
+        downloader = NexusDownloader(api, download_dir=archive.parent, report_api_failures=True)
+        if valid_link:
+            result = downloader.download_from_nxm(link, known_file_name=archive.name, progress_cb=progress)
+        else:
+            result = downloader.download_file(domain, mod_id, file_id,
+                                              known_file_name=archive.name, progress_cb=progress)
+        if result.success and result.file_path:
+            return result.file_path
+        self._append_log(f"Could not redownload {archive.name}: {result.error}")
+        return None
+
     def _install_next(self):
         """Pop the next queued archive: prepare it on a worker; the prepared
         result comes back on _prepared_ready (UI thread)."""
@@ -17048,8 +17097,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
             from Utils.mods.install import prepare_archive
             prepared = None
             try:
+                archive = self._repair_truncated_install_archive(Path(path))
+                if archive is None:
+                    self._prepared_ready.emit(None)
+                    return
                 prepared = prepare_archive(
-                    path, self._install_game, self._install_profile_dir,
+                    str(archive), self._install_game, self._install_profile_dir,
                     log_fn=lambda m: self._append_log(str(m)),
                     progress_fn=lambda d, t, ph=None: self._op_progress.emit(d, t, ph),
                     prebuilt_meta=meta,
@@ -17097,6 +17150,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
         def driver():
             from concurrent.futures import ThreadPoolExecutor
+            from Utils.archives.identify import is_truncated_7z
             from Utils.mods.install import prepare_archive, finish_install
             from Utils.archives.budget import (ExtractionMemoryBudget,
                                               probe_archive)
@@ -17120,6 +17174,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 est = 0
                 acquired = False
                 try:
+                    if is_truncated_7z(Path(path)):
+                        with lock:
+                            deferred.append(path)
+                        return
                     self._append_log(f"Installing: {name_for_log}")
                     # One archive probe supplies FOMOD detection, the memory
                     # reservation and extraction placement below.
@@ -17198,7 +17256,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         def _proceed():
             if deferred:
                 self._append_log(
-                    f"Installing {len(deferred)} deferred FOMOD/BAIN mod(s)…")
+                    f"Installing {len(deferred)} deferred mod(s)…")
             self._install_queue = deferred
             self._install_next()
 
@@ -17280,9 +17338,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             # handoff sentinel so _on_one_install_done just advances the queue
             # without a rename prompt or an ok-count (the wizard owns those).
             self._install_handoffs = getattr(self, "_install_handoffs", 0) + 1
-            archive = getattr(prepared, "archive", None)
-            if archive is not None:
-                self._install_handoff_paths.add(str(archive))
+            self._install_handoff_paths.add(self._install_current_path)
             self._one_install_done.emit(_WIZARD_HANDOFF)
         else:
             self._run_finish_install(prepared, None)

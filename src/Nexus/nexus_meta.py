@@ -722,7 +722,7 @@ def _nexus_filename_candidates(filename_stem: str) -> list[NexusFilenameInfo]:
 # Auto-detect metadata for manually installed archives
 # ---------------------------------------------------------------------------
 
-def _managed_download_identity(
+def managed_download_identity(
     archive_path: Path,
 ) -> tuple[str, int, int] | None:
     try:
@@ -770,7 +770,7 @@ def resolve_nexus_meta_for_archive(
         stem = Path(stem).stem
 
     # --- Strategy 0: exact managed-download sidecar ---
-    identity = _managed_download_identity(archive_path)
+    identity = managed_download_identity(archive_path)
     if (identity is not None
             and identity[0] == normalise_game_domain(game_domain)):
         identity_domain, identity_mod_id, identity_file_id = identity
@@ -956,7 +956,7 @@ def resolve_nexus_meta_for_archive_domains(
     if not domains:
         return None
 
-    identity = _managed_download_identity(archive_path)
+    identity = managed_download_identity(archive_path)
     if identity is not None and identity[0] in seen:
         domains.remove(identity[0])
         domains.insert(0, identity[0])

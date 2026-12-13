@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from Utils.archives.budget import ArchiveProbe, probe_archive
-from Utils.archives.identify import ArchiveType, TAR_TYPES, identify_archive, may_be_zip
+from Utils.archives.identify import ArchiveType, TAR_TYPES, identify_archive, is_truncated_7z, may_be_zip
 from Utils.diagnostics.crash_reports import (
     Failure, built_in_component, mark_reporting_stage, report_failure, reporting_workflow,
 )
@@ -1616,6 +1616,9 @@ def prepare_archive(archive_path: str, game, profile_dir: Path, *,
     archive = Path(archive_path)
     if not archive.is_file():
         log_fn(f"Install: archive not found: {archive_path}")
+        return None
+    if is_truncated_7z(archive):
+        log_fn(f"Install failed: {archive.name} is incomplete. Re-download it and try again.")
         return None
     from amethyst_plugins.downloads import read_source
     plugin_source = read_source(archive, verify=True, cancel=cancel)

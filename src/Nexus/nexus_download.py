@@ -45,6 +45,7 @@ import requests
 from .nexus_api import NexusAPI, NexusDownloadLink, NexusAPIError
 from .nexus_oauth import OAuthRefreshError
 from .nxm_handler import NxmLink
+from Utils.archives.identify import is_truncated_7z
 from Utils.downloads import bandwidth
 from Utils.downloads.control import wait_if_paused
 from Utils.app_log import app_log
@@ -78,9 +79,15 @@ class _ArchiveChecksumMismatch(requests.ConnectionError):
     pass
 
 
+class _Truncated7zDownload(requests.ConnectionError):
+    pass
+
+
 def _transfer_error(exc: Exception) -> str:
     if isinstance(exc, _ArchiveChecksumMismatch):
         return "Downloaded archive does not match the Collection MD5"
+    if isinstance(exc, _Truncated7zDownload):
+        return "Downloaded 7z archive is truncated"
     if isinstance(exc, requests.RequestException):
         response = getattr(exc, "response", None)
         status = int(getattr(response, "status_code", 0) or 0)
@@ -400,17 +407,12 @@ def _md5_matches(archive: Path, expected_md5: str) -> bool:
 
 
 def _zip_is_intact(path: Path) -> bool:
-    """Return True if *path* is a valid, complete ZIP archive.
-
-    Reads only the end-of-central-directory record (last ~22 bytes) so this
-    is effectively instant regardless of archive size.  Returns False for
-    non-ZIP files so callers can skip the check for .7z/.rar/.tar.*
-    """
+    """Check the central directory of ZIP downloads."""
     name = path.name.lower()
     if name.endswith(".part"):
         name = name[:-5]
     if not name.endswith('.zip'):
-        return True  # can't cheaply verify; assume OK
+        return True
     try:
         if not zipfile.is_zipfile(path):
             return False
@@ -418,6 +420,22 @@ def _zip_is_intact(path: Path) -> bool:
             return len(z.infolist()) > 0
     except Exception:
         return False
+
+
+def _cached_archive_is_complete(path: Path) -> bool:
+    return not is_truncated_7z(path) and _zip_is_intact(path)
+
+
+def _can_remove_incomplete_cache(path: Path, domain: str, mod_id: int, file_id: int) -> bool:
+    if not path.name.lower().endswith(".7z"):
+        return True
+    from .nexus_meta import managed_download_identity, normalise_game_domain
+    from Utils.downloads.archive_files import SIDECAR_SUFFIXES
+
+    return (not _identity_sidecar(path).is_symlink()
+            and managed_download_identity(path) == (normalise_game_domain(domain), mod_id, file_id)
+            and not any(os.path.lexists(path.with_suffix(path.suffix + suffix))
+                        for suffix in SIDECAR_SUFFIXES if suffix not in (".fileid", ".nexus.json")))
 
 
 @dataclass(frozen=True)
@@ -587,19 +605,24 @@ def _find_cached_archive(
                  if cache_index is not None
                  else (candidate for candidate in candidates
                        if candidate.file_id == file_id))
+        incomplete = None
         for candidate in exact:
             f = candidate.path
             try:
                 actual = f.stat().st_size
             except Exception:
                 continue
-            is_complete = _zip_is_intact(f)
+            is_complete = _cached_archive_is_complete(f)
             if expected_size_bytes > 0:
                 ratio = actual / expected_size_bytes
                 is_complete = is_complete and actual > 0 and ratio >= (1.0 - _SIZE_TOLERANCE)
-            if is_complete and not _md5_matches(f, expected_md5):
-                continue
-            return f, is_complete
+            if is_complete:
+                if _md5_matches(f, expected_md5):
+                    return f, True
+            elif incomplete is None:
+                incomplete = f
+        if incomplete is not None:
+            return incomplete, False
 
     best_partial: "Path | None" = None
 
@@ -648,7 +671,7 @@ def _find_cached_archive(
                 # unrelated archives that happen to share the same size.
                 if expected_md5 and not _md5_matches(f, expected_md5):
                     continue
-                return f, _zip_is_intact(f)
+                return f, _cached_archive_is_complete(f)
             if ratio < _PARTIAL_CUTOFF:
                 # Might be a partial download of this file.  Require exact
                 # normalized-stem equality (not substring) so that files whose
@@ -685,7 +708,7 @@ def _find_cached_archive(
                     continue
                 if expected_md5 and not _md5_matches(f, expected_md5):
                     continue
-                return f, _zip_is_intact(f)
+                return f, _cached_archive_is_complete(f)
 
     if best_partial is not None:
         return best_partial, False
@@ -1205,8 +1228,7 @@ class NexusDownloader:
         # ------------------------------------------------------------------
         # Check for an already-downloaded archive.  The sidecar (.fileid file)
         # gives an exact match on file_id; name+size heuristics are used as
-        # fallback.  Partial downloads (size < 95 % of expected) are deleted
-        # so the download starts cleanly.
+        # fallback.
         _dest = dest_dir or self._download_dir
         resume = (_ResumeSelection(Path(resume_metadata_path).absolute(), resume_revision)
                   if resume_metadata_path is not None else None)
@@ -1214,35 +1236,22 @@ class NexusDownloader:
             _find_cached_archive(
                 _dest, known_file_name, expected_size_bytes, mod_id, file_id,
                 expected_md5=expected_md5, cache_index=cache_index))
-        if cached is not None:
-            if is_complete:
-                app_log(
-                    f"Skipping download - cached archive found: {cached.name}"
-                )
-                if file_id > 0:
-                    _write_sidecar_file_id(cached, file_id)
-                _write_download_identity(
-                    cached, game_domain, mod_id, file_id)
-                return DownloadResult(
-                    success=True,
-                    file_path=cached,
-                    file_name=cached.name,
-                    bytes_downloaded=cached.stat().st_size,
-                    game_domain=game_domain,
-                    mod_id=mod_id,
-                    file_id=file_id,
-                    from_cache=True,
-                )
-            else:
-                app_log(
-                    f"Removing partial download before retry: {cached.name}"
-                )
-                try:
-                    delete_archive_and_sidecar(cached)
-                    if cache_index is not None:
-                        cache_index.discard(cached)
-                except Exception:
-                    pass
+        if cached is not None and is_complete:
+            app_log(f"Skipping download - cached archive found: {cached.name}")
+            if file_id > 0:
+                _write_sidecar_file_id(cached, file_id)
+            _write_download_identity(cached, game_domain, mod_id, file_id)
+            return DownloadResult(
+                success=True,
+                file_path=cached,
+                file_name=cached.name,
+                bytes_downloaded=cached.stat().st_size,
+                game_domain=game_domain,
+                mod_id=mod_id,
+                file_id=file_id,
+                from_cache=True,
+            )
+        cached_stamp = _md5_file_stamp(cached) if cached is not None else None
 
         # Use links the caller pre-fetched (pipelined ahead of the download) if
         # provided; otherwise fetch a fresh signed CDN link now (one
@@ -1273,6 +1282,15 @@ class NexusDownloader:
                 game_domain=game_domain,
                 mod_id=mod_id, file_id=file_id,
             )
+
+        if (cached is not None and cached_stamp is not None and not wait_if_paused(cancel)
+                and not cached.is_symlink()
+                and _can_remove_incomplete_cache(cached, game_domain, mod_id, file_id)
+                and _md5_file_stamp(cached) == cached_stamp):
+            app_log(f"Removing partial download before retry: {cached.name}")
+            delete_archive_and_sidecar(cached)
+            if cache_index is not None:
+                cache_index.discard(cached)
 
         # Use the caller-supplied filename if available; otherwise fall back to
         # a dedicated get_file_info call (costs 1 rate-limited request).
@@ -1707,6 +1725,12 @@ class NexusDownloader:
                 if server_total and downloaded != server_total:
                     raise requests.ConnectionError(
                         f"Incomplete download: got {downloaded} of {server_total} bytes")
+                if is_truncated_7z(partial):
+                    fh.seek(0)
+                    fh.truncate()
+                    meta.update(total=0, etag="", last_modified="")
+                    _write_partial_metadata(partial, meta)
+                    raise _Truncated7zDownload()
                 expected = int(meta.get("expected_size_bytes") or 0)
                 if not server_total and expected and 0 < downloaded < expected * 0.95:
                     raise requests.ConnectionError(
