@@ -39,7 +39,7 @@ jobs:
     name: Test Filegraph native extension
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.source_ref || github.ref }}
       - uses: dtolnay/rust-toolchain@stable
@@ -47,7 +47,7 @@ jobs:
         id: rust
         run: echo "version=$(rustc --version | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
       - name: Cache test dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -69,7 +69,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     continue-on-error: ${{ matrix.arch == 'aarch64' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.source_ref || github.ref }}
       - uses: dtolnay/rust-toolchain@stable
@@ -77,7 +77,7 @@ jobs:
         id: rust
         run: echo "version=$(rustc --version | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
       - name: Cache release dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -90,7 +90,7 @@ jobs:
         run: |
           cargo build --locked --release --manifest-path native/amethyst_filegraph/Cargo.toml
           cp native/amethyst_filegraph/target/release/libamethyst_filegraph.so src/amethyst_filegraph.abi3.so
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: ${{ !inputs.warm_only }}
         with:
           name: filegraph-native-${{ matrix.arch }}
@@ -105,7 +105,7 @@ jobs:
     outputs:
       image: ${{ steps.resolve.outputs.image }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.source_ref || github.ref }}
       - name: Resolve image
@@ -152,7 +152,7 @@ jobs:
     container: ghcr.io/pkgforge-dev/archlinux:latest
     continue-on-error: ${{ matrix.arch == 'aarch64' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.source_ref || github.ref }}
 
@@ -172,7 +172,7 @@ jobs:
 
       - name: Cache built extension
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: src/${{ steps.detect.outputs.so-name }}
           key: libloot-v1-${{ matrix.arch }}-${{ env.LIBLOOT_TAG }}-${{ steps.detect.outputs.py-tag }}-${{ hashFiles('src/LOOT/rebuild_libloot.sh') }}
@@ -181,7 +181,7 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: bash src/LOOT/rebuild_libloot.sh "$LIBLOOT_TAG"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: ${{ !inputs.warm_only }}
         with:
           name: libloot-${{ matrix.arch }}
@@ -213,7 +213,7 @@ jobs:
     container: ghcr.io/pkgforge-dev/archlinux:latest
     continue-on-error: ${{ matrix.arch == 'aarch64' }} # Continues other builds even when aarch build failes. Remove when aarch64 build works reliable
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.source_ref || github.ref }}
 
@@ -358,19 +358,19 @@ jobs:
 
       - name: Download vgmstream-cli (aarch64)
         if: matrix.arch == 'aarch64'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: vgmstream-linux-arm64
           path: src/appimage/vgmstream-aarch64/
       
       - name: Download libloot extension
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: libloot-${{ matrix.arch }}
           path: src/
 
       - name: Download Filegraph extension
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: filegraph-native-${{ matrix.arch }}
           path: src/
@@ -396,7 +396,7 @@ jobs:
           AMM_STDERR_TEED: "1"
         run: quick-sharun --test src/appimage/dist/*.AppImage
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: AmethystModManager-AppImage-${{ matrix.arch }}
           path: src/appimage/dist/*
@@ -450,12 +450,12 @@ jobs:
       # secrets.* is not allowed in step-level `if:`, so surface a flag here.
       HAVE_GPG: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.source_ref || github.ref }}
 
       - name: Download Filegraph extension
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: filegraph-native-x86_64
           path: src/
@@ -539,7 +539,7 @@ jobs:
             --repo-url=https://chrisdkn.github.io/Amethyst-Mod-Manager/repo/ \
             $GPGOPT
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: AmethystModManager-flatpak
           path: AmethystModManager.flatpak
@@ -548,7 +548,7 @@ jobs:
 
       # The raw OSTree repo for this build - consumed by release.yml's
       # publish-pages job, which merges it into the accumulated gh-pages repo.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: AmethystModManager-flatpak-repo
           path: repo/
@@ -564,7 +564,7 @@ jobs:
       image: ${{ needs.flatpak-image.outputs.image }}
       options: --privileged
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.source_ref || github.ref }}
       - name: Build dependency modules

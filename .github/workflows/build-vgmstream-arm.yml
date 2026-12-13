@@ -16,7 +16,7 @@ jobs:
     steps:
       - name: Cache vgmstream-cli binary
         id: cli
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: vgmstream-cache/vgmstream-cli
           key: vgmstream-cli-${{ runner.os }}-${{ runner.arch }}-${{ env.VGMSTREAM_TAG }}
@@ -40,7 +40,7 @@ jobs:
       # Cache all dependencies:
       - name: Cache celt
         if: steps.cli.outputs.cache-hit != 'true'
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: |
             ${{runner.workspace}}/dependencies/celt-0061
@@ -51,7 +51,7 @@ jobs:
 
       - name: Cache ffmpeg
         if: steps.cli.outputs.cache-hit != 'true'
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: |
             ${{runner.workspace}}/build/dependencies/ffmpeg/bin/usr/local/include
@@ -60,21 +60,21 @@ jobs:
 
       - name: Cache atrac9
         if: steps.cli.outputs.cache-hit != 'true'
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ${{runner.workspace}}/build/dependencies/LibAtrac9/bin
           key: linux-${{ env.RELEASE }}-atrac9-${{ env.VGMSTREAM_TAG }}
 
       - name: Cache g719
         if: steps.cli.outputs.cache-hit != 'true'
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ${{runner.workspace}}/build/dependencies/libg719_decode/libg719_decode.a
           key: linux-${{ env.RELEASE }}-g719-${{ env.VGMSTREAM_TAG }}
 
       - name: Cache mpg123
         if: steps.cli.outputs.cache-hit != 'true'
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: |
             ${{runner.workspace}}/dependencies/mpg123
@@ -83,14 +83,14 @@ jobs:
 
       - name: Cache speex
         if: steps.cli.outputs.cache-hit != 'true'
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ${{runner.workspace}}/build/dependencies/speex/libspeex/.libs
           key: linux-${{ env.RELEASE }}-speex-${{ env.VGMSTREAM_TAG }}
 
       - name: Cache ogg
         if: steps.cli.outputs.cache-hit != 'true'
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: |
             ${{runner.workspace}}/build/dependencies/ogg/libogg.a
@@ -99,7 +99,7 @@ jobs:
 
       - name: Cache vorbis
         if: steps.cli.outputs.cache-hit != 'true'
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ${{runner.workspace}}/build/dependencies/vorbis/lib/*.a
           key: linux-${{ env.RELEASE }}-vorbis-${{ env.VGMSTREAM_TAG }}
