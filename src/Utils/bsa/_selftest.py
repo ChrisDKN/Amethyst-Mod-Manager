@@ -29,6 +29,7 @@ _SRC_ROOT = Path(__file__).resolve().parents[2]
 if str(_SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(_SRC_ROOT))
 
+from Utils.bsa.encoding import encode_bsa_name  # noqa: E402
 from Utils.bsa.extract import BsaExtractError, extract_bsa  # noqa: E402
 from Utils.bsa.reader import read_bsa_file_list  # noqa: E402
 from Utils.bsa.writer import (  # noqa: E402
@@ -89,6 +90,13 @@ def test_hashes() -> None:
     # Forward-slash → backslash normalisation must produce identical hash.
     assert tes4_hash_folder("textures/sky") == tes4_hash_folder("textures\\sky")
     print("✓ hashes")
+
+
+def test_unicode_fallback() -> None:
+    # A source filename that is not valid CP1252/UTF-8 reaches the writer as
+    # U+FFFD; the archive must still build with a visible fallback byte.
+    assert encode_bsa_name("owner\ufffds.wav") == b"owner?s.wav"
+    print("✓ unicode fallback")
 
 
 def _tes4_ref(name: bytes, ext: bytes) -> int:
@@ -684,6 +692,7 @@ def test_stub_plugin() -> None:
 
 if __name__ == "__main__":
     test_hashes()
+    test_unicode_fallback()
     test_filter()
     test_roundtrip(104)
     test_roundtrip(105)

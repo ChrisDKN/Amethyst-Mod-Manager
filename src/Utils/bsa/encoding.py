@@ -8,7 +8,10 @@ _DECODING_TABLE = "".join(chr(i) if char == "\ufffe" else char
 _ENCODING_TABLE = codecs.charmap_build(_DECODING_TABLE)
 
 
-def encode_bsa_name(name: str, errors: str = "strict") -> bytes:
+def encode_bsa_name(name: str, errors: str = "replace") -> bytes:
+    # Archive entry names can carry U+FFFD when the source filename was not
+    # valid CP1252 or UTF-8. A replacement character keeps the archive
+    # buildable instead of aborting the whole install.
     return codecs.charmap_encode(name, errors, _ENCODING_TABLE)[0]
 
 
