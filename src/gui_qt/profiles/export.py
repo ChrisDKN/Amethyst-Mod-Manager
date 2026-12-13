@@ -454,6 +454,41 @@ class _VersionOverlay(_CardOverlay):
 # Load-settings picker
 # ---------------------------------------------------------------------------
 
+class _ReadableExportOverlay(_CardOverlay):
+    """Pick which fields the plain-text mod list should include."""
+
+    CARD_W = 420
+    CARD_H = 300
+
+    def __init__(self, host, on_export):
+        super().__init__(host)
+        self._on_export = on_export
+        self._body.addWidget(_card_title(self.tr("Export readable mod list")))
+        sub = QLabel(self.tr("Choose the fields to include:"))
+        sub.setObjectName("CardSub")
+        self._body.addWidget(sub)
+        self._fields = {}
+        for key, label in (
+                ("show_name", self.tr("Mod name")),
+                ("show_description", self.tr("Nexus description")),
+                ("show_version", self.tr("Version")),
+                ("show_enabled", self.tr("Enabled state"))):
+            box = QCheckBox(label)
+            box.setChecked(True)
+            self._fields[key] = box
+            self._body.addWidget(box)
+        self._body.addStretch(1)
+        self._body.addLayout(_card_button_bar(
+            self, self.tr("Choose file…"), self._apply))
+        self._show_over()
+
+    def _apply(self):
+        options = {key: box.isChecked() for key, box in self._fields.items()}
+        cb = self._on_export
+        self._finish()
+        cb(options)
+
+
 class _LoadSettingsOverlay(_CardOverlay):
     """Borderless in-window overlay listing saved settings JSON files (newest
     first). ``on_pick(path)`` fires with the chosen file."""
@@ -539,6 +574,7 @@ class ExportProfileView(QWidget):
     # pick_save_file's callback fires on the portal WORKER thread; marshal the
     # chosen path to the GUI thread before touching any widget.
     _save_path_picked = Signal(object)
+    _readable_path_picked = Signal(object, object)
     # (out_path, [(data_idx, size_bytes), …]) from the size-prefetch worker →
     # UI thread, which applies the sizes to _all_rows (the worker must never
     # mutate rows the UI thread reads/sorts) and then starts the packaging.
@@ -607,6 +643,7 @@ class ExportProfileView(QWidget):
         self._export_done.connect(self._on_export_done)
         self._export_progress.connect(self._on_export_progress)
         self._save_path_picked.connect(self._on_save_path_picked)
+        self._readable_path_picked.connect(self._on_readable_path_picked)
         self._sizes_ready.connect(self._on_sizes_ready)
         self._archive_check_done.connect(self._on_archive_check_done)
         self._build()
@@ -701,6 +738,11 @@ class ExportProfileView(QWidget):
         export.setCursor(Qt.PointingHandCursor)
         export.clicked.connect(self._on_export)
         tl.addWidget(export)
+        text_list = QPushButton(self.tr("Text list…"))
+        text_list.setObjectName("FormButton")
+        text_list.setCursor(Qt.PointingHandCursor)
+        text_list.clicked.connect(self._on_readable_export)
+        tl.addWidget(text_list)
         root.addWidget(tb)
 
         self._include_saves = QCheckBox(self.tr("Include saves"))
@@ -1853,6 +1895,37 @@ class ExportProfileView(QWidget):
                                  self._notify, self._log, on_export=picked)
             return
         self._pick_export_path()
+
+    def _on_readable_export(self):
+        if not self._all_rows:
+            self._notify(self.tr("No mods to export."), "warning")
+            return
+        _ReadableExportOverlay(self.window(), self._pick_readable_path)
+
+    def _pick_readable_path(self, options):
+        pd = self._profile_dir()
+        default_name = f"{pd.name if pd else 'modlist'}_modlist.txt"
+        from Utils.ui.portal import pick_save_file
+        pick_save_file(
+            self.tr("Export readable mod list"),
+            lambda path: safe_emit(self._readable_path_picked, path, options),
+            current_name=default_name,
+            filters=[(self.tr("Text files (*.txt)"), ["*.txt"]),
+                     (self.tr("All files"), ["*"])])
+
+    def _on_readable_path_picked(self, path, options):
+        if not path:
+            return
+        try:
+            text = profile_export.readable_list(
+                self._snapshot_rows(), **options)
+            Path(path).write_text(text, encoding="utf-8")
+        except OSError as exc:
+            self._notify(
+                self.tr("Could not write the mod list: {0}").format(exc),
+                "error")
+            return
+        self._notify(self.tr("Mod list exported."), "success")
 
     def _pick_export_path(self):
         pd = self._profile_dir()

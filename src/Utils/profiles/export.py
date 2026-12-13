@@ -17,6 +17,7 @@ A *row* is a plain dict describing one mod's export configuration::
         "mod_id":        int,   # from meta.ini
         "file_id":       int,   # from meta.ini (may be overridden by ver_label)
         "version":       str,   # from meta.ini
+        "description":   str,   # from meta.ini (Nexus short description)
         "category_id":   int,
         "category_name": str,
         "game_domain":   str,   # per-mod Nexus domain from meta.ini
@@ -133,6 +134,7 @@ def load_rows(entries, game) -> list[dict]:
         enabled = bool(getattr(entry, "enabled", True))
         mod_id = file_id = 0
         version = ""
+        description = ""
         installation_file = ""
         category_id = 0
         category_name = ""
@@ -161,6 +163,7 @@ def load_rows(entries, game) -> list[dict]:
                     mod_id = meta.mod_id or 0
                     file_id = meta.file_id or 0
                     version = meta.version or ""
+                    description = meta.description or ""
                     installation_file = meta.installation_file or ""
                     category_id = meta.category_id or 0
                     category_name = meta.category_name or ""
@@ -211,6 +214,7 @@ def load_rows(entries, game) -> list[dict]:
             "mod_id":           mod_id,
             "file_id":          file_id,
             "version":          version,
+            "description":      description,
             "installation_file": installation_file,
             "category_id":      category_id,
             "category_name":    category_name,
@@ -248,6 +252,31 @@ def load_rows(entries, game) -> list[dict]:
         })
 
     return rows
+
+
+def readable_list(rows, *, show_name: bool = True,
+                  show_description: bool = True,
+                  show_version: bool = True,
+                  show_enabled: bool = True) -> str:
+    """Plain-text mod list for sharing or checking a load order."""
+    lines = []
+    for index, row in enumerate(rows, 1):
+        parts = []
+        if show_name:
+            parts.append(str(row.get("name") or ""))
+        if show_version:
+            version = str(row.get("version") or "").strip()
+            if version:
+                parts.append(f"v{version}")
+        if show_enabled:
+            parts.append("Enabled" if row.get("enabled", True) else "Disabled")
+        head = " — ".join(part for part in parts if part)
+        lines.append(f"{index}. {head}".rstrip())
+        description = " ".join(str(row.get("description") or "").split())
+        if show_description and description:
+            lines.append(f"   {description}")
+        lines.append("")
+    return "\n".join(lines).rstrip() + ("\n" if lines else "")
 
 
 # ---------------------------------------------------------------------------
