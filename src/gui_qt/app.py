@@ -5470,7 +5470,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
             pause=cancel.pause, resume=cancel.resume, auto_open=False)
 
         def _worker():
-            from Nexus.nexus_download import NexusDownloader
+            from Nexus.nexus_download import DownloadResult, NexusDownloader
+            from Nexus.nexus_oauth import OAuthRefreshError
             from Utils.config_paths import get_download_cache_dir_for_game
             from gui_qt.runtime.safe_emit import safe_emit
             # Fetch mod + file info for accurate meta.ini (best-effort).
@@ -5499,12 +5500,23 @@ class MainWindow(QMainWindow, PluginPanelControls):
             )
             safe_emit(self._req_install_prog, dl_key, dl_label, 0, 0)
             downloader = NexusDownloader(api, download_dir=dest, report_api_failures=True)
-            result = downloader.download_from_nxm(
-                link, dest_dir=dest,
-                known_file_name=archive_name,
-                progress_cb=lambda d, t: safe_emit(
-                    self._req_install_prog, dl_key, dl_label, int(d), int(t)),
-                cancel=cancel)
+            try:
+                result = downloader.download_from_nxm(
+                    link, dest_dir=dest,
+                    known_file_name=archive_name,
+                    progress_cb=lambda d, t: safe_emit(
+                        self._req_install_prog, dl_key, dl_label, int(d), int(t)),
+                    cancel=cancel)
+            except OAuthRefreshError as exc:
+                if cancel.is_set():
+                    error = "Download cancelled"
+                elif exc.token_revoked:
+                    error = self.tr("Your Nexus session expired. Log in again in Settings ▸ Connections.")
+                else:
+                    error = self.tr("Could not refresh your Nexus session. Try the download again.")
+                result = DownloadResult(
+                    success=False, error=error, game_domain=link.game_domain,
+                    mod_id=link.mod_id, file_id=link.file_id)
             result.version_change = version_change
             result.fomod_request = fomod_request
             try:
