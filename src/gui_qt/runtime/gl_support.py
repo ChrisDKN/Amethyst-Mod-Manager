@@ -207,15 +207,16 @@ def gl_probe_failure() -> tuple[str, int | None] | None:
 
 
 def _read_probe_info(raw: bytes | None) -> dict:
-    for line in reversed((raw or b"").decode("utf-8", "replace").splitlines()):
+    info = {}
+    for line in (raw or b"").decode("utf-8", "replace").splitlines():
         if line.startswith(_PROBE_INFO_PREFIX):
             try:
-                info = json.loads(line.removeprefix(_PROBE_INFO_PREFIX))
+                update = json.loads(line.removeprefix(_PROBE_INFO_PREFIX))
             except ValueError:
                 continue
-            if isinstance(info, dict):
-                return info
-    return {}
+            if isinstance(update, dict):
+                info.update(update)
+    return info
 
 
 def _probe_output(raw, limit: int = 600) -> str:

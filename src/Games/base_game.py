@@ -2289,9 +2289,9 @@ class BaseGame(ABC):
         except FileNotFoundError:
             return False
         except (OSError, ValueError, AttributeError) as exc:
-            from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+            from Utils.diagnostics.crash_reports import Failure, report_failure
 
-            report_failure(Failure.DEPLOY_RECOVERY, component=built_in_component(self, "Games"),
+            report_failure(Failure.DEPLOY_RECOVERY, game=self,
                            reason="state_read_failed", stage="read_deployment_state", error=exc)
             if isinstance(exc, AttributeError):
                 raise
@@ -2371,9 +2371,9 @@ class BaseGame(ABC):
                 encoding="utf-8",
             )
         except OSError as exc:
-            from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+            from Utils.diagnostics.crash_reports import Failure, report_failure
 
-            report_failure(Failure.DEPLOY_RECOVERY, component=built_in_component(self, "Games"),
+            report_failure(Failure.DEPLOY_RECOVERY, game=self,
                            reason="state_clear_failed", stage="clear_deployment_state", step=step, error=exc)
 
     def get_last_active_profile(self) -> str:

@@ -40,6 +40,7 @@ if (sys.platform.startswith("linux") and os.environ.get("DISPLAY")
     os.environ["_AMM_OWNS_QT_PLATFORM"] = "1"
 
 from Utils.diagnostics import performance as perftrace
+from Utils.diagnostics.crash_reports import reporting_breadcrumb
 
 _startup_timing = (perftrace.StartupTimeline(_STARTUP_STARTED)
                    if perftrace.is_enabled() else None)
@@ -62,6 +63,7 @@ if _startup_timing is not None:
 perftrace.set_startup_timeline(_startup_timing)
 
 _GUI_IMPORT_STARTED = time.perf_counter()
+reporting_breadcrumb("application", "import_qt_ui")
 from gui_qt.app import run
 if _startup_timing is not None:
     _startup_timing.record(

@@ -41,6 +41,7 @@ from gui_qt.nexus.mod_card import NexusModCard
 from gui_qt.widgets.card_helpers import ThumbnailLoader, CARD_W
 from gui_qt.runtime.mouse_navigation import MouseNavigationFilter
 from Utils.diagnostics import performance as perftrace
+from Utils.diagnostics.crash_reports import reporting_breadcrumb
 
 # label → API value (verbatim from Tk browse_mods_panel.SORT_KEYS / TIME_RANGES)
 SORT_KEYS = [
@@ -2669,6 +2670,7 @@ class NexusBrowserView(QWidget):
                 self._log(f"Nexus: progress display failed: {exc}")
 
         def worker():
+            reporting_breadcrumb("nexus_browser", "download_archive")
             archive = None
             meta = None
             try:

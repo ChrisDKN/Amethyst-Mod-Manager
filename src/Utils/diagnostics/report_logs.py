@@ -10,7 +10,7 @@ from Utils.processes.watch import redact_text
 
 MAX_LOG_BYTES = 32 * 1024
 MAX_LOG_LINES = 40
-MAX_BREADCRUMBS = 8
+MAX_BREADCRUMBS = 16
 LOG_FILENAME = "amethyst-diagnostics.log"
 _STEAM_RUNTIME_LEVEL = re.compile(r"(?:pressure-vessel|pv|srt|steam-runtime)-[\w.-]+\[\d+\]: ([EW]): ")
 _PROCESS_DIAGNOSTIC = re.compile(
@@ -100,16 +100,19 @@ def report_system_info() -> dict[str, str]:
     }
 
 
-def format_report_log(lines, *, launch: dict | None = None) -> bytes:
+def format_report_log(lines, *, system_info: dict | None = None, sections=()) -> bytes:
     recent = deque(lines, maxlen=MAX_LOG_LINES)
+    if system_info is None:
+        system_info = report_system_info()
     header = "System information\n" + "".join(
-        f"{key.replace('_', ' ').capitalize()}: {value}\n" for key, value in report_system_info().items())
-    if launch:
-        header += "\nLaunch information\n" + "".join(
-            f"{key.replace('_', ' ').capitalize()}: {value}\n"
-            for key, value in launch.items())
-    if recent or not launch:
-        header += "\nRecent warnings and errors\n"
+        f"{key.replace('_', ' ').capitalize()}: {value}\n" for key, value in system_info.items())
+    for title, entries in sections:
+        entries = tuple(entries)
+        if entries:
+            header += f"\n{title}\n" + "\n".join(entries) + "\n"
+    header += "\nRecent warnings and errors\n"
+    if not recent and sections:
+        header += "No warning or error lines captured.\n"
     heading = header.encode("utf-8", "replace")
     encoded = deque(line.encode("utf-8", "replace") + b"\n" for line in recent)
     size = len(heading) + sum(map(len, encoded))

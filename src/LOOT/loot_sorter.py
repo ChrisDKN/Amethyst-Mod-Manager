@@ -985,6 +985,7 @@ def sort_plugins(
     from LOOT.worker import LootWorker
     mark_reporting_stage("start_sort_worker")
     with LootWorker(_log, cancelled) as worker:
+        mark_reporting_stage("build_game_view")
         view = GameView(worker.root, game_type_attr, game_path,
                         effective_data_dir, profile_sources)
         view.populate(None, plugin_names, plugin_paths)
@@ -1006,6 +1007,7 @@ def sort_plugins(
                     f"Could not load userlist: {e}"
                 ) from e
         _log("Initializing LOOT and loading metadata...")
+        mark_reporting_stage("load_metadata")
         prepared = worker.call(
             "prepare", game_type=game_type_attr, game_root=str(view.root),
             local=str(view.local), masterlist=str(masterlist_path),

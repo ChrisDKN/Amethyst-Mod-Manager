@@ -84,8 +84,8 @@ if _MODULE_STARTUP_TIMING is not None:
 # log anyway. Shadowing the builtin makes every print(...) below crash-proof.
 from Utils.app_log import safe_print as print  # noqa: A004
 from Utils.diagnostics.crash_reports import (
-    mark_reporting_stage, record_reporting_warning, reporting_log, reporting_operation,
-    reporting_snapshot,
+    mark_reporting_stage, record_reporting_warning, reporting_breadcrumb, reporting_log,
+    reporting_operation, reporting_snapshot,
 )
 from Utils.diagnostics.report_logs import classify_log_line
 
@@ -3118,6 +3118,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             return
         self._cancel_req_manual_batch()
         self._cancel_downloads_nexus_lookup()
+        reporting_breadcrumb("application", "switch_game")
         self._gs.set_game(name)
         if getattr(self, "_fomod_choices_controller", None) is not None:
             self._fomod_choices_controller.profile_changed()
@@ -3288,6 +3289,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._profile_selector.set_current(self._gs.profile)
             return
         self._cancel_req_manual_batch()
+        reporting_breadcrumb("application", "switch_profile")
         from Utils.diagnostics import performance as perftrace
         # End-to-end switch latency: the switch "feels done" only when the async
         # milestones land (meta → plugins → conflicts → final plugin pass), so
@@ -4146,8 +4148,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
         ConfirmOverlay.show_over(
             self, self.tr("Automatic diagnostic reports"),
             self.tr("Enable automatic reporting to send crash and critical error reports to Sentry. "
-                    "Selected reports include system information and recent warnings and errors "
-                    "that may contain mod names and paths. "
+                    "Reports include system information, recent workflow steps, and any relevant "
+                    "warnings and errors captured for the report. Warnings may contain mod names and paths. "
                     "Collection failures can include the Nexus collection name and revision, and the game name. "
                     "Sentry receives your IP address when a report is sent.\n\n"
                     "Reporting starts after your next restart. You can change this under "
@@ -14643,6 +14645,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             if not self._wabbajack_shutdown_timer.isActive():
                 self._wabbajack_shutdown_timer.start(100)
             return
+        reporting_breadcrumb("application", "close_main_window")
         self._cancel_downloads_nexus_lookup()
         archive_preview = self._tabs.content_for_key("downloads_archive_preview")
         if archive_preview is not None:
@@ -21965,7 +21968,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
                 record_reporting_warning("LOOT plugin source preparation failed", exc)
                 report_failure(Failure.LOOT_SORT, component=built_in_component(game, "Games"),
-                               reason="plugin_sources")
+                               reason="plugin_sources", error=exc)
             return
         # Snapshot what the apply step needs (no model access mid-flight).
         from threading import Event
@@ -22034,7 +22037,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
                     record_reporting_warning("LOOT sort failed", exc)
                     report_failure(Failure.LOOT_SORT, component=built_in_component(game, "Games"),
-                                   reason="masterlist" if isinstance(exc, LootMasterlistError) else "sort_worker")
+                                   reason="masterlist" if isinstance(exc, LootMasterlistError) else "sort_worker",
+                                   error=exc)
                 raise
 
         run_in_worker(sort, self._sort_plugins_ready, name="loot-sort")
@@ -24765,6 +24769,7 @@ def run(startup_timing=None) -> int:
     # mid-resize (see _Viewport.resizeEvent). Users can still opt in by exporting
     # QT_XCB_GL_INTEGRATION themselves - Qt reads it without our help.
     phase_started = _startup_time.perf_counter()
+    reporting_breadcrumb("application", "create_qt_application")
     app = QApplication(sys.argv)
     if startup_timing is not None:
         startup_timing.record(
@@ -24868,6 +24873,7 @@ def run(startup_timing=None) -> int:
         if _splash is not None:
             _splash.reload_logo()
 
+    reporting_breadcrumb("application", "create_main_window")
     win = MainWindow(
         app, splash=_splash, startup_timing=startup_timing)
     for message in plugin_store_messages:
@@ -24932,7 +24938,9 @@ def run(startup_timing=None) -> int:
             category="services")
         win._startup_event_loop_wait_started = _startup_time.perf_counter()
         QTimer.singleShot(0, win._startup_event_loop_started)
+    reporting_breadcrumb("application", "enter_event_loop")
     rc = app.exec()
+    reporting_breadcrumb("application", "leave_event_loop")
 
     # A language change requests a clean self-restart so the whole UI rebuilds
     # in the new language (no partial live-retranslate). The window's closeEvent

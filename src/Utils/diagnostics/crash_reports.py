@@ -39,10 +39,11 @@ _DEFAULT_DSN = (
 )
 _SOURCE_ROOT = Path(__file__).resolve().parents[2]
 _REDACTED_SOURCE_ROOT = Path(redact_paths(str(_SOURCE_ROOT)))
-_APP_MODULES = {"Utils", "gui_qt", "Games", "amethyst_backend", "amethyst_plugins", "wizards_qt"}
+_APP_MODULES = {"Utils", "gui_qt", "Games", "amethyst_backend", "amethyst_plugins", "wizards_qt",
+                "LOOT", "Nexus", "Thunderstore", "Workshop"}
 _FAULT_HEADER = re.compile(r"^Fatal Python error: (.+)$", re.MULTILINE)
 _FAULT_STACK = re.compile(
-    r"^(?:Current thread .*|Stack \(most recent call first\):)\n((?: +File .*\n?)+)",
+    r"^(Current thread .*|Thread .*|Stack \(most recent call first\):)\n((?: +File .*\n?)+)",
     re.MULTILINE,
 )
 _FAULT_FRAME = re.compile(r'^ +File "(.+)", line (\d+) in (.+)$', re.MULTILINE)
@@ -64,19 +65,25 @@ _SYSTEM_CONTEXT = "amethyst_system"
 _COLLECTION_CONTEXT = "amethyst_collection"
 _LAUNCH_CONTEXT = "amethyst_launch"
 _PLUGIN_CONTEXT = "amethyst_plugin"
+_ERROR_CONTEXT = "amethyst_error"
+_DEPLOYMENT_CONTEXT = "amethyst_deployment"
+_GAME_FIELDS = ("game_name", "game_id", "game_source", "deploy_mode",
+                "deployment_state", "active_deploy_mode")
 _CONTEXT_FIELDS = {
     _COLLECTION_CONTEXT: ("name", "game_name", "slug", "domain", "revision", "source", "mode",
                           "selected_mods", "required_folders", "missing_files", "missing_modlist_rows",
                           "case_mismatches", "missing_nexus_file_ids"),
-    _LAUNCH_CONTEXT: ("game_name", "game_id", "game_source", "target", "deploy_mode",
-                      "deployment_state", "active_deploy_mode", "route", "failure_step",
+    _LAUNCH_CONTEXT: (*_GAME_FIELDS, "target", "route", "failure_step",
                       "runner", "exit_status", "exit_after_ms", "error_code", "exception_type",
                       "output"),
+    _DEPLOYMENT_CONTEXT: _GAME_FIELDS,
 }
+_REPORT_CONTEXTS = {_SYSTEM_CONTEXT, _PLUGIN_CONTEXT, _ERROR_CONTEXT, *_CONTEXT_FIELDS}
+_DEPLOY_MODES = {"hardlink", "symlink", "copy", "vfs"}
 _SYSTEM_TAGS = {"distribution": "distro", "architecture": "architecture", "session_type": "session_type"}
 _CODE = re.compile(r"[a-zA-Z0-9_]{1,64}")
 _TAG_ID = re.compile(r"[a-zA-Z0-9_-]{1,64}")
-_GL_FIELDS = ("renderer", "vendor", "version", "glsl", "surface", "qt_platform")
+_GL_FIELDS = ("renderer", "vendor", "version", "glsl", "surface", "qt_platform", "probe_step")
 _NIF_GL_CALLBACKS = {"initializeGL", "paintGL", "resizeGL", "resizeEvent", "showEvent", "event",
                      "_on_context_lost", "release_gl", "_render_offscreen", "_grab"}
 _failure_sink = None
@@ -106,17 +113,6 @@ class Failure(Enum):
     PLUGIN_CLOSE = "Qt plugin close failed"
     LOOT_SORT = "LOOT plugin sorting failed"
     NIF_OPENGL = "NIF viewer OpenGL failed"
-
-
-_FAILURES_WITH_LOGS = {kind.name.lower() for kind in (
-    Failure.DEPLOY, Failure.DEPLOY_RECOVERY, Failure.RESTORE, Failure.MOD_INSTALL_STATE,
-    Failure.GAME_LAUNCH, Failure.WABBAJACK_INSTALL, Failure.COLLECTION_INSTALL, Failure.LOOT_SORT,
-    Failure.FILEGRAPH_PROFILE_LOAD, Failure.NIF_OPENGL, Failure.WIZARD_INSTALL, Failure.WIZARD_LAUNCH,
-)}
-_FAILURES_WITH_FRAMES = {kind.name.lower() for kind in (
-    Failure.DEPLOY, Failure.DEPLOY_RECOVERY, Failure.RESTORE, Failure.MOD_INSTALL_STATE,
-    Failure.GAME_LAUNCH, Failure.COLLECTION_INSTALL, Failure.FILEGRAPH_PROFILE_LOAD, Failure.PLUGIN_CLOSE,
-)}
 
 
 @dataclass
@@ -200,12 +196,15 @@ def _breadcrumb(message: str, data: dict, *, level="info", timestamp=None) -> di
             "timestamp": time.time() if timestamp is None else timestamp}
 
 
-def reporting_breadcrumb(operation: str, stage: str) -> dict | None:
+def reporting_breadcrumb(operation: str, stage: str, *, component: str = "") -> dict | None:
     if _failure_sink is None and _crash_breadcrumbs is None:
         return None
     if not (_CODE.fullmatch(operation) and _CODE.fullmatch(stage)):
         return None
-    entry = _breadcrumb(stage, {"operation": operation})
+    data = {"operation": operation, "thread": _thread_role()}
+    if _CODE.fullmatch(component):
+        data["component"] = component
+    entry = _breadcrumb(stage, data)
     with _diagnostics_lock:
         if _crash_breadcrumbs is not None:
             _crash_breadcrumbs.append(entry)
@@ -240,6 +239,43 @@ def _error_code(error: BaseException | None) -> str:
     return "unexpected_error" if error is not None else ""
 
 
+def _thread_role() -> str:
+    return "main" if threading.current_thread() is threading.main_thread() else "worker"
+
+
+def _error_context(error: BaseException) -> dict:
+    context = {"thread": _thread_role()}
+    seen = set()
+    for prefix in ("", "cause_", "underlying_cause_"):
+        if error is None or id(error) in seen:
+            break
+        seen.add(id(error))
+        name = type(error).__name__
+        context[prefix + "exception_type"] = name if _CODE.fullmatch(name) else "PythonException"
+        context[prefix + "error_code"] = _error_code(error)
+        if isinstance(error, json.JSONDecodeError):
+            context[prefix + "json_line"] = error.lineno
+            context[prefix + "json_column"] = error.colno
+        elif type(error) is AttributeError:
+            tb = error.__traceback__
+            while tb is not None and tb.tb_next is not None:
+                tb = tb.tb_next
+            if (isinstance(error.name, str) and _CODE.fullmatch(error.name) and tb is not None
+                    and error.name in tb.tb_frame.f_code.co_names):
+                context[prefix + "attribute"] = error.name
+            target_type = type(error.obj)
+            if (target_type.__module__.partition(".")[0] in _APP_MODULES | {"builtins", "PySide6"}
+                    and _CODE.fullmatch(target_type.__name__)):
+                context[prefix + "target_type"] = target_type.__name__
+        elif type(error) is RuntimeError and error.args and isinstance(error.args[0], str):
+            if error.args[0].startswith(("Internal C++ object (", "libshiboken: Internal C++ object (")):
+                if error.args[0].endswith("already deleted."):
+                    context[prefix + "reason"] = "qt_object_deleted"
+        cause = error.__cause__
+        error = error.__context__ if cause is None and not error.__suppress_context__ else cause
+    return context
+
+
 def built_in_component(owner, package: str) -> str:
     module = sys.modules.get(type(owner).__module__)
     filename = getattr(module, "__file__", None)
@@ -253,11 +289,50 @@ def built_in_component(owner, package: str) -> str:
     return ""
 
 
+def _deploy_mode_name(mode) -> str:
+    name = getattr(mode, "name", mode)
+    return name.lower() if isinstance(name, str) and name.lower() in _DEPLOY_MODES else ""
+
+
+def game_reporting_context(game, component: str) -> dict:
+    context = {}
+    try:
+        if getattr(game, "manager_plugin_id", None):
+            context["game_source"] = "plugin"
+        elif component == "custom_game":
+            context["game_source"] = "custom"
+        elif component:
+            context.update(game_name=game.handler_name, game_id=game.game_id)
+    except Exception:
+        pass
+
+    try:
+        if getattr(game, "vfs_deploy_active", False) or getattr(game, "vfs_launch_enabled", False):
+            context["deploy_mode"] = "vfs"
+        elif callable(getattr(game, "deploy", None)):
+            get_mode = getattr(game, "get_deploy_mode", None)
+            context["deploy_mode"] = _deploy_mode_name(get_mode()) if callable(get_mode) else "hardlink"
+    except Exception:
+        pass
+
+    try:
+        state = game._read_deploy_state()
+    except FileNotFoundError:
+        state = {}
+    except Exception:
+        state = None
+    active = state.get("deploy_active", False) if isinstance(state, dict) else None
+    context["deployment_state"] = "active" if active is True else "inactive" if active is False else "unknown"
+    if active is True:
+        context["active_deploy_mode"] = _deploy_mode_name(state.get("last_deploy_mode"))
+    return context
+
+
 def _operation_context(name: str, fields: dict) -> dict:
     context = {}
     for key in _CONTEXT_FIELDS[name]:
         value = fields.get(key)
-        if type(value) is int and 0 <= value <= 2**31 - 1:
+        if type(value) is int and (-255 if key == "exit_status" else 0) <= value <= 2**31 - 1:
             context[key] = value
         elif isinstance(value, str) and value.strip():
             context[key] = " ".join(redact_automatic_text(value).split())[:160]
@@ -269,13 +344,15 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
                    graphics: dict | None = None, workflow: str = "", stage: str = "",
                    step: str = "", warnings: tuple[str, ...] | None = None,
                    breadcrumbs: tuple[dict, ...] = (), collection: dict | None = None,
-                   launch: dict | None = None, plugin: dict | None = None) -> None:
+                   launch: dict | None = None, plugin: dict | None = None, game=None) -> None:
     sink = _failure_sink
     if sink is None:
         return
     try:
         if is_filegraph_lock_contention(error):
             return
+        if game is not None:
+            component = component or built_in_component(game, "Games")
         tags = {"operation": kind.name.lower()}
         for key, value in (("component", component), ("reason", reason), ("error", _error_code(error))):
             if _CODE.fullmatch(value):
@@ -301,6 +378,7 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
             "exception": {"values": [{"type": "AmethystOperationError", "value": kind.value,
                                       "mechanism": {"type": "generic", "handled": True}}]},
         }
+        game_context = {}
         if kind is Failure.COLLECTION_INSTALL and collection:
             context = _operation_context(_COLLECTION_CONTEXT, collection)
             event["contexts"] = {_COLLECTION_CONTEXT: context}
@@ -311,16 +389,13 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
         elif kind in (Failure.GAME_LAUNCH, Failure.WIZARD_LAUNCH) and launch:
             if kind is Failure.GAME_LAUNCH:
                 launch = {**launch, "route": tags.get("stage"), "failure_step": tags.get("step"),
-                          "exit_status": tags.get("status"), "error_code": tags.get("error")}
+                          "exit_status": status, "error_code": tags.get("error")}
                 if error is not None and _CODE.fullmatch(type(error).__name__):
                     launch["exception_type"] = type(error).__name__
             context = _operation_context(_LAUNCH_CONTEXT, launch)
             event["contexts"] = {_LAUNCH_CONTEXT: context}
             if kind is Failure.GAME_LAUNCH:
-                for key in ("game_id", "game_source", "deploy_mode", "deployment_state", "active_deploy_mode"):
-                    value = context.get(key)
-                    if isinstance(value, str) and _TAG_ID.fullmatch(value):
-                        tags[key] = value
+                game_context = context
         elif kind is Failure.PLUGIN_CLOSE and plugin:
             context = {}
             plugin_id = plugin.get("id", "")
@@ -333,10 +408,20 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
             if error is not None and _CODE.fullmatch(type(error).__name__):
                 context["exception_type"] = type(error).__name__
             event["contexts"] = {_PLUGIN_CONTEXT: context}
+        if game is not None:
+            game_context = _operation_context(_DEPLOYMENT_CONTEXT, game_reporting_context(game, component))
+            event.setdefault("contexts", {})[_DEPLOYMENT_CONTEXT] = game_context
+        for key in _GAME_FIELDS[1:]:
+            value = game_context.get(key, "")
+            if isinstance(value, str) and _TAG_ID.fullmatch(value):
+                tags[key] = value
         stages = breadcrumbs or (scope.stages.copy() if scope is not None else ())
+        if not stages and (checkpoint := tags.get("stage")):
+            stages = (_breadcrumb(checkpoint, {"operation": tags.get("workflow", tags["operation"])}),)
         event["breadcrumbs"] = _breadcrumb_history(stages, _breadcrumb(
-            "operation_failed", tags.copy(), level="error"))
-        if error is not None and tags["operation"] in _FAILURES_WITH_FRAMES:
+            "operation_failed", {**tags, "thread": _thread_role()}, level="error"))
+        if error is not None:
+            event.setdefault("contexts", {})[_ERROR_CONTEXT] = _error_context(error)
             frames = (_frame(frame.f_code.co_filename, line, frame.f_code.co_name)
                       for frame, line in walk_tb(error.__traceback__))
             app_frames = deque((frame for frame in frames if frame["in_app"]), maxlen=_MAX_FRAMES)
@@ -403,6 +488,10 @@ def _in_nif_viewport(frames: list[dict]) -> bool:
                and frame["function"] in _NIF_GL_CALLBACKS for frame in frames)
 
 
+def _format_frame(frame: dict) -> str:
+    return f"{frame['filename']}:{frame['lineno']} in {frame['function']}"
+
+
 def _fault_path(report_id: str, pid: int) -> Path:
     return get_logs_dir() / f"amethyst-fault-{pid}-{report_id}.log"
 
@@ -420,18 +509,28 @@ def _read_native_crash(report_id: str, pid: int, cutoff: float) -> dict | None:
     if not header:
         return None
     reason = header[1] if header[1] in _NATIVE_ERRORS else "Fatal Python error"
-    stack = _FAULT_STACK.search(text)
-    matches = _FAULT_FRAME.findall(stack[1])[:_MAX_FRAMES] if stack else []
-    frames = [_frame(filename, int(line), function) for filename, line, function in reversed(matches)]
+    frames = []
+    other_threads = []
+    for label, stack in _FAULT_STACK.findall(text):
+        matches = _FAULT_FRAME.findall(stack)[:_MAX_FRAMES]
+        trace = [_frame(filename, int(line), function) for filename, line, function in reversed(matches)]
+        if not label.startswith("Thread "):
+            frames = trace
+        elif len(other_threads) < 6:
+            app_frames = [_format_frame(frame) for frame in trace if frame["in_app"]]
+            if app_frames:
+                other_threads.append("\n".join(app_frames[-6:]))
     event = {"timestamp": stamp, "exception": _exception("NativeCrash", reason, frames)}
+    if other_threads:
+        event["extra"] = {"other_python_threads": "\n\n".join(other_threads)}
     if _in_nif_viewport(frames):
         event["tags"] = {"operation": Failure.NIF_OPENGL.name.lower()}
     native_frames = (_NATIVE_FRAME.findall(text) or _UNWIND_FRAME.findall(text))[:_MAX_FRAMES]
     if native_frames:
         # The Sentry SDK trims lists in event extras to ten entries.
-        event["extra"] = {"native_frames": "\n".join(
+        event.setdefault("extra", {})["native_frames"] = "\n".join(
             f"{Path(library).name} {location}" for library, location in native_frames
-        )}
+        )
     return event
 
 
@@ -534,7 +633,7 @@ def _post_envelope(auth, envelope) -> None:
 def _prepare_sentry_event(event: dict, _hint) -> dict:
     payload = {key: event[key] for key in _EVENT_KEYS & event.keys()}
     contexts = {key: info for key, info in (event.get("contexts") or {}).items()
-                if key in (_SYSTEM_CONTEXT, _COLLECTION_CONTEXT, _LAUNCH_CONTEXT, _PLUGIN_CONTEXT)
+                if key in _REPORT_CONTEXTS
                 and isinstance(info, dict) and info}
     if contexts:
         payload["contexts"] = contexts
@@ -661,6 +760,11 @@ def _drain_pending(directory: Path, dsn: str, session: str, *,
             timestamp = float(event["timestamp"])
             exception = event["exception"]
             tags = event.get("tags")
+            if not event.get("breadcrumbs", {}).get("values"):
+                operation = tags.get("operation", "application") if isinstance(tags, dict) else "application"
+                event["breadcrumbs"] = _breadcrumb_history((), _breadcrumb(
+                    "operation_failed" if path.stem.startswith("handled-") else "uncaught_python_exception",
+                    {"operation": operation}, level=event.get("level", "error"), timestamp=timestamp))
         except (FileNotFoundError, AttributeError, KeyError, TypeError, ValueError):
             path.unlink(missing_ok=True)
             continue
@@ -691,20 +795,68 @@ def _drain_pending(directory: Path, dsn: str, session: str, *,
     return deferred
 
 
-def _send_event(client, event, report):
-    log = report.get("log")
-    if isinstance(log, str) and log:
-        from sentry_sdk import Scope
+def _field_lines(fields: dict):
+    return (f"{key.replace('_', ' ').capitalize()}: {value}" for key, value in fields.items())
 
-        data = redact_report_text(log).encode("utf-8", "replace")
+
+def _format_checkpoint(crumb: dict) -> str:
+    clock = time.strftime("%H:%M:%S", time.gmtime(crumb["timestamp"]))
+    data = crumb.get("data", {})
+    operation = data.get("operation", "application")
+    qualifiers = ", ".join(data[key] for key in ("component", "thread") if data.get(key))
+    suffix = f" ({qualifiers})" if qualifiers else ""
+    return f"[{clock} UTC] {operation}: {crumb['message']}{suffix}"
+
+
+def _automatic_attachment(event: dict, report: dict) -> bytes:
+    legacy_log = report.get("log")
+    if isinstance(legacy_log, str) and legacy_log:
+        data = redact_report_text(legacy_log).encode("utf-8", "replace")
         if len(data) <= MAX_LOG_BYTES:
-            scope = Scope()
-            scope.add_attachment(bytes=data, filename=LOG_FILENAME, content_type="text/plain")
-            try:
-                return client.capture_event(event, scope=scope)
-            except _RejectedReport:
-                pass
-    return client.capture_event(event)
+            return data
+
+    contexts = event.get("contexts", {})
+    summary = {**event.get("tags", {}), "release": event.get("release", ""),
+               "time_utc": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(event["timestamp"]))}
+    exception = event["exception"]["values"][-1]
+    summary["failure"] = f"{exception['type']}: {exception['value']}"
+    sections = [("Report", _field_lines(summary))]
+    for key, info in contexts.items():
+        if key in _REPORT_CONTEXTS and key != _SYSTEM_CONTEXT:
+            sections.append((key.removeprefix("amethyst_").capitalize() + " information", _field_lines(info)))
+    sections.append(("Workflow checkpoints",
+                     map(_format_checkpoint, event.get("breadcrumbs", {}).get("values", []))))
+    sections.append(("Python stack (most recent call last)", (
+        _format_frame(frame) for frame in exception.get("stacktrace", {}).get("frames", [])
+    )))
+    extra = event.get("extra", {})
+    sections.append(("OpenGL information", _field_lines(extra.get("opengl", {}))))
+    for key, title in (("native_frames", "Native stack (most recent call first)"),
+                       ("other_python_threads", "Other Python threads (most recent call last)")):
+        if extra.get(key):
+            sections.append((title, (extra[key],)))
+    return format_report_log(report.get("warnings") or (), system_info=contexts.get(_SYSTEM_CONTEXT, {}),
+                             sections=sections)
+
+
+def _send_event(client, event, report):
+    from sentry_sdk import Scope
+
+    try:
+        data = redact_automatic_text(_automatic_attachment(event, report).decode("utf-8")).encode("utf-8")
+        if len(data) > MAX_LOG_BYTES:
+            notice = b"\n[Diagnostics truncated]\n"
+            data = data[:MAX_LOG_BYTES - len(notice)].rsplit(b"\n", 1)[0] + notice
+    except (KeyError, OverflowError, TypeError, ValueError):
+        status = "unavailable"
+    else:
+        scope = Scope()
+        scope.add_attachment(bytes=data, filename=LOG_FILENAME, content_type="text/plain")
+        try:
+            return client.capture_event(event, scope=scope)
+        except _RejectedReport:
+            status = "rejected"
+    return client.capture_event({**event, "tags": {**event.get("tags", {}), "diagnostics_attachment": status}})
 
 
 def _failure_recorder(directory, consent, release, queue_report):
@@ -732,18 +884,11 @@ def _failure_recorder(directory, consent, release, queue_report):
             if signature in recent:
                 return
             event_id = uuid4().hex
-            fields = {}
             scope = _workflow.get()
             if warnings is None and scope is not None:
                 warnings = scope.warnings.copy()
-            operation = event["tags"]["operation"]
-            launch = (event.get("contexts", {}).get(_LAUNCH_CONTEXT)
-                      if operation == "game_launch" else None)
-            if (warnings or launch) and operation in _FAILURES_WITH_LOGS:
-                try:
-                    fields = {"log": format_report_log(warnings or (), launch=launch).decode("utf-8")}
-                except Exception:
-                    pass
+            fields = {"warnings": [redact_automatic_text(line)[:512]
+                                   for line in deque(warnings, maxlen=MAX_LOG_LINES)]} if warnings else {}
             if queue_report(event_id, {"timestamp": now, **event}, handled=True, **fields):
                 sent += 1
                 recent[signature] = now
@@ -816,7 +961,7 @@ def start() -> None:
 
         attempts = count()
 
-        def capture(exc_type, tb):
+        def capture(exc_type, error, tb):
             try:
                 if (issubclass(exc_type, (SystemExit, KeyboardInterrupt, GeneratorExit))
                         or next(attempts) >= _REPORTS_PER_LAUNCH):
@@ -829,10 +974,12 @@ def start() -> None:
                     "timestamp": time.time(),
                     "exception": _exception(name if name.isidentifier() else "PythonException",
                                             "Uncaught Python exception", frames),
+                    "contexts": {_ERROR_CONTEXT: _error_context(error)},
                 }
                 with _diagnostics_lock:
                     event["breadcrumbs"] = _breadcrumb_history(crash_breadcrumbs, _breadcrumb(
-                        "uncaught_python_exception", {"exception": event["exception"]["values"][0]["type"]},
+                        "uncaught_python_exception", {"exception": event["exception"]["values"][0]["type"],
+                                                      "thread": _thread_role()},
                         level="fatal", timestamp=event["timestamp"]))
                     graphics = next(reversed(_nif_viewports.values()), None)
                 if _in_nif_viewport(frames):
@@ -847,11 +994,11 @@ def start() -> None:
         previous_thread_hook = threading.excepthook
 
         def main_hook(exc_type, exc, tb):
-            capture(exc_type, tb)
+            capture(exc_type, exc, tb)
             previous_main_hook(exc_type, exc, tb)
 
         def thread_hook(args):
-            capture(args.exc_type, args.exc_traceback)
+            capture(args.exc_type, args.exc_value, args.exc_traceback)
             previous_thread_hook(args)
 
         sys.excepthook = main_hook

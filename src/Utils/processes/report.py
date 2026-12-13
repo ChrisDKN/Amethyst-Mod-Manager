@@ -33,7 +33,6 @@ from Utils.diagnostics.report_logs import MAX_BREADCRUMBS, MAX_LOG_LINES, automa
 EARLY_EXIT_SECONDS = 30.0
 _PROTON_BUILD = re.compile(
     r"(?i)(?:GE-Proton|Proton(?:-GE)?)[- ]?\d[0-9.-]*(?:-[ab])?|Proton (?:- )?(?:Experimental|Hotfix)")
-_DEPLOY_MODES = {"hardlink", "symlink", "copy", "vfs"}
 _LAUNCH_TARGETS = {
     "play_game": "game",
     "play_executable": "executable",
@@ -42,49 +41,6 @@ _LAUNCH_TARGETS = {
 }
 
 _local = threading.local()
-
-
-def _deploy_mode_name(mode) -> str:
-    name = getattr(mode, "name", mode)
-    if isinstance(name, str) and name.lower() in _DEPLOY_MODES:
-        return name.lower()
-    return ""
-
-
-def _launch_context(game, component: str, workflow: str) -> dict:
-    context = {"target": _LAUNCH_TARGETS.get(workflow, "")}
-    try:
-        if getattr(game, "manager_plugin_id", None):
-            context["game_source"] = "plugin"
-        elif component == "custom_game":
-            context["game_source"] = "custom"
-        elif component:
-            context.update(game_name=game.handler_name, game_id=game.game_id)
-    except Exception:
-        pass
-
-    try:
-        if getattr(game, "vfs_deploy_active", False) or getattr(game, "vfs_launch_enabled", False):
-            context["deploy_mode"] = "vfs"
-        elif callable(getattr(game, "deploy", None)):
-            get_mode = getattr(game, "get_deploy_mode", None)
-            context["deploy_mode"] = _deploy_mode_name(get_mode()) if callable(get_mode) else "hardlink"
-    except Exception:
-        pass
-
-    try:
-        state = game._read_deploy_state()
-    except FileNotFoundError:
-        state = {}
-    except Exception:
-        state = None
-    active = state.get("deploy_active", False) if isinstance(state, dict) else None
-    if active is True:
-        context["deployment_state"] = "active"
-        context["active_deploy_mode"] = _deploy_mode_name(state.get("last_deploy_mode"))
-    else:
-        context["deployment_state"] = "inactive" if active is False else "unknown"
-    return context
 
 
 class LaunchReport:
@@ -108,13 +64,14 @@ class LaunchReport:
         self._breadcrumbs: deque[dict] = deque(maxlen=MAX_BREADCRUMBS)
         if game is not None:
             from Utils.diagnostics.crash_reports import (
-                built_in_component, failure_reporting_enabled, reporting_breadcrumb,
+                built_in_component, failure_reporting_enabled, game_reporting_context, reporting_breadcrumb,
             )
             if failure_reporting_enabled():
                 self._component = built_in_component(game, "Games")
-                self._launch_context = _launch_context(game, self._component, workflow)
+                self._launch_context = {**game_reporting_context(game, self._component),
+                                        "target": _LAUNCH_TARGETS.get(workflow, "")}
                 self._warnings = deque(maxlen=MAX_LOG_LINES)
-                entry = reporting_breadcrumb(workflow or "game_launch", "started")
+                entry = reporting_breadcrumb(workflow or "game_launch", "started", component=self._component)
                 if entry is not None:
                     self._breadcrumbs.append(entry)
 
@@ -150,7 +107,7 @@ class LaunchReport:
     def _record_stage(self, stage: str) -> None:
         if self._warnings is not None and not self._fired and not self._cancelled:
             from Utils.diagnostics.crash_reports import reporting_breadcrumb
-            entry = reporting_breadcrumb(self._workflow or "game_launch", stage)
+            entry = reporting_breadcrumb(self._workflow or "game_launch", stage, component=self._component)
             if entry is not None:
                 self._breadcrumbs.append(entry)
 
@@ -212,7 +169,7 @@ class LaunchReport:
                            reason="early_exit" if early_exit else "launch_failed",
                            status=status, error=error, workflow=self._workflow,
                            stage=route, step=step or ("process_exit" if early_exit else "start_process"),
-                           warnings=warnings or None, breadcrumbs=breadcrumbs, launch=launch)
+                           warnings=warnings, breadcrumbs=breadcrumbs, launch=launch)
         try:
             cb(detail or note)
         except Exception:

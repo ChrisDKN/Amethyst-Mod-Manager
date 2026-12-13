@@ -29,7 +29,7 @@ from Utils.deployment.missing_installation import (
 )
 from Utils.deployment.shared import RestoreIncompleteError, _FILEMAP_SNAPSHOT_NAME
 from Utils.diagnostics.crash_reports import (
-    Failure, built_in_component, mark_reporting_stage, record_reporting_warning,
+    Failure, mark_reporting_stage, record_reporting_warning,
     report_failure, reporting_workflow,
 )
 from Utils.filegraph.models import (
@@ -1389,7 +1389,7 @@ def _run_deploy_pipeline(
             log_fn(f"Deploy FAILED after {time.perf_counter() - _t_start:.1f}s: "
                    f"{e}\n{traceback.format_exc()}")
         if reason or not isinstance(e, (OperationCancelled, FileGraphCancelled, InterruptedError)):
-            report_failure(failure, component=built_in_component(game, "Games"),
+            report_failure(failure, game=game,
                            reason=reason, error=report_error)
         if error_fn is not None:
             error_fn(str(e))
@@ -1439,7 +1439,7 @@ def run_deploy_pipeline(
     except OSError as exc:
         message = f"Deploy aborted: could not acquire the operation lock: {exc}"
         record_reporting_warning(message)
-        report_failure(Failure.DEPLOY, component=built_in_component(game, "Games"),
+        report_failure(Failure.DEPLOY, game=game,
                        reason="operation_lock", workflow="deploy", stage="acquire_operation_lock", error=exc)
         if raise_busy:
             raise
@@ -1459,7 +1459,7 @@ def run_deploy_pipeline(
             selected.load_paths(read_only=True, prefix_fallback=False)
         except OSError as exc:
             record_reporting_warning("Deploy profile path load failed", exc)
-            report_failure(Failure.DEPLOY, component=built_in_component(game, "Games"),
+            report_failure(Failure.DEPLOY, game=game,
                            reason="profile_paths", workflow="deploy", stage="load_profile_paths", error=exc)
             raise
         try:
@@ -1569,7 +1569,7 @@ def _run_restore_pipeline(
             ok = False
 
     if failure is not None and not isinstance(failure, (OperationCancelled, FileGraphCancelled, InterruptedError)):
-        report_failure(Failure.RESTORE, component=built_in_component(game, "Games"), error=failure)
+        report_failure(Failure.RESTORE, game=game, error=failure)
 
     if ok:
         log_fn(
@@ -1617,7 +1617,7 @@ def run_restore_pipeline(
     except OSError as exc:
         message = f"Restore aborted: could not acquire the operation lock: {exc}"
         record_reporting_warning(message)
-        report_failure(Failure.RESTORE, component=built_in_component(game, "Games"),
+        report_failure(Failure.RESTORE, game=game,
                        reason="operation_lock", workflow="restore", stage="acquire_operation_lock", error=exc)
         if raise_busy:
             raise
@@ -1625,7 +1625,7 @@ def run_restore_pipeline(
         return False
     except RestoreIncompleteError as exc:
         record_reporting_warning("Restore recovery preparation failed", exc)
-        report_failure(Failure.RESTORE, component=built_in_component(game, "Games"),
+        report_failure(Failure.RESTORE, game=game,
                        reason="recovery_preparation", workflow="restore", stage="prepare_restore_profile", error=exc)
         log_fn(f"Restore aborted: {exc}")
         return False
