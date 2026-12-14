@@ -6354,14 +6354,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 self._reload_modlist()
                 self._reload_plugins()
             self._update_deployed_profile_highlight()
-            settings = getattr(self, "_profile_settings_view", None)
+            settings = self._tabs.content_for_key("profile_settings")
             if settings is not None:
-                settings.set_current_profile(current)
-                settings._populate_list()
-            groups = getattr(self, "_profile_groups_view", None)
+                settings.set_current_profile(current, refresh=True)
+            groups = self._tabs.content_for_key("profile_groups")
             if groups is not None:
-                groups.set_current_profile(current)
-                groups._populate()
+                groups.set_current_profile(current, refresh=True)
         self._sync_thunderstore_button()
         self._notify(self.tr("Wabbajack list '{0}' removed.").format(
             record.title), "success")
