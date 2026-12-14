@@ -479,10 +479,20 @@ class WizardViewBase(QWidget):
                   lambda p: safe_emit(self._picked_sig, p))
 
     def _on_picked(self, path):
-        if path and Path(path).is_file():
-            self._archive_found(
-                Path(path),
-                self.tr("Selected: {0}").format(Path(path).name))
+        if not path or self._stack.currentWidget() is not self._locate_page:
+            return
+        from Utils.wizards.archives import is_archive
+
+        path = Path(path)
+        if not path.is_file() or not is_archive(path.name):
+            self._archive_path = None
+            if self._locate_next_btn is not None:
+                self._locate_next_btn.setEnabled(False)
+            self._set_status(self._locate_status, self.tr(
+                "Select the original downloaded archive (such as a ZIP, 7z or RAR file)."),
+                err_text())
+            return
+        self._archive_found(path, self.tr("Selected: {0}").format(path.name))
 
     def _archive_found(self, path: Path, label: str):
         self._archive_path = path
@@ -494,7 +504,8 @@ class WizardViewBase(QWidget):
             # may have advanced the wizard while this timer was pending.
             QTimer.singleShot(300, self._guard(
                 lambda: self._locate_on_ready(path)
-                if self._stack.currentWidget() is self._locate_page else None))
+                if (self._stack.currentWidget() is self._locate_page
+                    and self._archive_path == path) else None))
 
     # ---- common page: extract status ---------------------------------------------
     def _build_extract_page(self, heading: str) -> QWidget:

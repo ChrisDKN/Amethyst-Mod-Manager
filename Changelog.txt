@@ -10,6 +10,7 @@
 - Fixed a potential crash when Qt plugins fail while closing their windows.
 - Fixed Heroic detection and launch for Epic Fallout New Vegas.
 - Fixed an error when removing a Wabbajack list after closing Profile Settings or Profile Groups.
+- Fixed the BethINI Pie and other archive-based wizards trying to extract executables selected in the archive picker.
 
 ---
 
