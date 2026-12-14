@@ -16,6 +16,7 @@
 - Fixed native BepInEx launches from Flatpak with host-installed MangoHud, GameMode or Gamescope wrappers.
 - Fixed mod context menus failing when a mod has malformed provider metadata.
 - Fixed LOOT showing a generic sort failure when files change during sorting. Amethyst now asks you to run LOOT again.
+- Fixed Sentry reporting temporary Filegraph lock contention as an application error.
 
 ---
 
