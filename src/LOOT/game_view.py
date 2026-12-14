@@ -212,6 +212,10 @@ class ProfileSources:
             yield logical, source_root / _normalise(source)
 
 
+class LootSourceChangedError(RuntimeError):
+    pass
+
+
 class GameView:
     """Private files used by LOOT's loaders and metadata conditions."""
 
@@ -288,8 +292,13 @@ class GameView:
 
     def check_sources(self) -> None:
         for path, signature in self._source_state.items():
-            if self._signature(path) != signature:
-                raise RuntimeError(f"LOOT source changed during sorting: {path.name}. Run LOOT again.")
+            try:
+                current = self._signature(path)
+            except FileNotFoundError:
+                current = None
+            if current != signature:
+                raise LootSourceChangedError(
+                    f"LOOT source changed during sorting: {path.name}. Run LOOT again.")
 
     def populate(self, db, plugin_names: list[str], plugin_paths: list[str],
                  condition_paths=()) -> None:

@@ -22046,6 +22046,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
         @reporting_operation("loot_sort")
         def sort():
+            from LOOT.game_view import LootSourceChangedError
             from LOOT.loot_sorter import LootCycleError, LootMasterlistError, LootPluginError, sort_plugins
             from Utils.app_log import app_log
             # Route libloot's status lines (and, via run_in_worker's exception
@@ -22054,6 +22055,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
             # to a stdout print(), so users never saw why a sort failed.
             try:
                 return sort_plugins(log_fn=reporting_log(lambda m: app_log(f"[loot] {m}")), **kw)
+            except LootSourceChangedError as exc:
+                app_log(f"[loot] {exc}")
+                return exc
             except Exception as exc:
                 if (not refresh and not cancel_event.is_set()
                         and not isinstance(exc, (LootCycleError, LootPluginError))):
@@ -22089,6 +22093,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if (ctx.get("input_state") != self._loot_input_state(ctx.get("userlist_path"))
                 or getattr(self, "_deploy_running", False)):
             self._notify(self.tr("Plugin state changed while LOOT was running. Run LOOT again."), "info")
+            return
+        from LOOT.game_view import LootSourceChangedError
+        if isinstance(result, LootSourceChangedError):
+            self._notify(self.tr("Files changed while LOOT was running. Run LOOT again."), "warning")
             return
         if result is None:
             self._notify(
