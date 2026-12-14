@@ -41,12 +41,20 @@ def lookup(game_id, plugin_id, provider_id):
     return plugin, provider
 
 
+def _read_provider_metadata(path):
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read(path, encoding="utf-8")
+    except configparser.Error as exc:
+        raise ValueError("The installed mod's metadata file is malformed.") from exc
+    return parser
+
+
 def installed(path):
     path = Path(path)
     if not path.is_file():
         return None
-    parser = configparser.ConfigParser(interpolation=None)
-    parser.read(path, encoding="utf-8")
+    parser = _read_provider_metadata(path)
     if not parser.has_section("ManagerPluginSource"):
         return None
     record = dict(parser["ManagerPluginSource"])
@@ -55,7 +63,7 @@ def installed(path):
             raise ValueError("Invalid installed provider identity.")
     if not record.get("identity") or not re.fullmatch(r"[0-9a-f]{64}", record.get("sha256", "")):
         raise ValueError("Invalid installed artifact identity.")
-    record["size_bytes"] = int(record["size_bytes"])
+    record["size_bytes"] = int(record.get("size_bytes", ""))
     record["metadata"] = _metadata(json.loads(record.get("metadata", "{}")))
     record["version"] = 1
     return record
@@ -159,8 +167,7 @@ def catalogue(game, record, log, control=None):
 
 
 def update_state(path):
-    parser = configparser.ConfigParser(interpolation=None)
-    parser.read(path, encoding="utf-8")
+    parser = _read_provider_metadata(path)
     if not parser.has_section("ManagerPluginUpdate"):
         return {}
     result = json.loads(parser.get("ManagerPluginUpdate", "state", fallback="{}"))
