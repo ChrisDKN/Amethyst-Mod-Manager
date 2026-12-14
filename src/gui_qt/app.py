@@ -13822,12 +13822,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                         deployed = None
                     force_deploy = deployed != self._gs.profile
 
-            # Deploy exactly like the Deploy button, then launch once the
-            # (final, non-coalesced) deploy succeeds.
-            if can_deploy and (force_deploy
-                               or (together_choice
-                                   and exe_launch.load_deploy_before_launch(game))
-                               or exe_launch.load_deploy_on_run(game, exe_path.name)):
+            def _deploy_and_launch():
                 self._set_play_toast(
                     self.tr("Deploying, then launching {0}…").format(label))
 
@@ -13838,7 +13833,37 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
                 self._post_deploy_action = _deploy_then_launch
                 self._on_deploy()
+
+            if can_deploy and (force_deploy
+                               or (together_choice
+                                   and exe_launch.load_deploy_before_launch(game))
+                               or exe_launch.load_deploy_on_run(game, exe_path.name)):
+                _deploy_and_launch()
             else:
+                if can_deploy and getattr(game, "vfs_launch_enabled", False):
+                    from Utils.vfs import has_deployment_state
+
+                    if not has_deployment_state(game):
+                        from gui_qt.dialogs.confirm import ConfirmOverlay
+
+                        self._end_play_toast()
+                        profile = self._gs.profile
+                        selected_entry = self._play_exe_selector.current()
+
+                        def _confirm_deploy(accepted):
+                            if (accepted and self._gs.game is game
+                                    and self._gs.profile == profile
+                                    and self._play_exe_selector.current() == selected_entry):
+                                self._start_play_toast(self.tr("Deploying, then launching {0}…").format(label))
+                                _deploy_and_launch()
+
+                        ConfirmOverlay.show_over(
+                            self, self.tr("Deploy profile before launching?"),
+                            self.tr("The selected executable needs the profile's virtual filesystem. "
+                                    "Deploy this profile, then launch {0}?").format(label),
+                            _confirm_deploy, confirm_label=self.tr("Deploy and Launch"),
+                            danger=False)
+                        return
                 _launch_exe()
             return
 
