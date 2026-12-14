@@ -3508,6 +3508,18 @@ def launch_game(game, log_fn=_noop_log) -> None:
             log_fn(f"Play: {reason}")
             launch_report.mark_failed(launch_report.actionable(reason), step="prepare_mod_loader", error=exc)
             return
+        from Utils.environment.sandbox import in_flatpak, resolve_document_portal_path
+        if (in_flatpak() and command[0] in {"mangohud", "gamemoderun", "gamescope"}
+                and shutil.which(command[0], path=launch_env.get("PATH")) is None):
+            from Utils.flatpak.env import flatpak_forward_env_args
+
+            host_cwd = resolve_document_portal_path(exe_path.parent)
+            native_paths = {str(exe_path), str(launcher)}
+            log_fn(f"Play: using the Flatpak host for {command[0]}.")
+            command = ["flatpak-spawn", "--host", f"--directory={host_cwd}",
+                       *flatpak_forward_env_args(launch_env),
+                       *(str(resolve_document_portal_path(arg)) if arg in native_paths else arg
+                         for arg in command)]
         command = forward_manager_env_through_flatpak_spawn(
             command, launch_env)
         log_fn(f"Play: launching native BepInEx via {launcher.name}: "
