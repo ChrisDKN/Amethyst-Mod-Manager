@@ -593,7 +593,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._warn_popup.connect(self._show_warn_popup)
         self._play_toast_handle = None
         self._play_toast_done.connect(self._end_play_toast)
-        self._play_session = None
+        self._play_sessions = []
         self._play_stop_requested = None
         self._play_process_state.connect(self._on_play_process_state)
         self._init_log_file()   # one on-disk log file per session
@@ -2260,12 +2260,11 @@ class MainWindow(QMainWindow, PluginPanelControls):
     def _blacklist_edit_error(self, game) -> str:
         if game is None or self._gs.game is not game:
             return self.tr("Select a game before editing its blacklist.")
-        session = getattr(self, "_play_session", None)
         if (self._deploy_running or self._install_running
                 or self._col_install_running or self._tool_busy
                 or getattr(self, "_staged_finish_running", False)
                 or getattr(self, "_staged_finish_queue", None)
-                or (session is not None and session.active)):
+                or self._any_play_active()):
             return self.tr("Wait for the current game, install, deployment, or tool operation to finish.")
         return ""
 
@@ -8389,13 +8388,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if not read_profile_settings(pdir).get("wabbajack_install_id"):
             self._notify(self.tr("The active profile isn't a Wabbajack profile."), "warning")
             return
-        session = getattr(self, "_play_session", None)
         if (self._tool_busy or self._deploy_running or self._install_running
                 or self._col_install_running or self._sort_running
                 or getattr(self, "_filegraph_loading", False)
                 or getattr(self, "_pending_rescan_index", False)
                 or getattr(self, "_staged_finish_running", False)
-                or (session is not None and session.active)):
+                or self._any_play_active()):
             self._notify(self.tr("Wait for the current operation to finish before resetting the load order."), "warning")
             return
         self._reset_running = True
@@ -13369,9 +13367,19 @@ class MainWindow(QMainWindow, PluginPanelControls):
         return icons
 
     def _update_play_btn_label(self, label: str):
-        session = getattr(self, "_play_session", None)
-        if session is not None and session.active:
-            self._play_btn.setText(self.tr("■  Stop"))
+        session = self._play_session_for(label)
+        btn = getattr(self, "_play_btn", None)
+        if btn is None:
+            return
+        running = session is not None
+        btn.setProperty("running", running)
+        style = btn.style()
+        style.unpolish(btn)
+        style.polish(btn)
+        btn.update()
+        if session is not None:
+            btn.setText(self.tr("■  Stopping…") if session.stopping
+                        else self.tr("■  Stop"))
             return
         game = self._gs.game
         is_game = game is not None and (label == game.name or self._is_nvforever_entry(label))
@@ -13488,8 +13496,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._on_play_exe_selected(paths[0].name)
 
     def _on_play(self):
-        session = getattr(self, "_play_session", None)
-        if session is not None and session.active:
+        session = self._play_session_for(self._play_exe_selector.current())
+        if session is not None:
             self._stop_play_session(session)
             return
         # An exception escaping a Qt slot only prints to stderr - invisible in
@@ -13504,44 +13512,49 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 self._append_log(f"Play error:   {ln}")
             self._play_failed(f"{exc!r}")
 
+    def _play_session_for(self, label):
+        """The live session for one dropdown entry, if it is running."""
+        for session in getattr(self, "_play_sessions", []):
+            if session.active and session.label == label:
+                return session
+        return None
+
+    def _any_play_active(self) -> bool:
+        return any(session.active
+                   for session in getattr(self, "_play_sessions", []))
+
     def _new_play_session(self, label: str):
         """Create the backend tracker used by this Play/Run attempt."""
         from Utils.processes.game import LaunchSession
-        old = getattr(self, "_play_session", None)
-        if old is not None and not old.active:
-            old.cancel()
+        old = getattr(self, "_play_sessions", [])
+        for session in old:
+            if not session.active:
+                session.cancel()
+        self._play_sessions = [s for s in old if s.active]
         session = LaunchSession(label, log_fn=self._append_log)
         session.set_state_callback(
             lambda active, s=session: self._play_process_state.emit(s, active))
-        self._play_session = session
+        self._play_sessions.append(session)
         return session
 
     def _on_play_process_state(self, session, running: bool):
         """Reflect a worker-side launch lifecycle on the Play button."""
-        if session is not getattr(self, "_play_session", None):
+        if session not in getattr(self, "_play_sessions", []):
             return
-        btn = getattr(self, "_play_btn", None)
-        if btn is None:
-            return
-        btn.setProperty("running", bool(running))
-        style = btn.style()
-        style.unpolish(btn)
-        style.polish(btn)
-        btn.update()
         if running:
-            btn.setText(self.tr("■  Stop"))
-            self._play_exe_selector.setEnabled(False)
+            self._update_play_btn_label(self._play_exe_selector.current())
             self._refresh_exe_settings_actions()
             # The launched game/tool is using the deployed files until its
-            # Stop control disappears.  Keep Stop reachable, but prevent the
+            # Stop control disappears. Keep Stop reachable, but prevent the
             # neighbouring actions from changing those files underneath it.
+            # The dropdown stays enabled so another exe can be started.
             self._set_deploy_buttons_enabled(False)
             return
 
         stopped_by_user = self._play_stop_requested is session
-        self._play_stop_requested = None
-        self._play_session = None
-        self._play_exe_selector.setEnabled(True)
+        self._play_sessions.remove(session)
+        if self._play_stop_requested is session:
+            self._play_stop_requested = None
         self._refresh_exe_settings_actions()
         self._update_play_btn_label(self._play_exe_selector.current())
         busy = (getattr(self, "_deploy_running", False)
@@ -13802,11 +13815,16 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     force_deploy = deployed != self._gs.profile
 
             # Deploy exactly like the Deploy button, then launch once the
-            # (final, non-coalesced) deploy succeeds.
-            if can_deploy and (force_deploy
-                               or (together_choice
-                                   and exe_launch.load_deploy_before_launch(game))
-                               or exe_launch.load_deploy_on_run(game, exe_path.name)):
+            # (final, non-coalesced) deploy succeeds. A second executable joins
+            # the running session, so never redeploy underneath it.
+            needs_deploy = bool(can_deploy and (
+                force_deploy
+                or (together_choice
+                    and exe_launch.load_deploy_before_launch(game))
+                or exe_launch.load_deploy_on_run(game, exe_path.name)))
+            if needs_deploy and self._any_play_active():
+                needs_deploy = False
+            if needs_deploy:
                 self._set_play_toast(
                     self.tr("Deploying, then launching {0}…").format(label))
 
@@ -13977,8 +13995,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if btn is None:
             return
         game = self._gs.game
-        session = getattr(self, "_play_session", None)
-        running = session is not None and session.active
+        running = self._any_play_active()
 
         actions = [
             (self.tr("Settings"),
@@ -14247,17 +14264,21 @@ class MainWindow(QMainWindow, PluginPanelControls):
             card_h=card_h if isinstance(card_h, int) else None)
 
     def _set_deploy_buttons_enabled(self, enabled: bool):
-        session = getattr(self, "_play_session", None)
-        play_running = session is not None and session.active
+        play_running = self._any_play_active()
+        selector = getattr(self, "_play_exe_selector", None)
+        selected = (self._play_session_for(selector.current())
+                    if selector is not None else None)
         for b in (getattr(self, "_deploy_btn", None), getattr(self, "_restore_btn", None),
                   getattr(self, "_play_btn", None)):
             if b is not None:
                 # A running game's red Stop control must remain reachable even
                 # if its own play lock (or an install/deploy lock) disables the
-                # neighbouring actions.  Deploy/Restore remain disabled until
-                # the Stop control has returned to Play/Run.
-                if b is getattr(self, "_play_btn", None) and play_running:
-                    b.setEnabled(not session.stopping)
+                # neighbouring actions. Deploy/Restore remain disabled until
+                # every run has stopped. The Play button stays enabled for a
+                # different dropdown entry so several exes can share a session.
+                if b is getattr(self, "_play_btn", None):
+                    b.setEnabled(not selected.stopping if selected is not None
+                                 else enabled)
                 else:
                     b.setEnabled(enabled and not play_running)
 
@@ -15784,7 +15805,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             busy |= (not self._can_remove_installed_wabbajack()
                      or any(bool(getattr(self, name, False)) for name in (
                          "_reset_running", "_staged_finish_queue", "_active_downloads",
-                         "_play_session", "_xpanel_busy", "_copy_running", "_manifest_dl_running",
+                         "_play_sessions", "_xpanel_busy", "_copy_running", "_manifest_dl_running",
                          "_sort_running", "_overlap_running", "_requirement_save_running",
                          "_manual_app_update_running"))
                      or getattr(getattr(self, "_installed_wabbajack_view", None), "_busy", False))
@@ -18981,8 +19002,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 or self._col_install_running or self._tool_busy
                 or self._staged_finish_running or self._staged_finish_queue):
             return self.tr("Wait for the current archive, install, deployment, or tool operation to finish.")
-        session = getattr(self, "_play_session", None)
-        if session is not None and session.active:
+        if self._any_play_active():
             return self.tr("Close the game before packing or unpacking.")
         if ops.is_profile_deployed(game, profile_dir):
             return self.tr("These mod folders are deployed. Run Restore before packing or unpacking.")
