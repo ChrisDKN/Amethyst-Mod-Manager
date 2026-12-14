@@ -9,7 +9,9 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import urllib.request
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -593,7 +595,7 @@ def launch(game, profile_dir: Path, session, *, log_fn, launch_id=None):
     from Utils.deployment.locking import game_mutation_lock
     from Utils.environment.xdg import host_env
     from Utils.executables.launch import spawn_process_watched
-    from Utils.operations import OperationCancelled, _lock_dir, acquire_game_operation
+    from Utils.operations import OperationBusy, OperationCancelled, _lock_dir, acquire_game_operation
     from Utils.processes.leases import save_launch
 
     def checkpoint():
@@ -615,7 +617,19 @@ def launch(game, profile_dir: Path, session, *, log_fn, launch_id=None):
     if any(path.resolve().is_relative_to(game_root) for path in (home, engine)):
         raise RuntimeError("Configure Amethyst staging outside the New Vegas game folder.")
 
-    with acquire_game_operation(game, "NVForever launch") as lease, game_mutation_lock(game):
+    with ExitStack() as locks:
+        deadline = time.monotonic() + 2
+        while True:
+            checkpoint()
+            try:
+                lease = locks.enter_context(acquire_game_operation(game, "NVForever launch"))
+                break
+            except OperationBusy as exc:
+                if (exc.details.get("resource") != "game-instance-registry"
+                        or time.monotonic() >= deadline):
+                    raise
+                time.sleep(0.1)
+        locks.enter_context(game_mutation_lock(game))
         checkpoint()
         if profile_dir.is_symlink() or not profile_dir.is_dir():
             raise RuntimeError("The selected New Vegas profile is unavailable.")
