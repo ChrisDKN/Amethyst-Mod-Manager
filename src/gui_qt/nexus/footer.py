@@ -66,9 +66,14 @@ class NexusFooterLabel(QLabel):
     validated after startup.
     """
 
-    def __init__(self, get_api, parent=None):
+    def __init__(self, get_api, parent=None, on_click=None, is_login_pending=None):
         super().__init__(parent)
         self._get_api = get_api
+        # While logged out the label acts as a login button: *on_click* starts
+        # (or re-opens) the Nexus SSO login; *is_login_pending* is a zero-arg
+        # callable that is True while a login is waiting for the browser.
+        self._on_click = on_click
+        self._is_login_pending = is_login_pending
         self._username: str | None = None
         p = active_palette()
         # Theme foreground (dark on light, near-white on dark) so the pill text
@@ -117,6 +122,25 @@ class NexusFooterLabel(QLabel):
             self._popup.hide()
         super().hideEvent(event)
 
+    def mousePressEvent(self, event):
+        if (event.button() == Qt.LeftButton and self._on_click is not None
+                and not self._username and self._get_api_safe() is None):
+            self._on_click()
+            return
+        super().mousePressEvent(event)
+
+    def _get_api_safe(self):
+        try:
+            return self._get_api()
+        except Exception:
+            return None
+
+    def _login_pending(self) -> bool:
+        try:
+            return bool(self._is_login_pending and self._is_login_pending())
+        except Exception:
+            return False
+
     def set_username(self, name: str | None) -> None:
         """Set the validated Nexus username (None = unknown / logged out)."""
         self._username = name or None
@@ -138,12 +162,27 @@ class NexusFooterLabel(QLabel):
             api = None
 
         # Label text: username when known, else a logged-out / loading hint.
+        pending = api is None and not self._username and self._login_pending()
         if self._username:
             self.setText(self.tr("{0} @ NexusMods").format(self._username))
         elif api is not None:
             self.setText(self.tr("NexusMods"))
+        elif pending:
+            self.setText(self.tr("Logging in…"))
         else:
             self.setText(self.tr("Not logged in"))
+
+        # Logged out: the label doubles as a "log in" button.
+        clickable = api is None and not self._username and self._on_click is not None
+        self.setCursor(Qt.PointingHandCursor if clickable else Qt.ArrowCursor)
+        if clickable:
+            if pending:
+                self._set_tip(self.tr("Waiting for you to approve the login in your browser.\n"
+                                      "Closed the tab? Click to open the login page again."))
+            else:
+                self._set_tip(self.tr("Click to log in to Nexus Mods"))
+            self._apply_style(self._col_main)
+            return
 
         r = getattr(api, "rate_limits", None) if api is not None else None
         if r is None or (r.hourly_remaining < 0 and r.daily_remaining < 0):
