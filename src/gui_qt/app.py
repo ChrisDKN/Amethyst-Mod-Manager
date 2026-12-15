@@ -297,7 +297,7 @@ class _InstalledRoot:
 
 class MainWindow(QMainWindow, PluginPanelControls):
     _LOG_BATCH_SIZE = 1000
-    _LOG_FLUSH_INTERVAL_MS = 16
+    _LOG_FLUSH_INTERVAL_MS = 50
     _LOG_DISPLAY_LIMIT = 20000
     _LOG_DISPLAY_TRIM_AT = 22000
 
@@ -313,7 +313,6 @@ class MainWindow(QMainWindow, PluginPanelControls):
     _framework_statuses_ready = Signal(int, object)
     # Deploy/restore worker → UI thread (thread-safe queued connections).
     _op_progress = Signal(int, int, object)   # (done, total, phase|None)
-    _log_flush_ready = Signal()
     _op_done = Signal(str, bool, object, str)  # (kind, success, warnings, error)
     # Install worker → UI thread.
     _install_done = Signal(int, int, object)   # (ok_count, total, names-list)
@@ -597,7 +596,6 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._play_stop_requested = None
         self._play_process_state.connect(self._on_play_process_state)
         self._init_log_file()   # one on-disk log file per session
-        self._log_flush_ready.connect(self._schedule_log_flush)
         app.aboutToQuit.connect(self._flush_all_logs)
         self._bsa_op_running = False
         self._bsa_op_done.connect(self._on_bsa_op_done)
@@ -23970,11 +23968,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
         kept in sync with the on-screen log by the batched log drain."""
         self._log_pending = deque()
         self._log_pending_lock = Lock()
-        self._log_flush_scheduled = False
         self._log_flush_timer = QTimer(self)
-        self._log_flush_timer.setSingleShot(True)
         self._log_flush_timer.setInterval(self._LOG_FLUSH_INTERVAL_MS)
         self._log_flush_timer.timeout.connect(self._flush_log_queue)
+        self._log_flush_timer.start()
         self._log_file = None
         self._log_file_error = None
         self._log_file_error_reported = False
@@ -24073,35 +24070,18 @@ class MainWindow(QMainWindow, PluginPanelControls):
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         with self._log_pending_lock:
             self._log_pending.append((line, timestamp))
-            request_flush = not self._log_flush_scheduled
-            self._log_flush_scheduled = True
-        if request_flush:
-            self._log_flush_ready.emit()
-
-    def _schedule_log_flush(self):
-        if not self._log_flush_timer.isActive():
-            self._log_flush_timer.start()
 
     def _flush_log_queue(self):
         batch = []
         with self._log_pending_lock:
             while self._log_pending and len(batch) < self._LOG_BATCH_SIZE:
                 batch.append(self._log_pending.popleft())
-            more = bool(self._log_pending)
-            if not more:
-                self._log_flush_scheduled = False
         self._append_log_batch(batch)
-        if more:
-            self._log_flush_timer.start()
 
     def _flush_all_logs(self):
-        timer = getattr(self, "_log_flush_timer", None)
-        if timer is not None:
-            timer.stop()
         while True:
             with self._log_pending_lock:
                 if not self._log_pending:
-                    self._log_flush_scheduled = False
                     break
                 batch = list(self._log_pending)
                 self._log_pending.clear()
