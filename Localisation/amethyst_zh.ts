@@ -3962,11 +3962,7 @@ Your unsaved location changes will be kept in this form. After Restore succeeds,
 The checkbox also deletes staged mods, profiles (including profile saves), overwrite files, and installed tools. Downloaded archives and deployment recovery backups are kept.
 
 This cannot be undone.</source>
-      <translation type="unfinished">Remove {0} from Amethyst? The game will be restored and its instance configuration removed.
-
-The checkbox also deletes staged mods, profiles (including profile saves), overwrite files, and installed tools. Downloaded archives and deployment recovery backups are kept.
-
-This cannot be undone.</translation>
+      <translation/>
     </message>
     <message>
       <source>Also delete mods and instance data</source>
