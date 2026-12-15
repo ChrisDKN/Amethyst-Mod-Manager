@@ -1059,15 +1059,8 @@ def _nif_viewer_available(view) -> bool:
 
 
 def _has_meshes(view, name: str) -> bool:
-    """True if the mod ships at least one .nif (loose or in its own BSA/BA2)."""
-    staging = getattr(view, "staging_dir", None)
-    if staging is None:
-        return False
-    try:
-        from Utils.assets.catalog import mod_has_assets
-        return mod_has_assets(staging, name, game=getattr(view, "game", None))
-    except Exception:
-        return False
+    has_nif_meshes = getattr(view, "has_nif_meshes", None)
+    return bool(has_nif_meshes and has_nif_meshes(name))
 
 
 def _open_nif_viewer(view, name):

@@ -16159,6 +16159,16 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._set_tool_lock(key, "", False)
             raise
 
+    def _mod_has_nif_meshes(self, mod_name: str) -> bool:
+        from Utils.assets.catalog import mod_has_assets
+
+        data = self._conflict_data
+        profile_dir = self._gs.profile_dir()
+        if (data is None or profile_dir is None
+                or data.profile_id != str(profile_dir.resolve(strict=False))):
+            return False
+        return mod_has_assets(data.snapshot, mod_name, game=self._gs.game)
+
     def _open_nif_viewer_for_mod(self, mod_name: str):
         """Right-click ▸ Open in NIF Viewer: the mesh browser scoped to one
         mod's meshes. One tab per mod, but still under the wizard: key prefix
@@ -20151,6 +20161,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._modlist_view.on_clear_conflict_filter = self._clear_conflict_filter
         self._modlist_view.conflict_filter_anchor = self._conflict_filter_anchor
         # Open in NIF Viewer: right-click item on a Bethesda mod with meshes.
+        self._modlist_view.has_nif_meshes = self._mod_has_nif_meshes
         self._modlist_view.on_open_nif_viewer = self._open_nif_viewer_for_mod
         # Mod removal strips plugins from plugins.txt/loadorder.txt - reload the
         # plugin panel so the removed plugins disappear without a manual refresh.

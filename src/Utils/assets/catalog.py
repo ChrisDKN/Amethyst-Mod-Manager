@@ -230,20 +230,13 @@ def find_copies(rel_keys, resolver, staging: Path | None,
     return grouped
 
 
-def mod_has_assets(staging: Path | None, mod: str, *,
+def mod_has_assets(snapshot, mod: str, *,
                    prefix: str = DEFAULT_PREFIX,
                    exts: tuple[str, ...] = DEFAULT_EXTS,
                    game=None) -> bool:
-    """True if *mod* ships at least one matching asset, loose or in its own
-    BSA/BA2 - the right-click gate for "is there anything to view here".
-
-    Uses the cached filegraph inventory without walking the mod directory.
-    """
-    if staging is None or not mod:
+    if snapshot is None or not mod:
         return False
     try:
-        from Utils.filegraph.service import active_snapshot
-        snapshot = active_snapshot(game)
         return bool(snapshot.asset_copies(
             (mod,), prefixes=_graph_coordinates((prefix,), game),
             extensions=exts))
