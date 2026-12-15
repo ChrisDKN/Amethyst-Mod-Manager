@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import stat as _stat
 import time as _time
 from concurrent.futures import ThreadPoolExecutor
@@ -39,23 +38,24 @@ from Utils.deployment.shared import (
 _ROOT_BACKUP_NAME = "Root_Backup"
 # Name of the log file written next to Root_Folder/ recording what was placed.
 _ROOT_LOG_NAME    = "root_folder_deployed.txt"
-# Exact identities of regular files placed by the root deploy.  Unlike the
+# Exact identities of files placed by the root deploy.  Unlike the
 # live filemap/staging tree, this survives a mod being disabled or removed.
 _ROOT_IDENTITY_NAME = "root_deploy_identities.json"
 
 
 def _root_identity(path: Path, rel_str: str, owner: "str | None" = None) \
         -> "dict | None":
-    """Return a stable identity for a deployed regular file."""
+    """Return the identity of a deployed file or symlink."""
     try:
         st = os.lstat(path)
     except OSError:
         return None
-    if not _stat.S_ISREG(st.st_mode):
+    if not (_stat.S_ISREG(st.st_mode) or _stat.S_ISLNK(st.st_mode)):
         return None
     return {
         "path": rel_str,
         "owner": owner,
+        "symlink": _stat.S_ISLNK(st.st_mode),
         "dev": st.st_dev,
         "ino": st.st_ino,
         "nlink": st.st_nlink,
@@ -68,7 +68,7 @@ def _root_identity(path: Path, rel_str: str, owner: "str | None" = None) \
 def _write_root_identities(path: Path, records: "list[dict]", game_root: Path) -> None:
     """Persist the deployment root and the identities of placed files."""
     payload = json.dumps(
-        {"version": 1, "root": str(game_root.resolve()), "files": records},
+        {"version": 2, "root": str(game_root.resolve()), "files": records},
         ensure_ascii=True,
         separators=(",", ":"),
     ) + "\n"
@@ -81,7 +81,7 @@ def _load_root_identities(path: Path) -> "dict[str, dict]":
         raw = json.loads(path.read_text(encoding="utf-8", errors="surrogateescape"))
     except (OSError, ValueError, TypeError):
         return {}
-    if not isinstance(raw, dict) or raw.get("version") != 1:
+    if not isinstance(raw, dict) or raw.get("version") not in (1, 2):
         return {}
     out: dict[str, dict] = {}
     for record in raw.get("files", []):
@@ -89,15 +89,16 @@ def _load_root_identities(path: Path) -> "dict[str, dict]":
             continue
         rel = record.get("path")
         if isinstance(rel, str):
-            out[rel.replace("\\", "/").lower()] = record
+            out[rel.replace("\\", "/")] = record
     return out
 
 
 def _matches_root_identity(st: "os.stat_result", record: dict) -> bool:
-    """True only for the exact regular file observed immediately after deploy."""
+    """True only for the same file or symlink observed after deploy."""
     try:
+        expected_type = _stat.S_ISLNK if record.get("symlink") else _stat.S_ISREG
         same_file = (
-            _stat.S_ISREG(st.st_mode)
+            expected_type(st.st_mode)
             and st.st_dev == int(record["dev"])
             and st.st_ino == int(record["ino"])
             and st.st_size == int(record["size"])
@@ -178,9 +179,7 @@ def deploy_root_folder(
 
     # Resolve destinations case-insensitively against the game tree (shared
     # dir cache - one iterdir per directory instead of one per file) and
-    # track which top-level directories we are creating so restore can wipe
-    # them entirely - including any game-generated files written into them
-    # after deploy (e.g. BepInEx cache/config/log files).
+    # track newly created top-level directories for cleanup on restore.
     _dir_cache: dict = {}
     _top_preexisted: dict[str, bool] = {}
     created_dirs: set[str] = set()
@@ -200,7 +199,7 @@ def deploy_root_folder(
 
     def _write_log(rels: "list[str]") -> None:
         # Files on the first line block, then a separator, then directories
-        # we created that should be fully removed on restore.
+        # we created that should be pruned when empty on restore.
         # surrogateescape: filenames with non-UTF-8 bytes surface as surrogate
         # code points (via the filesystem's surrogateescape decode) and would
         # otherwise raise UnicodeEncodeError here.  Round-trips the bytes out.
@@ -445,7 +444,7 @@ def deploy_root_flagged_mods(
             new_identities.append(record)
     merged_identities = {
         **existing_identities,
-        **{r["path"].replace("\\", "/").lower(): r for r in new_identities},
+        **{r["path"].replace("\\", "/"): r for r in new_identities},
     }
     _write_root_identities(identity_path, list(merged_identities.values()), game_root)
     if transfer_error is not None:
@@ -462,29 +461,9 @@ def restore_root_folder(
     log_fn=None,
     data_deploy_dirs: "set[str] | None" = None,
 ) -> int:
-    """Undo a deploy_root_folder() operation.
+    """Remove deployed payloads and restore backups into vacant paths.
 
-    Reads the log written by deploy_root_folder(), removes every file that
-    was placed into game_root, restores any backed-up originals from
-    Root_Backup/, then removes the log and any empty directories left behind.
-
-    root_folder_dir - Profiles/<game>/Root_Folder/  (used to locate the log)
-    game_root       - the game's install directory
-    data_deploy_dirs - top-level dir names (e.g. {"Data"}) that the standard
-                     Data/ deploy also owns.  A placed file under one of these
-                     dirs that is now a plain regular file with no Root_Backup/
-                     original was a deployed-vanilla symlink/hardlink at deploy
-                     time (so we never backed it up) and has since been restored
-                     to genuine vanilla by restore_data_core() - leaving it
-                     intact, not deleting it, keeps that vanilla file.  Defaults
-                     to no protection; callers pass the game's
-                     root_restore_protect_dirs() (e.g. {"Data"} for Bethesda).
-                     The protection is lifted only when the file still has its
-                     recorded deployment identity. Deployments which predate
-                     that identity record stay protected and require one full
-                     legacy Refresh/restore before downgrade.
     Returns the number of files removed from game_root.
-    Silently does nothing if the log file is absent (no prior deploy).
     """
     _log = _safe_log(log_fn)
     _t_root_restore = _time.perf_counter()
@@ -500,10 +479,13 @@ def restore_root_folder(
     if not has_log and not recovering:
         return 0
 
-    if identity_path.is_file():
+    has_identities = identity_path.is_file()
+    legacy_symlinks = True
+    if has_identities:
         state = json.loads(identity_path.read_text(encoding="utf-8"))
         if not isinstance(state, dict):
             raise RuntimeError("Invalid root deployment recovery state")
+        legacy_symlinks = state.get("version") == 1
         recorded_root = state.get("root")
         if recorded_root is not None:
             if not isinstance(recorded_root, str) or not Path(recorded_root).is_absolute():
@@ -525,150 +507,58 @@ def restore_root_folder(
     created_dirs = [d for d in dirs_section.splitlines() if d]
     removed = 0
 
-    # A placed file that overwrote a path which *also* belongs to the standard
-    # Data/ deploy (e.g. a root-flagged mod shipping its own Data/Fallout4.esm)
-    # is dangerous to delete blindly.  At deploy time the pre-existing file there
-    # was a deployed-vanilla symlink/hardlink into Data_Core/, so we never copied
-    # an original into Root_Backup/ - only its raw bytes live in Data_Core/.  By
-    # the time this restore runs, restore_data_core() has already wiped Data/ and
-    # renamed Data_Core/ back, so the path now holds the genuine vanilla file.
-    # Unlinking it here (with nothing in Root_Backup/ to put back) destroys the
-    # vanilla copy for good.  Rule: only remove a placed file when Root_Backup/
-    # actually holds its original - otherwise the file is owned by the Data_Core
-    # mechanism (or was already cleared) and must be left alone.
-    def _has_backup(rel_str: str) -> bool:
-        bak = backup_dir / rel_str
-        try:
-            return bak.exists() or os.path.islink(bak)
-        except OSError:
-            return False
-
-    _protect_dirs = {d.lower() for d in (data_deploy_dirs or set())}
-
-    def _under_data_deploy(rel_str: str) -> bool:
-        # First path segment matches a Data-deploy dir (case-insensitively).
-        head = rel_str.replace("\\", "/").split("/", 1)[0].lower()
-        return head in _protect_dirs
-
-    _deployed_identities = _load_root_identities(identity_path)
-
-    def _still_mod_payload(rel_str: str, st: "os.stat_result") -> bool:
-        """True when *st* is provably the exact regular file we deployed.
-
-        The blanket data_deploy_dirs protection assumes any regular file at a
-        Data-deploy path is vanilla restored by restore_data_core().  That is
-        wrong for a root-flagged mod that ships its own Data/ subtree (SKSE and
-        friends ship Data/Scripts/*.pex): those files never get a Root_Backup/
-        original - at deploy time the path held a vanilla gap-fill symlink - so
-        the protection kept them forever, and the next move_to_core() renamed
-        them into Data_Core/, promoting mod payload to permanent "vanilla".
-
-        Deployments persist the destination's exact filesystem identity, which
-        remains usable after the mod is disabled or removed. Metadata or
-        content equality alone cannot distinguish a restored vanilla file from
-        a copied mod payload at the same path, so no legacy map fallback is
-        permitted.
-        """
-        rel_key = rel_str.replace("\\", "/").lower()
-        record = _deployed_identities.get(rel_key)
-        if record is not None:
-            return _matches_root_identity(st, record)
-        return False
-
-    # Remove files we placed (parallelised - one lstat + one unlink per worker).
-    safe_targets: list[tuple[str, bool, tuple[int, ...] | None]] = []
-    _restore_dir_cache: dict = {}
+    protect_dirs = {d.lower() for d in (data_deploy_dirs or set())}
+    deployed_identities = _load_root_identities(identity_path)
+    safe_targets: list[tuple[Path, dict | None, bool]] = []
+    dir_cache: dict = {}
     for rel_str in placed:
-        # Deploy resolves existing directory segments case-insensitively (for
-        # example Data/Scripts into an existing Data/sCrIpTs).  Older logs
-        # retain the filemap spelling, so restore must perform the same lookup
-        # instead of probing a parallel, nonexistent path on Linux.
-        dst = _resolve_root_path(game_root, Path(rel_str), _restore_dir_cache)
+        dst = _resolve_root_path(game_root, Path(rel_str), dir_cache)
         if not _path_under_root(dst, game_root):
             _log(f"  SKIP: path traversal blocked - {rel_str}")
             continue
-        # Protect only Data-deploy paths with no Root_Backup original - those are
-        # the files restore_data_core owns.  Pure root-folder mod files (winhttp
-        # .dll, BepInEx/, etc.) are still removed even without a backup.
-        protect = _under_data_deploy(rel_str) and not _has_backup(rel_str)
-        verified_identity = None
-        if protect:
-            # Resolve the persisted identity serially so the parallel unlink
-            # below remains one lstat + one unlink per worker.
-            dst_str = str(dst)
-            try:
-                st = os.lstat(dst_str)
-            except OSError:
-                st = None
-            if st is not None and _stat.S_ISREG(st.st_mode) \
-                    and _still_mod_payload(rel_str, st):
-                protect = False
-                verified_identity = (
-                    st.st_dev, st.st_ino, st.st_ctime_ns,
-                    st.st_mtime_ns, st.st_size,
-                )
-        safe_targets.append(
-            (str(dst), protect, verified_identity)
+        rel_key = rel_str.replace("\\", "/")
+        under_data_deploy = rel_key.split("/", 1)[0].lower() in protect_dirs
+        # Journals without identities retain the legacy Data_Core protection.
+        legacy_regular = not has_identities and (
+            not under_data_deploy or os.path.lexists(backup_dir / rel_str)
         )
+        safe_targets.append((dst, deployed_identities.get(rel_key), legacy_regular))
 
     def _unlink_one(item) -> int:
-        p, protect, verified_identity = item
+        path, record, legacy_regular = item
         try:
-            st = os.lstat(p)
-        except OSError:
+            st = path.lstat()
+        except (FileNotFoundError, NotADirectoryError):
             return 0
-        if verified_identity is not None:
-            current_identity = (
-                st.st_dev, st.st_ino, st.st_ctime_ns,
-                st.st_mtime_ns, st.st_size,
-            )
-            if current_identity != verified_identity:
+        if record is not None:
+            if not _matches_root_identity(st, record):
                 return 0
-        # A real regular file at a protected Data path is the vanilla file that
-        # restore_data_core put back - leave it (deleting it would lose vanilla).
-        # Symlinks are always our own deploy artifacts: safe to drop.
-        # Files matching their recorded deploy identity had `protect` cleared
-        # above - they are our own payload, never restored vanilla.
-        if protect and _stat.S_ISREG(st.st_mode):
+        elif not ((legacy_symlinks and _stat.S_ISLNK(st.st_mode))
+                  or (legacy_regular and _stat.S_ISREG(st.st_mode))):
             return 0
-        if _stat.S_ISLNK(st.st_mode) or _stat.S_ISREG(st.st_mode):
-            try:
-                os.unlink(p)
-                return 1
-            except OSError:
-                return 0
-        return 0
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            return 0
+        return 1
 
     if safe_targets:
         with ThreadPoolExecutor(max_workers=_deploy_workers()) as pool:
             for n in pool.map(_unlink_one, safe_targets):
                 removed += n
 
-    # Restore backed-up originals if any.
     _restore_backup_dir(
-        backup_dir, game_root, _log, resolve_dir_case=True)
+        backup_dir, game_root, _log, resolve_dir_case=True, overwrite_existing=False)
 
-    # Remove the log.
     log_path.unlink()
     identity_path.unlink(missing_ok=True)
 
-    # Wipe entire top-level directories we freshly created - removes any
-    # game-generated files written into them after deploy.
+    dirs_to_check = {path.parent for path, _record, _legacy in safe_targets}
     for dir_name in created_dirs:
         if ".." in dir_name or "/" in dir_name or "\\" in dir_name:
             _log(f"  SKIP: path traversal blocked - {dir_name}/")
             continue
-        d = game_root / dir_name
-        if not _path_under_root(d, game_root):
-            _log(f"  SKIP: path traversal blocked - {dir_name}/")
-            continue
-        if d.is_dir():
-            shutil.rmtree(d, ignore_errors=True)
-            _log(f"  Removed created directory {dir_name}/")
-
-    # Remove any empty subdirectories left behind inside pre-existing dirs
-    # (e.g. BepInEx/patchers/Tobey/ left empty after our files were removed).
-    dirs_to_check: set[Path] = {Path(path).parent for path, _p, _i in safe_targets}
+        dirs_to_check.add(game_root / dir_name)
     _prune_empty_dirs(dirs_to_check, stop_dirs={game_root})
 
     _timing_print(

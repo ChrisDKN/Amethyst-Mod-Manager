@@ -97,8 +97,10 @@ class Darktide(BaseGame):
         return "mods"
 
     def runtime_snapshot_exclude_dirs(self) -> set[str] | None:
-        # mods/ is reverted via its _Core backup; capture only files outside it.
-        return {self.mods_dir.split("/")[0]}
+        return {self.mods_dir, "bundle", "binaries"}
+
+    def root_restore_protect_dirs(self) -> set[str]:
+        return {self.mods_dir}
 
     @property
     def mod_folder_strip_prefixes(self) -> set[str]:
