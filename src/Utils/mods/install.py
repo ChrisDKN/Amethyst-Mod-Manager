@@ -2668,10 +2668,10 @@ def _finish_install(prepared, fomod_selections, *, log_fn,
             with atomic_writer(meta_path) as stream:
                 parser.write(stream)
     if getattr(p, "repository_record", None) is not None:
-        from amethyst_backend.download_archives import _token
         from Thunderstore.thunderstore_meta import write_meta as write_repository_meta
+        from Utils.downloads.archive_files import file_token
         _, repository_meta, sidecar, tokens = p.repository_record
-        if [_token(path, required=True) for path in (p.archive, sidecar)] != tokens:
+        if [file_token(path, required=True) for path in (p.archive, sidecar)] != tokens:
             raise ValueError("The package archive or its metadata changed during installation")
         if p.version_change is not None:
             p.version_change.target_thunderstore = repository_meta

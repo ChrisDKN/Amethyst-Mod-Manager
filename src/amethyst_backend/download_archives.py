@@ -23,6 +23,12 @@ def _job_errors():
 
 
 @_job_errors()
+def _token(path: Path, *, required: bool) -> list[int] | None:
+    """Archive identity token for Headless callers, raising ``JobError``."""
+    return file_token(path, required=required)
+
+
+@_job_errors()
 def _removal_plan(
     game: Any, profile_dir: Path, archive_ids: list[str],
 ) -> tuple[dict[str, Any], list[tuple[Path, list[Path], list[int], list[list[int] | None]]]]:
