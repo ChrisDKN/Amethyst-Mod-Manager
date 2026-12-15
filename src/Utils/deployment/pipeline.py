@@ -974,7 +974,11 @@ def _run_deploy_pipeline(
         if callable(deploy_preflight):
             preflight_error = deploy_preflight()
             if preflight_error:
-                raise RuntimeError(str(preflight_error))
+                message = str(preflight_error)
+                log_fn(f"Deploy aborted: {message}")
+                if error_fn is not None:
+                    error_fn(message)
+                return False
 
         if on_pre_filemap is not None:
             on_pre_filemap()

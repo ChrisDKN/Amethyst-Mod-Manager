@@ -91,6 +91,14 @@ class SimsBase(BaseGame):
     def prepare_mod_directory(self, mods_dir: Path, log_fn) -> None:
         mods_dir.mkdir(parents=True, exist_ok=True)
 
+    def deployment_preflight_error(self) -> str | None:
+        prefix = self.get_prefix_path()
+        if prefix is None:
+            return "Set the game's Wine or Proton prefix in Paths before deploying."
+        if not prefix.is_dir():
+            return f"The configured Wine or Proton prefix is unavailable: {prefix}. Check the path and its drive before deploying."
+        return None
+
     def deploy(self, log_fn=None, mode: LinkMode = LinkMode.HARDLINK,
                profile: str = "default", progress_fn=None) -> None:
         _log = log_fn or (lambda _: None)
