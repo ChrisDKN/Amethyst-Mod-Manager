@@ -391,6 +391,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
     _qu_resolved = Signal(object, object)         # (queue list, skipped list)
     _qu_downloaded = Signal(object, object)       # (dl_items list, failed list)
     _qu_dl_progress = Signal("qlonglong", "qlonglong")  # aggregate (cur_bytes, total_bytes; 64-bit: >2GB)
+    _reinstall_nexus_checked = Signal(object, bool, bool)
     _reinstall_downloaded = Signal(object, object, object, object)
     _reinstall_dl_progress = Signal("qlonglong", "qlonglong")  # aggregate bytes (64-bit)
     _thunderstore_reinstall_downloaded = Signal(object)
@@ -891,10 +892,13 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # Quick Update: resolve (worker) → download (worker) → install (batch).
         self._quick_updating = False
         self._qu_dl_cancel = None
+        self._reinstall_nexus_job = None
         self._reinstall_dl_cancel = None
         self._qu_resolved.connect(self._on_qu_resolved)
         self._qu_downloaded.connect(self._on_qu_downloaded)
         self._qu_dl_progress.connect(self._on_qu_dl_progress)
+        self._nexus_connection.status_changed.connect(self._check_reinstall_nexus_account)
+        self._reinstall_nexus_checked.connect(self._on_reinstall_nexus_checked)
         self._reinstall_downloaded.connect(self._on_reinstall_downloaded)
         self._reinstall_dl_progress.connect(self._on_reinstall_dl_progress)
         self._thunderstore_reinstall_downloaded.connect(
@@ -9478,47 +9482,88 @@ class MainWindow(QMainWindow, PluginPanelControls):
                         "Downloads tab.").format(len(downloads)), "success")
 
     def _redownload_and_reinstall(self, items, version_changes=None, fomod_request=None):
-        """Reinstall mods whose install archive is gone by redownloading the
-        exact recorded file from Nexus (modid + fileid from meta.ini), then
-        installing via _install_paths with the mod's folder name forced (silent
-        Replace-All). Premium users get a direct download; non-premium users get
-        each mod's Nexus files page opened in the browser (site 'Download with
-        Mod Manager' flow). `items` = [(mod_name, domain, mod_id, file_id,
-        filename, installed_meta, installed_thunderstore_meta), …]."""
-        api = self._ensure_nexus_api()
+        if self._reinstall_nexus_job is not None or self._reinstall_dl_cancel is not None:
+            message = self.tr("A Nexus reinstall is already in progress.")
+            self._finish_fomod_reinstall(fomod_request, message=message)
+            self._notify(message, "warning")
+            return
+        connection = self._nexus_connection
+        self._reinstall_nexus_job = {
+            "game": self._gs.game, "profile": self._gs.profile_dir(),
+            "generation": connection.generation, "api": None,
+            "items": items, "version_changes": version_changes,
+            "fomod_request": fomod_request,
+        }
+        self._notify(self.tr("Checking Nexus account…"), "info")
+        if connection.api is None and not connection.clearing:
+            reporting_breadcrumb("reinstall", "restore_nexus_session")
+            connection.start_saved_login()
+        self._check_reinstall_nexus_account()
+
+    def _check_reinstall_nexus_account(self):
+        job = self._reinstall_nexus_job
+        connection = self._nexus_connection
+        if job is None or job["api"] is not None or connection.restoring:
+            return
+        if connection.generation != job["generation"]:
+            self._on_reinstall_nexus_checked(job, False, False)
+            return
+        api = connection.api
         if api is None:
-            self._finish_fomod_reinstall(fomod_request)
+            self._reinstall_nexus_job = None
+            self._finish_fomod_reinstall(job["fomod_request"])
             self._notify(
                 self.tr("Log in first: Settings ▸ Connections ▸ Nexus ▸ Login via SSO."),
                 "warning")
             return
-        game = self._gs.game
-        is_premium = False
-        try:
-            is_premium = bool(api.validate().is_premium)
-            if is_premium:
-                # [dev] force_manual_install = true → exercise the manual
-                # browser-download flow even on a premium account (same switch
-                # the browser / Change Version tabs honour).
-                from Utils.ui.config import load_force_manual_install
-                if load_force_manual_install():
-                    self._append_log("[reinstall] [dev] force_manual_install - "
-                                     "using the manual browser-download flow.")
-                    is_premium = False
-        except Exception:
-            pass
 
-        if not is_premium:
-            # Non-premium: same manual browser-download flow as the Nexus browser
-            # and Change Version tabs - if the archive is already on disk install
-            # it straight away, otherwise open the file's download page and watch
-            # the download folders so it auto-installs when the browser download
-            # lands (nxm:// 'Download with Mod Manager' also works and cancels
-            # the watch to avoid a double install).
-            self._start_reinstall_manual(items, version_changes=version_changes,
-                                         fomod_request=fomod_request)
+        job["api"] = api
+
+        def check():
+            reporting_breadcrumb("reinstall", "check_nexus_account")
+            try:
+                is_premium = bool(api.validate().is_premium)
+            except Exception as exc:
+                self._append_log(f"[reinstall] Nexus account check failed ({type(exc).__name__})")
+                return job, False, False
+            if not is_premium:
+                return job, False, False
+            try:
+                from Utils.ui.config import load_force_manual_install
+                return job, True, bool(load_force_manual_install())
+            except Exception:
+                return job, True, False
+
+        from gui_qt.runtime.worker import run_in_worker
+        run_in_worker(check, self._reinstall_nexus_checked, unpack=True,
+                      name="reinstall-nexus-account", error_result=(job, False, False))
+
+    def _on_reinstall_nexus_checked(self, job, is_premium, force_manual):
+        if job is not self._reinstall_nexus_job:
+            return
+        self._reinstall_nexus_job = None
+        connection = self._nexus_connection
+        request = job["fomod_request"]
+        if (connection.generation != job["generation"] or connection.api is not job["api"]
+                or self._gs.game is not job["game"] or self._gs.profile_dir() != job["profile"]):
+            message = self.tr("The game, profile, or Nexus login changed. Retry the reinstall.")
+            self._finish_fomod_reinstall(request, message=message)
+            self._notify(message, "warning")
+            return
+        if request is not None and not self._fomod_controller().valid_target(request):
             return
 
+        if force_manual:
+            self._append_log("[reinstall] [dev] force_manual_install - "
+                             "using the manual browser-download flow.")
+        if not is_premium or force_manual:
+            self._start_reinstall_manual(job["items"], version_changes=job["version_changes"],
+                                         fomod_request=request)
+            return
+        self._start_nexus_reinstall_downloads(job["api"], job["game"], job["items"],
+                                             job["version_changes"], request)
+
+    def _start_nexus_reinstall_downloads(self, api, game, items, version_changes, fomod_request):
         self._append_log(
             f"[reinstall] redownloading {len(items)} missing archive(s)…")
         self._notify(
@@ -9532,6 +9577,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             dl_workers = 8
 
         import threading
+        from gui_qt.runtime.worker import run_in_worker
         cancel = threading.Event()
         self._reinstall_dl_cancel = cancel
 
@@ -9622,10 +9668,11 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
             with ThreadPoolExecutor(max_workers=dl_workers) as pool:
                 list(pool.map(_one, items))
-            self._reinstall_downloaded.emit(dl_items, failed, fomod_request, cancel)
+            return dl_items, failed, fomod_request, cancel
 
-        threading.Thread(target=_download_all, daemon=True,
-                         name="reinstall-dl").start()
+        failed = [(name, "could not complete the download batch") for name, *_ in items]
+        run_in_worker(_download_all, self._reinstall_downloaded, name="reinstall-dl",
+                      unpack=True, error_result=([], failed, fomod_request, cancel))
 
     # ---- non-premium reinstall: browser download + folder watch ------------
     def _start_reinstall_manual(self, items, version_changes=None, fomod_request=None):
@@ -14705,6 +14752,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             return
         reporting_breadcrumb("application", "close_main_window")
         self._cancel_downloads_nexus_lookup()
+        self._reinstall_nexus_job = None
         archive_preview = self._tabs.content_for_key("downloads_archive_preview")
         if archive_preview is not None:
             archive_preview.tab_closing()
