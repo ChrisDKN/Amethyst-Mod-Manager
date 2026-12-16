@@ -1422,7 +1422,8 @@ def deploy_core(
 
     _t_core_walk = _time.perf_counter()
     tasks_core: list[tuple[str, str]] = []  # (src_str, rel_str)
-    for dirpath, _dirnames, filenames in os.walk(_core_str):
+    for dirpath, dirnames, filenames in os.walk(_core_str):
+        dirnames.sort()
         for fname in filenames:
             src_str = dirpath + "/" + fname
             rel_str = src_str[_core_prefix_len:]
@@ -1435,8 +1436,6 @@ def deploy_core(
     if not tasks_core:
         return 0
 
-    total = len(tasks_core)
-
     # Resolve destination paths using case-insensitive directory matching so
     # that core files (e.g. Data_Core/Scripts/) merge into any same-name
     # directory already created by mods (e.g. Data/scripts/) rather than
@@ -1444,16 +1443,27 @@ def deploy_core(
     _deploy_dir_str = str(deploy_dir)
     _dir_listing_cache: dict[str, dict[str, str]] = {}
     _resolved_dir_cache: dict[str, str] = {}
-    resolved_tasks: list[tuple[str, str]] = []  # (src_str, dst_str)
+    sources: dict[str, str] = {}  # resolved destination → source
     for src_str, rel_str in tasks_core:
         dst_str = _resolve_root_path_str(_deploy_dir_str, rel_str,
                                          _dir_listing_cache,
                                          resolved_dir_cache=_resolved_dir_cache)
-        resolved_tasks.append((src_str, dst_str))
+        previous = sources.get(dst_str)
+        if previous is None:
+            sources[dst_str] = src_str
+            continue
+        exact_source = _core_str + dst_str[len(_deploy_dir_str):]
+        if src_str == exact_source or (previous != exact_source and src_str < previous):
+            sources[dst_str] = src_str
+    total = len(sources)
+    collisions = len(tasks_core) - total
+    if collisions:
+        _log(f"  WARN: {collisions} case-variant vanilla file(s) share a deploy "
+             f"destination. All originals remain in {core_dir.name}/.")
 
     # Deduplicate destination directories with a set before creating them.
     needed_dirs: set[str] = set()
-    for _, dst_str in resolved_tasks:
+    for dst_str in sources:
         needed_dirs.add(os.path.dirname(dst_str))
     _mkdir_leaves(needed_dirs)
 
@@ -1462,7 +1472,7 @@ def deploy_core(
     fallback_before = _fallback_snapshot()
 
     def _do_core(item: tuple[str, str]) -> tuple["LinkMode | None", str, OSError | None]:
-        src, dst_str = item
+        dst_str, src = item
         file_mode = mode
         if copy_matcher is not None and copy_matcher(
                 src[_core_prefix_len:].replace("\\", "/").lower()):
@@ -1483,7 +1493,7 @@ def deploy_core(
         return result[2] is not None
 
     for actual, dst_str, exc in _iter_map_batched(
-            _do_core, resolved_tasks, stop_on=_core_fatal):
+            _do_core, list(sources.items()), stop_on=_core_fatal):
         done_count += 1
         if actual is not None:
             linked += 1

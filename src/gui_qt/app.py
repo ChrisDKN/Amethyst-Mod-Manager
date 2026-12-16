@@ -1515,11 +1515,15 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # cached projection for the target profile.
         self._conflict_ui_profile_id = None
         self._conflict_ui_generation = 0
+        self._pending_mod_selection_view = None
+        self._mod_selection_timer = QTimer(self)
+        self._mod_selection_timer.setSingleShot(True)
+        self._mod_selection_timer.timeout.connect(self._apply_queued_mod_selection)
         mv, pv = self._modlist_view, self._plugin_view
         mv.selectionModel().selectionChanged.connect(
-            lambda *_: self._on_mod_selection_changed(mv))
+            lambda *_: self._queue_mod_selection_changed(mv))
         mv.model().groups_changed.connect(
-            lambda: self._on_mod_selection_changed()
+            lambda: self._queue_mod_selection_changed(self._selected_modlist_view())
             if mv.selectionModel().hasSelection() else None)
         pv.selectionModel().selectionChanged.connect(
             lambda *_: self._on_plugin_selection_changed())
@@ -1527,12 +1531,27 @@ class MainWindow(QMainWindow, PluginPanelControls):
     def _suppress_xpanel(self) -> bool:
         return getattr(self, "_xpanel_busy", False)
 
-    def _on_mod_selection_changed(self, view=None):
-        tab = getattr(self, "_modlist_tab", None)
-        if tab is not None and (tab.model._syncing or tab.model._publishing
-                                or tab._position is not None):
+    def _queue_mod_selection_changed(self, view):
+        if self._suppress_mod_selection():
             return
-        if self._suppress_xpanel():
+        # Qt can emit selectionChanged from inside beginRemoveRows().
+        self._pending_mod_selection_view = view
+        self._mod_selection_timer.start(0)
+
+    def _apply_queued_mod_selection(self):
+        view, self._pending_mod_selection_view = self._pending_mod_selection_view, None
+        tab = getattr(self, "_modlist_tab", None)
+        if view is self._modlist_view or (tab is not None and view is tab.view):
+            self._on_mod_selection_changed(view)
+
+    def _suppress_mod_selection(self):
+        tab = getattr(self, "_modlist_tab", None)
+        return self._suppress_xpanel() or (
+            tab is not None and (tab.model._syncing or tab.model._publishing
+                                 or tab._position is not None))
+
+    def _on_mod_selection_changed(self, view=None):
+        if self._suppress_mod_selection():
             return
         self._xpanel_busy = True
         try:
@@ -2052,6 +2071,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
     def _on_plugin_selection_changed(self, view=None):
         if self._suppress_xpanel():
             return
+        self._pending_mod_selection_view = None
         self._xpanel_busy = True
         try:
             mv, pv = self._modlist_view, view or self._plugin_view
@@ -2108,6 +2128,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         the modlist (Tk parity); a folder row clears it."""
         if self._suppress_xpanel():
             return
+        self._pending_mod_selection_view = None
         self._xpanel_busy = True
         try:
             mv = self._modlist_view
@@ -7102,6 +7123,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if record and record.get("previous"):
             self._run_collection_update(info)
             return
+        if ((installation is None or not installation.appended)
+                and self._block_deployed_collection_update(game, profile_dir)):
+            return
         try:
             if installation is None or not installation.appended:
                 write_collection_install_paused(profile_dir, False)
@@ -7142,16 +7166,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._notify(self.tr("Switch to profile '{0}' first, then Update.").format(pname),
                          "warning")
             return
-        from Utils.profiles.groups import profile_is_locked, is_group, member_of_groups
+        from Utils.profiles.groups import profile_is_locked, is_group
         if profile_is_locked(profile_dir) or is_group(profile_dir):
             self._col_install_finished()
             self._notify(self.tr("Unlock the collection profile before updating it."), "warning")
             return
-        if game.get_deploy_active() and game.get_last_deployed_profile() in {
-                pname, *member_of_groups(game, pname)}:
-            self._col_install_finished()
-            self._notify(self.tr("Restore the deployed profile or group before updating this collection."),
-                         "warning")
+        if self._block_deployed_collection_update(game, profile_dir):
             return
 
         # Compute the diff (old cached manifest vs the new mod list).
@@ -7252,6 +7272,20 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
         threading.Thread(target=worker, daemon=True,
                          name="col-update-scan").start()
+
+    def _block_deployed_collection_update(self, game, profile_dir):
+        from Utils.profiles.manage import ProfileError, _deployed_use
+
+        try:
+            if _deployed_use(game, profile_dir) is None:
+                return False
+        except ProfileError as exc:
+            self._notify(str(exc), "error")
+        else:
+            self._notify(self.tr("Restore the deployed profile or group before updating this collection."),
+                         "warning")
+        self._col_install_finished()
+        return True
 
     def _finish_collection_update(self, payload):
         if payload.get("error"):
@@ -7388,6 +7422,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
             if not profile_dir.is_dir():
                 self._col_install_finished()
                 self._notify(self.tr("Profile '{0}' not found.").format(append_profile_name), "error")
+                return
+            if ((update_context is not None or mode != "append")
+                    and self._block_deployed_collection_update(game, profile_dir)):
                 return
             if mode == "append":
                 overwrite_existing = bool(ov_existing)

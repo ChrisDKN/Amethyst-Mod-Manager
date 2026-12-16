@@ -1017,12 +1017,18 @@ def sort_plugins(
         view.populate(None, plugin_names, plugin_paths, prepared["directories"])
         view.write_active_plugins(Path(prepared["active_path"]), plugin_names, enabled_set)
         mark_reporting_stage("sort_plugins")
-        result = SortResult(**worker.call(
-            "sort", plugin_names=plugin_names, sortable=sortable,
-            paths=[str(view.data / Path(path).name) for path in plugin_paths],
-            locked_positions=locked_positions, refresh_only=refresh_only,
-            enabled_set=sorted(enabled_set)))
+        try:
+            payload = worker.call(
+                "sort", plugin_names=plugin_names, sortable=sortable,
+                paths=[str(view.data / Path(path).name) for path in plugin_paths],
+                locked_positions=locked_positions, refresh_only=refresh_only,
+                enabled_set=sorted(enabled_set))
+        except RuntimeError:
+            if cancelled is None or not cancelled():
+                view.check_sources()
+            raise
         view.check_sources()
+        result = SortResult(**payload)
         result.warnings[:0] = warnings
         _log(f"LOOT complete. {result.moved_count} plugin(s) changed position.")
         return result

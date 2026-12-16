@@ -51,7 +51,7 @@ class ModListTab(QWidget):
         column.addWidget(self._footer())
         layout.addLayout(column, 1)
         self.view.selectionModel().selectionChanged.connect(
-            lambda *_: window._on_mod_selection_changed(self.view))
+            lambda *_: window._queue_mod_selection_changed(self.view))
         self.view.installEventFilter(self)
         self.view.viewport().installEventFilter(self)
         self._position = None

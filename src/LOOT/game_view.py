@@ -265,7 +265,8 @@ class GameView:
                 raise ValueError(f"File conflicts with a directory in the LOOT view: {relative}")
             previous.unlink(missing_ok=True)
         if not source.is_file():
-            raise FileNotFoundError(f"LOOT source is no longer available: {source}")
+            raise LootSourceChangedError(
+                f"LOOT source changed during sorting: {source.name}. Run LOOT again.")
         dest = self._directory(posixpath.dirname(relative)) / Path(relative).name
         dest.symlink_to(source.absolute())
         self._paths[key] = dest
@@ -283,7 +284,11 @@ class GameView:
 
     def track_source(self, source: Path) -> None:
         if source not in self._source_state:
-            self._source_state[source] = self._signature(source)
+            try:
+                self._source_state[source] = self._signature(source)
+            except FileNotFoundError as exc:
+                raise LootSourceChangedError(
+                    f"LOOT source changed during sorting: {source.name}. Run LOOT again.") from exc
 
     @staticmethod
     def _signature(path: Path) -> tuple:
