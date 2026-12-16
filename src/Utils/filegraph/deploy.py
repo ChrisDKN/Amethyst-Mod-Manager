@@ -8,6 +8,7 @@ gets an actionable error instead of silently deploying stale state.
 
 from __future__ import annotations
 
+import os
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -175,6 +176,17 @@ def entry_relative_to(
     destination = target_root + "/" + entry.destination.lstrip("/")
     root_string = str(root).rstrip("/")
     prefix = root_string + "/"
+    if not destination.startswith(prefix) and entry.target.startswith("custom:"):
+        # custom: targets are catalogued resolved, but callers pass the
+        # handler's path, which may reach the same folder through a symlink
+        # (e.g. a Proton prefix under ~/.steam/steam). Compare against the
+        # resolved root too, cached alongside the target roots.
+        key = "\0realpath:" + root_string
+        resolved = roots.get(key)
+        if resolved is None:
+            resolved = os.path.realpath(root_string or "/").rstrip("/")
+            roots[key] = resolved
+        prefix = resolved + "/"
     if not destination.startswith(prefix):
         return None
     relative = destination[len(prefix):]
