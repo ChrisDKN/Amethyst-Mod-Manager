@@ -87,6 +87,23 @@ def find_ttw_installer(game: "BaseGame") -> Path | None:
     return p if p.is_file() else None
 
 
+def mpi_startup_error(exe: Path) -> str | None:
+    import subprocess
+
+    try:
+        result = subprocess.run(
+            [str(exe), "install", "--help"], cwd=exe.parent,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, errors="replace", timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return str(exc)
+    if result.returncode:
+        detail = result.stdout.strip()
+        return f"MPI installer exited with code {result.returncode}.\n{detail}".rstrip()
+    return None
+
+
 class ManualInstallerDownloadRequired(RuntimeError):
     pass
 

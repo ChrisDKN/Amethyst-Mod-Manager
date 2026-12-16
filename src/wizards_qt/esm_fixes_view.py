@@ -477,7 +477,7 @@ class ESMFixesView(WizardViewBase):
         import subprocess
         from Utils.bethesda.esm_fixes import register_output
         from Utils.bethesda.ttw import (
-            fnv_required_esms, missing_vanilla_esms, restore_to_vanilla,
+            fnv_required_esms, missing_vanilla_esms, mpi_startup_error, restore_to_vanilla,
         )
         game = self._game
         exe = self._exe
@@ -491,6 +491,15 @@ class ESMFixesView(WizardViewBase):
         def _rlog(m):
             self._log(f"ESM Fixes Wizard: {m}")
             safe_emit(self._run_log_sig, str(m))
+
+        error = mpi_startup_error(exe)
+        if error is not None:
+            _rlog(f"MPI installer startup failed: {error}")
+            safe_emit(self._run_status_sig2, self.tr(
+                "The MPI installer could not start. Check the log below. If it reports "
+                "a missing GLIBC version, install a compatible MPI installer build and retry."), RED)
+            safe_emit(self._run_done_sig)
+            return
 
         safe_emit(self._run_status_sig2,
                   self.tr("Restoring game to vanilla…"), "")
