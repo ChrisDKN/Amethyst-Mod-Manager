@@ -81,6 +81,10 @@ class Darktide(BaseGame):
         return ["launcher/Launcher.exe"]
 
     @property
+    def install_required_paths(self) -> tuple[str, ...]:
+        return (self.exe_name,)
+
+    @property
     def steam_id(self) -> str:
         return "1361210"
 
