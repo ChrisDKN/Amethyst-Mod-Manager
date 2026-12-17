@@ -1769,7 +1769,6 @@ def spawn_process_watched(cmd: list, *, env: "dict | None" = None,
         # that explanation is what the failure popup should show instead of a
         # bare exit code.
         tail = None
-        report_tail = None
         if errfile is not None:
             try:
                 errfile.seek(0, os.SEEK_END)
@@ -1778,8 +1777,6 @@ def spawn_process_watched(cmd: list, *, env: "dict | None" = None,
                 errfile.seek(offset)
                 captured = errfile.read(4096).decode(errors="replace")
                 tail = captured.strip()
-                # Redaction needs the start of the line to recognize secret fields.
-                report_tail = captured.partition("\n")[2].strip() if offset else tail
             except Exception:
                 pass
             finally:
@@ -1787,7 +1784,7 @@ def spawn_process_watched(cmd: list, *, env: "dict | None" = None,
                     errfile.close()
                 except Exception:
                     pass
-        launch_report.mark_exit(rep, started, rc, label, stderr_tail=tail, diagnostic_tail=report_tail)
+        launch_report.mark_exit(rep, started, rc, label, stderr_tail=tail)
         elapsed = time.monotonic() - started
         if rc == 0 and elapsed > launch_report.EARLY_EXIT_SECONDS:
             log_fn(f"{label}: exited cleanly (rc=0)")

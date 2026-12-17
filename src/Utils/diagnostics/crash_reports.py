@@ -94,7 +94,6 @@ _nif_viewports: dict[int, dict] = {}
 
 
 class Failure(Enum):
-    GAME_LAUNCH = "Game launch failed"
     WIZARD_LAUNCH = "Wizard tool launch failed"
     DEPLOY = "Deployment failed"
     DEPLOY_RECOVERY = "Deployment needs recovery"
@@ -368,8 +367,7 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
         for key, value in (("workflow", workflow), ("stage", stage), ("step", step)):
             if _CODE.fullmatch(value):
                 tags[key] = value
-                if ((kind is Failure.GAME_LAUNCH and key in ("stage", "step"))
-                        or (kind is Failure.COLLECTION_INSTALL and key == "stage")):
+                if kind is Failure.COLLECTION_INSTALL and key == "stage":
                     fingerprint.append(f"{key}:{value}")
         event = {
             "level": "error",
@@ -386,16 +384,9 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
                 value = context.get(field, "")
                 if isinstance(value, str) and _TAG_ID.fullmatch(value):
                     tags[key] = value
-        elif kind in (Failure.GAME_LAUNCH, Failure.WIZARD_LAUNCH) and launch:
-            if kind is Failure.GAME_LAUNCH:
-                launch = {**launch, "route": tags.get("stage"), "failure_step": tags.get("step"),
-                          "exit_status": status, "error_code": tags.get("error")}
-                if error is not None and _CODE.fullmatch(type(error).__name__):
-                    launch["exception_type"] = type(error).__name__
+        elif kind is Failure.WIZARD_LAUNCH and launch:
             context = _operation_context(_LAUNCH_CONTEXT, launch)
             event["contexts"] = {_LAUNCH_CONTEXT: context}
-            if kind is Failure.GAME_LAUNCH:
-                game_context = context
         elif kind is Failure.PLUGIN_CLOSE and plugin:
             context = {}
             plugin_id = plugin.get("id", "")
@@ -772,7 +763,7 @@ def _drain_pending(directory: Path, dsn: str, session: str, *,
             continue
 
         if (timestamp < cutoff or not exception
-                or (isinstance(tags, dict) and tags.get("operation") == "nexus_server")):
+                or (isinstance(tags, dict) and tags.get("operation") in {"game_launch", "nexus_server"})):
             path.unlink(missing_ok=True)
         elif dsn and attempted < _REPORTS_PER_LAUNCH:
             if client is None:

@@ -13837,9 +13837,6 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 target = exe_launch.launch_shell_script
             else:
                 target = exe_launch.launch_exe_via_proton
-            workflow = ("play_framework" if exe_launch.is_framework_launch_exe(game, exe_path.name)
-                        else "play_executable")
-
             def _launch_exe():
                 # Physical deploys materialise the loader in the game root;
                 # VFS deploys intentionally do not. In the latter case retain
@@ -13868,7 +13865,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     with game_process.bind(session), capture(
                             game, log_executable, label=label,
                             log_fn=self._play_log) as log:
-                        with launch_report.report(_failed, game=game, workflow=workflow) as rep:
+                        with launch_report.report(_failed, log_fn=self._append_log) as rep:
                             session.attach_launch_report(rep)
                             try:
                                 if together_choice:
@@ -13966,7 +13963,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 from Utils.executables.logs import capture
                 with game_process.bind(session), capture(
                         game, label=game.name, log_fn=self._play_log) as log:
-                    with launch_report.report(_failed, game=game, workflow="play_game") as rep:
+                    with launch_report.report(_failed, log_fn=self._append_log) as rep:
                         session.attach_launch_report(rep)
                         try:
                             exe_launch.launch_game(game, log_fn=log)
@@ -14020,7 +14017,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
         def run():
             with game_process.bind(session), launch_report.report(
-                    failed, game=game, workflow="play_nvforever") as report:
+                    failed, log_fn=self._append_log) as report:
                 session.attach_launch_report(report)
                 report.set_route("native")
                 try:
