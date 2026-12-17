@@ -23615,6 +23615,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
             view.on_move = lambda paths: self._archive_actions.move(paths, view=view)
             view.on_toggle_hidden = self._on_downloads_toggle_hidden
             view.on_remove = lambda paths: self._archive_actions.remove(paths, view=view)
+            view.on_open_file = self._open_disk_path
+            view.on_open_folder = lambda folder: self._open_folder_path(
+                folder, self.tr("File location"))
             view.on_inspect = self._open_download_archive_tab
             view.on_nexus_page = self._on_downloads_nexus_page
             view.on_cancel_download = self._cancel_download

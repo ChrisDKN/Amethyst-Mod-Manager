@@ -49,6 +49,8 @@ class DownloadsView(QWidget):
         self.on_move = None
         self.on_toggle_hidden = None
         self.on_remove = None
+        self.on_open_file = None
+        self.on_open_folder = None
         self.on_inspect = None
         self.on_nexus_page = None
         self.archive_drop_target = None
@@ -193,17 +195,25 @@ class DownloadsView(QWidget):
             if callback is not None:
                 action.triggered.connect(lambda _checked=False, cb=callback, values=args: cb(*values))
         menu.addSeparator()
-        for label, callback in ((self.tr("Inspect archive"), self.on_inspect),
-                                (self.tr("Go to Nexus page"), self.on_nexus_page)):
-            action = menu.addAction(label)
-            action.setEnabled(callback is not None)
-            if callback is not None:
-                action.triggered.connect(lambda _checked=False, cb=callback: cb(path))
+        self._add_file_actions(menu, path)
         from gui_qt.runtime.plugin_menus import add_plugin_actions, menu_item
         add_plugin_actions(menu, self, "downloads", menu_item("file", entry.path.name, path),
                            [menu_item("file", Path(p).name, p) for p in paths])
         menu.exec(self._tree.viewport().mapToGlobal(pos))
         menu.deleteLater()
+
+    def _add_file_actions(self, menu, path):
+        for label, callback, target in (
+                (self.tr("Open"), self.on_open_file, path),
+                (self.tr("Open file location"), self.on_open_folder,
+                 str(Path(path).parent)),
+                (self.tr("Inspect archive"), self.on_inspect, path),
+                (self.tr("Go to Nexus page"), self.on_nexus_page, path)):
+            action = menu.addAction(label)
+            action.setEnabled(callback is not None)
+            if callback is not None:
+                action.triggered.connect(
+                    lambda _checked=False, cb=callback, value=target: cb(value))
 
     def eventFilter(self, obj, event):
         from PySide6.QtCore import QEvent
