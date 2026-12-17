@@ -59,7 +59,7 @@ class BodySlideLinuxView(WizardViewBase):
         self._inst_done_sig.connect(self._guard(self._on_install_done))
 
         self._stack.addWidget(self._build_install_page())
-        self._stack.addWidget(self._build_bs_deploy_page())
+        self._stack.addWidget(self._build_bs_deploy_page(tool))
         self._stack.addWidget(self._build_run_page(
             self.tr("Step 3: Run {0}").format(self._name)))
         self._goto_step(_PG_INSTALL)
@@ -229,7 +229,7 @@ class BodySlideLinuxView(WizardViewBase):
             self._inst_next_btn.setEnabled(is_installed())
 
     # ---- step 2: deploy -----------------------------------------------------------
-    def _build_bs_deploy_page(self) -> QWidget:
+    def _build_bs_deploy_page(self, tool: str) -> QWidget:
         page, lay = self._step_page(self.tr("Step 2: Deploy Modlist"))
         self._make_note(lay, self.tr(
             "{0} reads its sliders and shapes from the deployed Data folder, "
@@ -243,13 +243,14 @@ class BodySlideLinuxView(WizardViewBase):
             load_wayland_enabled, save_wayland_enabled)
         self._wayland_chk = QCheckBox(self.tr(
             "Launch with the Wayland backend (GDK_BACKEND=wayland)"))
-        self._wayland_chk.setChecked(load_wayland_enabled())
-        self._wayland_chk.toggled.connect(save_wayland_enabled)
+        self._wayland_chk.setChecked(load_wayland_enabled(tool=tool))
+        self._wayland_chk.toggled.connect(
+            lambda enabled: save_wayland_enabled(enabled, tool=tool))
         lay.addWidget(self._wayland_chk)
         self._make_note(lay, self.tr(
-            "Only turn this on when the tool stays on \"loading\" under "
-            "Wayland. The GTK build normally picks the right backend itself, "
-            "and forcing the wrong one can leave it with no window at all."))
+            "When unchecked, the launcher uses your GDK_BACKEND setting or "
+            "defaults to X11 (XWayland on Wayland desktops). Try this option "
+            "if the preview gets stuck loading under Wayland."))
 
         self._deploy_status = self._make_status(lay)
         lay.addStretch(1)

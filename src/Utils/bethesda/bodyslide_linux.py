@@ -115,26 +115,39 @@ def installed_version() -> str | None:
     return tag or None
 
 
-def _wayland_flag_path() -> Path:
+def _wayland_flag_path(tool: str) -> Path:
+    name = {"bodyslide": "wayland", "outfitstudio": "outfitstudio-wayland"}[tool]
+    return tools_dir() / name
+
+
+def _legacy_wayland_flag_path() -> Path:
     return tools_dir() / "BodySlide-Linux" / "wayland"
 
 
-def load_wayland_enabled() -> bool:
-    """Whether the user asked the shared build to launch on Wayland."""
+def load_wayland_enabled(*, tool: str = "bodyslide") -> bool:
+    path = _wayland_flag_path(tool)
     try:
-        return _wayland_flag_path().is_file()
+        if tool == "bodyslide":
+            legacy = _legacy_wayland_flag_path()
+            if legacy.is_file():
+                try:
+                    legacy.replace(path)
+                except OSError:
+                    return path.is_file() or legacy.is_file()
+        return path.is_file()
     except OSError:
         return False
 
 
-def save_wayland_enabled(enabled: bool) -> None:
-    """Persist the user's GDK backend choice for the shared build."""
-    path = _wayland_flag_path()
+def save_wayland_enabled(enabled: bool, *, tool: str = "bodyslide") -> None:
+    path = _wayland_flag_path(tool)
     try:
         if enabled:
             write_atomic_text(path, "1")
-        elif path.is_file():
-            path.unlink()
+        else:
+            if tool == "bodyslide":
+                _legacy_wayland_flag_path().unlink(missing_ok=True)
+            path.unlink(missing_ok=True)
     except OSError:
         pass
 
@@ -312,9 +325,8 @@ def build_env(game: "BaseGame", profile: str, output_dir: Path, *,
     doesn't hand the child our bundled loader/GTK paths (see
     Utils/environment/appimage.py).
 
-    ``wayland`` asks GDK to use the Wayland backend. It is opt-in because the
-    GTK build renders on X11 for plenty of setups; the wizard exposes the
-    choice as a checkbox and None means "use the saved choice".
+    ``wayland`` opts into the Wayland backend. None uses the saved BodySlide
+    choice. The wizards pass their own checkbox state explicitly.
     """
     from Utils.environment.xdg import host_env
 
