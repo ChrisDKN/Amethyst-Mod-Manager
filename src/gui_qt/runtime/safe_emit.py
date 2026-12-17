@@ -12,12 +12,25 @@ would update no longer exists.
 
 from __future__ import annotations
 
+from threading import Event
+
+_stopping = Event()
+
+
+def stop_signal_delivery() -> None:
+    _stopping.set()
+
 
 def safe_emit(sig, *args) -> None:
     """Emit *sig* with *args*, dropping the emit if the owning QObject has
     already been deleted. Use for every emit that can fire after the view
     might have closed (worker threads, picker callbacks)."""
+    if _stopping.is_set():
+        return
     try:
         sig.emit(*args)
     except RuntimeError:
         pass
+    except TypeError:
+        if not _stopping.is_set():
+            raise

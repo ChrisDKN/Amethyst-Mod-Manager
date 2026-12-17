@@ -13837,6 +13837,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 target = exe_launch.launch_shell_script
             else:
                 target = exe_launch.launch_exe_via_proton
+
             def _launch_exe():
                 # Physical deploys materialise the loader in the game root;
                 # VFS deploys intentionally do not. In the latter case retain
@@ -20385,6 +20386,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
         meta_started = False
         if entries and staging is not None:
             import threading
+            from gui_qt.runtime.safe_emit import safe_emit
+            meta_ready = self._modlist_meta_ready
             if context_changed:
                 self._set_filegraph_loading(True)
             ignored = self._ignored_missing_reqs
@@ -20431,7 +20434,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     # substantially larger than the actual model update.
                     startup_meta_timings[meta_gen] = (
                         startup_meta, _startup_time.perf_counter())
-                self._modlist_meta_ready.emit(meta_gen, payload)
+                safe_emit(meta_ready, meta_gen, payload)
 
             self._conflicts_after_meta = (
                 meta_gen, rescan_index, startup_timing)
@@ -24879,6 +24882,8 @@ def run(startup_timing=None) -> int:
     phase_started = _startup_time.perf_counter()
     reporting_breadcrumb("application", "create_qt_application")
     app = QApplication(sys.argv)
+    from gui_qt.runtime.safe_emit import stop_signal_delivery
+    app.aboutToQuit.connect(stop_signal_delivery)
     if startup_timing is not None:
         startup_timing.record(
             "Construct QApplication", phase_started=phase_started,
