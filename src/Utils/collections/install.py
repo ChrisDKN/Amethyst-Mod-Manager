@@ -49,6 +49,7 @@ from Utils.downloads.resources import InstallResources
 from Utils.downloads.scheduler import order_by_size, run_pipelined, take_admitted
 from Utils.downloads.speed import RollingDownloadSpeed
 from Utils.archives.budget import ExtractionMemoryBudget, probe_archive
+from Utils.filegraph.models import is_filegraph_lock_contention
 from Utils.fs.clone import clone_tree_hardlinked
 from Utils.mods.install import (
     install_collection_archive, FOMOD_DEFERRED, BAIN_DEFERRED,
@@ -503,10 +504,11 @@ def run_collection_install(
     log = reporting_log(cb.on_log)
     from Utils.collections.options import CollectionInstallReport, BUNDLE_PENDING
     report = CollectionInstallReport(failed_stages=list(preinstall_failures or []))
-    failure_stages = ["preinstall"] if preinstall_failures else []
+    reportable_stages = ["preinstall"] if preinstall_failures else []
 
-    def record_failure(stage, message):
-        failure_stages.append(stage)
+    def record_failure(stage, message, *, error=None):
+        if not is_filegraph_lock_contention(error):
+            reportable_stages.append(stage)
         report.failed_stages.append(message)
         record_reporting_warning(f"Collection {stage} failed: {message}")
 
@@ -603,7 +605,7 @@ def run_collection_install(
     total += len(provider_order)
     report.failed_stages.extend(provider_failures)
     if provider_failures:
-        failure_stages.append("provider_mods")
+        reportable_stages.append("provider_mods")
     for _position, name in preinstalled_order or []:
         _track_collection_mod(name)
 
@@ -2109,7 +2111,7 @@ def run_collection_install(
             report.failed_stages.append(f"Collection setup: {exc}")
             log(f"Collection install: Step 3b failed: {exc}")
         if len(report.failed_stages) > failed_before_setup:
-            failure_stages.append("collection_setup")
+            reportable_stages.append("collection_setup")
     if _shared_collection_archive_root is not None:
         try:
             import shutil as _shared_archive_shutil
@@ -2177,7 +2179,7 @@ def run_collection_install(
             _rescan_staged_subset(
                 _catalog_folders, "installed/bundled mod folder(s)")
         except Exception as exc:
-            record_failure("filegraph_catalog", f"Filegraph catalog: {exc}")
+            record_failure("filegraph_catalog", f"Filegraph catalog: {exc}", error=exc)
             log(f"Collection install: could not update the Filegraph catalog ({exc}) "
                 "- run Refresh if bundled content does not deploy")
 
@@ -2192,7 +2194,7 @@ def run_collection_install(
             _library.open_profile(profile_dir).reconcile(
                 operation_hint={"kind": "collection_install"})
         except Exception as exc:
-            record_failure("filegraph_reconcile", f"Filegraph reconciliation: {exc}")
+            record_failure("filegraph_reconcile", f"Filegraph reconciliation: {exc}", error=exc)
             log(f"Collection install: Filegraph reconcile before LOOT failed: {exc}")
 
     # Step 4: write plugins.txt / loadorder.txt from collection.json (or the
@@ -2211,7 +2213,7 @@ def run_collection_install(
             preserve_existing=bool((update_context or {}).get("preserve_plugins")),
             baseline=(update_context or {}).get("plugin_baseline"))
         if len(report.failed_stages) > failed_before_plugins:
-            failure_stages.append("plugin_setup")
+            reportable_stages.append("plugin_setup")
         # Also covers manifests with no plugins array: a collection install
         # must not leave a freshly-created/cloned profile with a stale native
         # block simply because there was no authored plugin order to write.
@@ -2416,7 +2418,7 @@ def run_collection_install(
                   else "complete" if report.ready else "incomplete")
         ownership.finish(status, report=report.to_dict())
 
-    if report.verified and report.has_failures and not _col_stop.is_set():
+    if report.verified and (report.missing_required or reportable_stages) and not _col_stop.is_set():
         from Utils.collections.installed import collection_diagnostics
         missing = bool(report.missing_required)
         mode = "append" if _is_append_run else "install"
@@ -2429,7 +2431,7 @@ def run_collection_install(
         report_failure(Failure.COLLECTION_INSTALL, component=built_in_component(game, "Games"),
                        reason="required_files_missing" if missing else "finalization_failed",
                        workflow="collection_install",
-                       stage="verify_required_files" if missing else next(iter(failure_stages), ""),
+                       stage="verify_required_files" if missing else reportable_stages[0],
                        collection=context)
 
     # Terminal handling
