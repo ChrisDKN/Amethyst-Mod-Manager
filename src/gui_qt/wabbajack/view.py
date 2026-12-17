@@ -106,6 +106,7 @@ class WabbajackView(QWidget):
         self._can_install = can_install or (lambda: True)
         self._entries = []
         self._installed = []
+        self._installed_root = None
         self._entry = None
         self._info = None
         self._package = None
@@ -644,13 +645,23 @@ class WabbajackView(QWidget):
 
     def _refresh_installed(self):
         from Utils.wabbajack.store import installations
-        self._installed = installations(Path(self._game.get_profile_root()),
-                                        self._diagnostic_log) if self._game else []
+        root = Path(self._game.get_profile_root()) if self._game else None
+        if root != self._installed_root:
+            self._installed = []
+            self._installed_root = root
+        try:
+            self._installed = installations(root, self._diagnostic_log) if root is not None else []
+        except OSError as exc:
+            self._log(f"Wabbajack warning: could not read installed modlists: {exc}")
+            return False
+        return True
 
     def refresh_installed(self):
         if self._busy:
             return
-        self._refresh_installed()
+        if not self._refresh_installed():
+            self._status.setText(self.tr("Could not read installed modlists. Check the storage drive and try again."))
+            return
         self._render()
         if self._info and not any(info["directory"] == self._info["directory"]
                                   for info in self._installed):
