@@ -1646,10 +1646,17 @@ def restore_data_core(
                 try:
                     from Utils.filegraph.deploy import (
                         deployed_entries_for, entry_relative_to)
+                    # Older deployments could move the mod directory symlink into core_dir.
+                    original_target = (
+                        f"custom:{core_dir.resolve()}" if core_dir.is_symlink() else None)
                     _catalog_target_roots: dict[str, str] = {}
                     for _entry in deployed_entries_for(game, profile_dir):
                         _relative = entry_relative_to(
                             game, _entry, deploy_dir, _catalog_target_roots)
+                        legacy_match = _relative is None and _entry.target == original_target
+                        if legacy_match:
+                            _relative = entry_relative_to(
+                                game, _entry, core_dir, _catalog_target_roots)
                         if _relative is None:
                             continue
                         _relative_lower = _relative.lower()
@@ -1657,10 +1664,11 @@ def restore_data_core(
                             catalog_root_lower.add(_relative_lower)
                         else:
                             catalog_lower.add(_relative_lower)
-                            catalog_sources[_relative_lower] = (
-                                _entry.mod_name,
-                                _entry.source_rel,
-                            )
+                            source = (_entry.mod_name, _entry.source_rel)
+                            if legacy_match:
+                                catalog_sources.setdefault(_relative_lower, source)
+                            else:
+                                catalog_sources[_relative_lower] = source
                 except Exception as _catalog_error:
                     _log(f"  WARN: could not load deployed catalog state: "
                          f"{_catalog_error}")

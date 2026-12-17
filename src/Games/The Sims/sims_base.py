@@ -6,6 +6,8 @@ from Games.base_game import BaseGame
 from Utils.config_paths import get_profiles_dir
 from Utils.deployment import (
     LinkMode,
+    RestoreIncompleteError,
+    _default_core,
     cleanup_custom_deploy_dirs,
     deploy_core,
     deploy_custom_rules,
@@ -57,10 +59,30 @@ class SimsBase(BaseGame):
     def get_game_path(self) -> Path | None:
         return self._game_path
 
-    def get_mod_data_path(self) -> Path | None:
+    def _configured_mod_data_path(self) -> Path | None:
         if self._prefix_path is None:
             return None
         return self._prefix_path / self.mods_subpath
+
+    def get_mod_data_path(self) -> Path | None:
+        mods_dir = self._configured_mod_data_path()
+        if mods_dir is not None and mods_dir.is_symlink():
+            return mods_dir.resolve()
+        return mods_dir
+
+    def _mod_deployment_paths(self) -> tuple[Path, Path, Path]:
+        configured_dir = self._configured_mod_data_path()
+        mods_dir = self.get_mod_data_path()
+        if configured_dir is None or mods_dir is None:
+            raise RuntimeError("Prefix path is not configured.")
+        core_dir = _default_core(configured_dir)
+        if mods_dir != configured_dir:
+            if configured_dir.parent.resolve().is_relative_to(mods_dir):
+                raise RuntimeError(
+                    f"The mod directory symlink at {configured_dir} points to a parent directory.")
+            if not core_dir.is_dir():
+                core_dir = _default_core(mods_dir)
+        return configured_dir, mods_dir, core_dir
 
     def get_mod_staging_path(self) -> Path:
         if self._staging_path is not None:
@@ -68,7 +90,11 @@ class SimsBase(BaseGame):
         return _PROFILES_DIR / self.name / "mods"
 
     def get_hardlink_deploy_targets(self) -> list[tuple[str, Path | None]]:
-        return [("Proton prefix", self._prefix_path)]
+        targets = [("Proton prefix", self._prefix_path)]
+        mods_dir = self.get_mod_data_path()
+        if mods_dir != self._configured_mod_data_path():
+            targets.append(("Mod directory", mods_dir))
+        return targets
 
     def set_staging_path(self, path: Path | str | None) -> None:
         self._staging_path = Path(path) if path else None
@@ -102,16 +128,13 @@ class SimsBase(BaseGame):
     def deploy(self, log_fn=None, mode: LinkMode = LinkMode.HARDLINK,
                profile: str = "default", progress_fn=None) -> None:
         _log = log_fn or (lambda _: None)
-        if self._prefix_path is None:
-            raise RuntimeError("Prefix path is not configured.")
-
-        mods_dir = self.get_mod_data_path()
+        configured_dir, mods_dir, core_dir = self._mod_deployment_paths()
         filemap = self.get_effective_filemap_path()
         staging = self.get_effective_mod_staging_path()
 
         from Utils.filegraph.deploy import require_active
         require_active()
-        self.prepare_mod_directory(mods_dir, _log)
+        self.prepare_mod_directory(configured_dir, _log)
 
         profile_dir = self.get_profile_root() / "profiles" / profile
         per_mod_strip = load_per_mod_strip_prefixes(profile_dir)
@@ -134,9 +157,9 @@ class SimsBase(BaseGame):
                 prefix_root=self._prefix_path,
             )
 
-        core_name = mods_dir.name + "_Core"
+        core_name = core_dir.name
         _log(f"Step 1: Moving {mods_dir.name}/ → {core_name}/ ...")
-        move_to_core(mods_dir, log_fn=_log)
+        move_to_core(mods_dir, core_dir=core_dir, log_fn=_log)
 
         _log(f"Step 2: Transferring mod files into {mods_dir.name}/ ({mode.name}) ...")
         linked_mod, placed = deploy_filemap(
@@ -148,20 +171,22 @@ class SimsBase(BaseGame):
             log_fn=_log,
             progress_fn=progress_fn,
             exclude=custom_exclude or None,
-            core_dir=mods_dir.parent / core_name,
+            core_dir=core_dir,
         )
 
         _log(f"Step 3: Filling gaps with existing files from {core_name}/ ...")
-        linked_core = deploy_core(mods_dir, placed, mode=mode, log_fn=_log)
+        linked_core = deploy_core(mods_dir, placed, core_dir=core_dir, mode=mode, log_fn=_log)
         _log(f"Deploy complete. {linked_mod} mod + {linked_core} existing "
              f"= {linked_mod + linked_core} total file(s) in {mods_dir.name}/.")
 
     def restore(self, log_fn=None, progress_fn=None) -> None:
         _log = log_fn or (lambda _: None)
-        if self._prefix_path is None:
-            raise RuntimeError("Prefix path is not configured.")
-
-        mods_dir = self.get_mod_data_path()
+        configured_dir, mods_dir, core_dir = self._mod_deployment_paths()
+        if not core_dir.is_dir() and (
+            core_dir.is_symlink() or (mods_dir != configured_dir and not mods_dir.is_dir())
+        ):
+            raise RestoreIncompleteError(
+                f"The linked mod folder or its backup is unavailable for {configured_dir}.")
         profile_dir = self._active_profile_dir
         entries = read_modlist(profile_dir / "modlist.txt") if profile_dir else []
         cleanup_custom_deploy_dirs(profile_dir, entries, log_fn=_log, game=self)
@@ -177,7 +202,7 @@ class SimsBase(BaseGame):
 
         _log(f"Restore: clearing {mods_dir.name}/ and restoring existing files ...")
         restored = restore_data_core(
-            mods_dir, overwrite_dir=self.get_effective_overwrite_path(),
+            mods_dir, core_dir=core_dir, overwrite_dir=self.get_effective_overwrite_path(),
             log_fn=_log, game=self, profile_dir=profile_dir,
         )
         _log(f"Restore complete. Restored {restored} file(s).")

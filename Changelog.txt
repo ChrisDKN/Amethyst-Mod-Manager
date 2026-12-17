@@ -17,6 +17,7 @@
 - Fixed mod context menus failing when a mod has malformed provider metadata.
 - Fixed LOOT showing a generic sort failure when files change during sorting. Amethyst now asks you to run LOOT again.
 - Fixed Sentry reporting temporary Filegraph lock contention as an application error.
+- Fixed Restore sending edited mod files to overwrite when the mod folder is reached through a symlink, including relocated Sims Mods folders.
 
 ---
 
