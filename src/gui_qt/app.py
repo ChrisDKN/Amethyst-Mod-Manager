@@ -23988,7 +23988,26 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
         # Nexus username at the far right; hover shows API rate-limit usage.
         from gui_qt.nexus.footer import NexusFooterLabel
-        self._nexus_footer = NexusFooterLabel(lambda: getattr(self, "_nexus_api", None))
+        def _footer_login():
+            conn = getattr(self, "_nexus_connection", None)
+            if conn is None or getattr(conn, "restoring", False):
+                return
+            # A login already waiting on the browser (e.g. its tab was closed):
+            # re-open that page instead of reporting "already in progress".
+            if conn.login_running and conn.reopen_login_page():
+                return
+            conn.login()
+
+        def _footer_login_pending():
+            conn = getattr(self, "_nexus_connection", None)
+            return conn is not None and conn.login_running
+
+        self._nexus_footer = NexusFooterLabel(lambda: getattr(self, "_nexus_api", None),
+                                              on_click=_footer_login,
+                                              is_login_pending=_footer_login_pending)
+        conn = getattr(self, "_nexus_connection", None)
+        if conn is not None:
+            conn.status_changed.connect(self._nexus_footer._refresh)
         h.addWidget(self._nexus_footer)
 
         self._log_open_widgets = [self._errors_lbl, self._warnings_lbl,
