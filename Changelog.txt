@@ -1,4 +1,6 @@
 - v2.6.6
+## Additions
+- Added a keyboard-accessible Nexus Mods sign-in shortcut to the footer. Activate it again while waiting for browser approval to reopen the sign-in page. (#915)
 ## Bug Fixes
 - Fixed Move Selected and Remove Selected in the Downloads view.
 - Fixed a crash when the Filegraph conflict refresh returns an empty result.

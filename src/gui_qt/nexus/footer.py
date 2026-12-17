@@ -16,7 +16,7 @@ put above the label while hovering.
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer, QPoint
-from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QLabel, QPushButton, QSizePolicy, QWidget
 
 from gui_qt.appearance.theme import active_palette, _c
 
@@ -24,9 +24,9 @@ from gui_qt.appearance.theme import active_palette, _c
 class _HoverPopup(QLabel):
     """A small frameless info window - white text, blue border, above the label."""
 
-    def __init__(self, accent: str):
+    def __init__(self, anchor: QWidget, accent: str):
         # Qt.ToolTip = frameless, floats above, never takes focus / activation.
-        super().__init__(None, Qt.ToolTip | Qt.FramelessWindowHint)
+        super().__init__(anchor, Qt.ToolTip | Qt.FramelessWindowHint)
         p = active_palette()
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
         self.setStyleSheet(
@@ -34,7 +34,7 @@ class _HoverPopup(QLabel):
             f" border: 1px solid {accent}; border-radius: 4px;"
             f" padding: 6px 9px; font-size: 13px; }}")
 
-    def show_above(self, anchor: QLabel) -> None:
+    def show_above(self, anchor: QWidget) -> None:
         """Position the popup so its bottom edge sits just above *anchor*'s top,
         roughly centred on the anchor, then show it - clamped to stay within the
         application window (so a corner-anchored label doesn't push it off-screen).
@@ -58,22 +58,13 @@ class _HoverPopup(QLabel):
         self.show()
 
 
-class NexusFooterLabel(QLabel):
-    """Username label with a rate-limit hover popup.
+class NexusFooterLabel(QPushButton):
+    """Nexus sign-in shortcut and account status with a rate-limit hover popup."""
 
-    *get_api* is a zero-arg callable returning the current NexusAPI (or None);
-    the label re-reads it each tick so it lights up once the API is created /
-    validated after startup.
-    """
-
-    def __init__(self, get_api, parent=None, on_click=None, is_login_pending=None):
+    def __init__(self, connection, parent=None):
         super().__init__(parent)
-        self._get_api = get_api
-        # While logged out the label acts as a login button: *on_click* starts
-        # (or re-opens) the Nexus SSO login; *is_login_pending* is a zero-arg
-        # callable that is True while a login is waiting for the browser.
-        self._on_click = on_click
-        self._is_login_pending = is_login_pending
+        self._connection = connection
+        self._login_action = None
         self._username: str | None = None
         p = active_palette()
         # Theme foreground (dark on light, near-white on dark) so the pill text
@@ -85,9 +76,12 @@ class NexusFooterLabel(QLabel):
         self._tip_text = ""
         self._popup: _HoverPopup | None = None
         self.setObjectName("NexusFooterLabel")
-        self.setAlignment(Qt.AlignCenter)
-        self.setMouseTracking(True)
-        self._apply_style(self._col_main)
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        self.setAutoDefault(False)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.clicked.connect(self._activate_login)
+        connection.api_changed.connect(self._refresh)
+        connection.status_changed.connect(self._refresh)
         self._refresh()
         # Poll cached state every 10s (no network) - matches the Tk cadence.
         self._timer = QTimer(self)
@@ -98,18 +92,25 @@ class NexusFooterLabel(QLabel):
     def _apply_style(self, text_color: str) -> None:
         """White (or warn/err) text inside a rounded blue-bordered pill."""
         self.setStyleSheet(
-            f"QLabel#NexusFooterLabel {{ color: {text_color};"
+            f"QPushButton#NexusFooterLabel {{ color: {text_color}; background: transparent;"
             f" border: 1px solid {self._accent}; border-radius: 4px;"
-            f" padding: 2px 8px; }}")
+            f" padding: 2px 8px; }}"
+            f" QPushButton#NexusFooterLabel:focus {{ border: 2px solid {text_color};"
+            f" padding: 1px 7px; }}")
 
     # ---- hover popup ------------------------------------------------------
     def enterEvent(self, event):
+        self._show_tip()
+        super().enterEvent(event)
+
+    def _show_tip(self):
         if self._tip_text:
             if self._popup is None:
-                self._popup = _HoverPopup(self._accent)
+                self._popup = _HoverPopup(self, self._accent)
             self._popup.setText(self._tip_text)
             self._popup.show_above(self)
-        super().enterEvent(event)
+        elif self._popup is not None:
+            self._popup.hide()
 
     def leaveEvent(self, event):
         if self._popup is not None:
@@ -122,24 +123,9 @@ class NexusFooterLabel(QLabel):
             self._popup.hide()
         super().hideEvent(event)
 
-    def mousePressEvent(self, event):
-        if (event.button() == Qt.LeftButton and self._on_click is not None
-                and not self._username and self._get_api_safe() is None):
-            self._on_click()
-            return
-        super().mousePressEvent(event)
-
-    def _get_api_safe(self):
-        try:
-            return self._get_api()
-        except Exception:
-            return None
-
-    def _login_pending(self) -> bool:
-        try:
-            return bool(self._is_login_pending and self._is_login_pending())
-        except Exception:
-            return False
+    def _activate_login(self):
+        if self._login_action is not None:
+            self._login_action()
 
     def set_username(self, name: str | None) -> None:
         """Set the validated Nexus username (None = unknown / logged out)."""
@@ -149,38 +135,40 @@ class NexusFooterLabel(QLabel):
     # ---- internal ---------------------------------------------------------
     def _set_tip(self, text: str) -> None:
         self._tip_text = text
-        # Keep an open popup's text fresh (e.g. a refresh tick while hovering).
-        if self._popup is not None and self._popup.isVisible():
-            self._popup.setText(text)
-            self._popup.show_above(self)
+        if self.isVisible() and self.underMouse():
+            self._show_tip()
 
     def _refresh(self) -> None:
-        api = None
-        try:
-            api = self._get_api()
-        except Exception:
-            api = None
-
-        # Label text: username when known, else a logged-out / loading hint.
-        pending = api is None and not self._username and self._login_pending()
-        if self._username:
-            self.setText(self.tr("{0} @ NexusMods").format(self._username))
+        connection = self._connection
+        api = connection.api
+        self._login_action = None
+        tip = ""
+        if connection.clearing:
+            text = self.tr("Clearing credentials…")
+        elif self._username:
+            text = self.tr("{0} @ NexusMods").format(self._username.replace("&", "&&"))
         elif api is not None:
-            self.setText(self.tr("NexusMods"))
-        elif pending:
-            self.setText(self.tr("Logging in…"))
+            text = self.tr("NexusMods")
+        elif connection.restoring:
+            text = self.tr("Checking saved login…")
+        elif connection.login_running:
+            text = self.tr("Logging in…")
+            if connection.can_reopen_login_page:
+                self._login_action = connection.reopen_login_page
+                tip = self.tr("Waiting for you to approve the login in your browser.\n"
+                              "Closed the tab? Activate this button to open the login page again.")
         else:
-            self.setText(self.tr("Not logged in"))
+            text = self.tr("Not logged in")
+            self._login_action = connection.login
+            tip = self.tr("Log in to Nexus Mods")
 
-        # Logged out: the label doubles as a "log in" button.
-        clickable = api is None and not self._username and self._on_click is not None
-        self.setCursor(Qt.PointingHandCursor if clickable else Qt.ArrowCursor)
-        if clickable:
-            if pending:
-                self._set_tip(self.tr("Waiting for you to approve the login in your browser.\n"
-                                      "Closed the tab? Click to open the login page again."))
-            else:
-                self._set_tip(self.tr("Click to log in to Nexus Mods"))
+        actionable = self._login_action is not None
+        self.setText(text)
+        self.setEnabled(actionable)
+        self.setCursor(Qt.PointingHandCursor if actionable else Qt.ArrowCursor)
+        self.setAccessibleDescription(tip)
+        if connection.clearing or (api is None and not self._username):
+            self._set_tip(tip)
             self._apply_style(self._col_main)
             return
 

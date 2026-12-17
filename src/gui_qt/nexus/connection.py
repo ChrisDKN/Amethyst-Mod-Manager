@@ -162,17 +162,18 @@ class NexusConnection(QObject):
     def login(self):
         self._start_sso(copy_link=False)
 
+    @property
+    def can_reopen_login_page(self):
+        return (not self.clearing and not self.restoring and bool(self._auth_url)
+                and self._client is not None and self._client.awaiting_callback)
+
     def reopen_login_page(self):
-        """Open the pending login's Nexus page again, e.g. after the user closed
-        the browser tab. The callback server is still waiting, so approving on
-        the re-opened page completes the same login. Returns False if there is
-        no pending login page (yet)."""
-        if self.clearing or not self.login_running or not self._auth_url:
+        if not self.can_reopen_login_page:
             return False
         from Utils.environment.xdg import open_url
         open_url(self._auth_url)
         self._notify(QCoreApplication.translate(
-            "MainWindow", "Re-opened the Nexus login page."), "info")
+            "MainWindow", "Opening browser to log in to Nexus Mods…"), "info")
         return True
 
     def copy_login_link(self):
