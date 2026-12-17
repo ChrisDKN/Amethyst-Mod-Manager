@@ -136,6 +136,7 @@ package() {
     # Drop build/dev artefacts that shouldn't be in the installed tree.
     find "$app_share" -type f -name '*.sh' -delete
     find "$app_share" -type f -name 'requirements*.txt' -delete
+    find "$app_share" -type f -name '*_selftest.py' -delete
     find "$app_share" -type d -name '__pycache__' -exec rm -rf {} + 2>/dev/null || true
     find "$app_share" -type f -name '*.py' -exec chmod 0644 {} \;
 
