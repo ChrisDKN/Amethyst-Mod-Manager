@@ -44,6 +44,8 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
+from Utils.atomic_write import write_atomic_text
+
 if TYPE_CHECKING:
     from Games.base_game import BaseGame
 
@@ -111,6 +113,30 @@ def installed_version() -> str | None:
     except OSError:
         return None
     return tag or None
+
+
+def _wayland_flag_path() -> Path:
+    return tools_dir() / "BodySlide-Linux" / "wayland"
+
+
+def load_wayland_enabled() -> bool:
+    """Whether the user asked the shared build to launch on Wayland."""
+    try:
+        return _wayland_flag_path().is_file()
+    except OSError:
+        return False
+
+
+def save_wayland_enabled(enabled: bool) -> None:
+    """Persist the user's GDK backend choice for the shared build."""
+    path = _wayland_flag_path()
+    try:
+        if enabled:
+            write_atomic_text(path, "1")
+        elif path.is_file():
+            path.unlink()
+    except OSError:
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -278,16 +304,26 @@ def seed_data_dir(app_dir: Path, root: Path,
 
 def build_env(game: "BaseGame", profile: str, output_dir: Path, *,
               base: "dict | None" = None,
+              wayland: "bool | None" = None,
               log_fn: Callable[[str], None] = _noop) -> dict:
     """Environment for a native launch: host env + the BSOS_* overrides.
 
     Starts from Utils.environment.xdg.host_env() so a launch from inside our own AppImage
     doesn't hand the child our bundled loader/GTK paths (see
     Utils/environment/appimage.py).
+
+    ``wayland`` asks GDK to use the Wayland backend. It is opt-in because the
+    GTK build renders on X11 for plenty of setups; the wizard exposes the
+    choice as a checkbox and None means "use the saved choice".
     """
     from Utils.environment.xdg import host_env
 
     env = dict(base) if base is not None else host_env()
+
+    if wayland is None:
+        wayland = load_wayland_enabled()
+    if wayland:
+        env["GDK_BACKEND"] = "wayland"
 
     app_dir = data_dir(game, profile)
     seed_data_dir(app_dir, install_root(), log_fn=log_fn)
