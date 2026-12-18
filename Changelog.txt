@@ -1,6 +1,8 @@
 - v2.6.6
 ## Additions
 - Added a keyboard-accessible Nexus Mods sign-in shortcut to the footer. Activate it again while waiting for browser approval to reopen the sign-in page. (#915)
+- Added a Wayland launch option to the native Linux BodySlide and Outfit Studio wizards. Each tool remembers its own setting. (#900)
+- Added Open and Open file location to the Downloads right-click menu. You can open an archive in your default app or open its containing folder. (#901)
 ## Bug Fixes
 - Fixed Move Selected and Remove Selected in the Downloads view.
 - Fixed a crash when the Filegraph conflict refresh returns an empty result.
@@ -19,7 +21,25 @@
 - Fixed mod context menus failing when a mod has malformed provider metadata.
 - Fixed LOOT showing a generic sort failure when files change during sorting. Amethyst now asks you to run LOOT again.
 - Fixed Sentry reporting temporary Filegraph lock contention as an application error.
-- Fixed Restore sending edited mod files to overwrite when the mod folder is reached through a symlink, including relocated Sims Mods folders.
+- Fixed an error that prevented downloaded Hexium packages from installing.
+- Fixed Restore sending edited mod files to overwrite when the mod folder is reached through a symlink
+- Fixed Restore removing or overwriting files from game updates installed while Root Folder mods were deployed.
+- Fixed deployment conflicts when vanilla files in folders with different capitalization map to the same destination.
+- Fixed Collection updates starting while the collection profile or a group containing it was deployed.
+- Fixed Amethyst marking The Sims profiles as deployed when the Wine or Proton prefix was missing or unavailable.
+- Fixed Darktide being detected as installed when its game executable was missing.
+- Fixed Fallout wizards restoring the game to vanilla before checking whether the MPI installer could start.
+- Fixed archive checks failing during Headless installs and when installing downloaded Thunderstore packages. (#913)
+- Fixed incomplete Nexus 7z downloads being treated as valid archives. Amethyst now retries the download when possible.
+- Fixed completed Nexus Browser downloads sometimes failing to reach the install queue.
+- Fixed Nexus downloads getting stuck when Amethyst could not refresh the login session.
+- Fixed the interface freezing while checking the Nexus account before reinstalling mods.
+- Fixed delays when opening a mod's right-click menu while Amethyst checked for NIF meshes.
+- Fixed an error when refreshing installed Wabbajack modlists on an unreadable drive.
+- Fixed a potential crash when removing selected mods while Amethyst updated selection highlights.
+- Fixed potential crashes when background tasks wrote to the log or finished during shutdown.
+- Fixed unbounded memory usage from cached icons during long sessions. (#903)
+- Fixed generic Play failures being sent to Sentry. Details are now kept in the local log.
 
 ---
 
