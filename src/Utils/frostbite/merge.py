@@ -57,12 +57,18 @@ class MergeReport:
 class _BundleOps:
     add: set[Key] = field(default_factory=set)
     modify: set[Key] = field(default_factory=set)
-    remove: set[Key] = field(default_factory=set)
+    # What to drop, and which mods (by position) asked for it.
+    remove: dict[Key, set[int]] = field(default_factory=dict)
 
 
 @dataclass
 class _Plan:
     payloads: dict[Key, PatchResource] = field(default_factory=dict)
+    # Position of the mod each winning payload came from.
+    owners: dict[Key, int] = field(default_factory=dict)
+    # A chunk's h32 is the name hash of the texture or mesh it belongs to;
+    # this maps that hash to the mod whose copy of the resource won.
+    res_owners: dict[int, int] = field(default_factory=dict)
     bundles: dict[str, _BundleOps] = field(default_factory=dict)
     # Chunks a superbundle lists itself: replace wherever listed, and list
     # the ones in toc_add if nothing lists them yet.
@@ -117,7 +123,7 @@ def _plan(mods: list[PatchMod], index: GameIndex) -> _Plan:
                 plan.warnings.append(message)
         return name
 
-    for mod in mods:
+    for number, mod in enumerate(mods):
         if mod.script:
             plan.warnings.append(
                 f"{mod.path.name}: configurable mod applied with its default files; "
@@ -143,6 +149,7 @@ def _plan(mods: list[PatchMod], index: GameIndex) -> _Plan:
                     continue
             if res.data is not None:
                 plan.payloads[key] = res
+                plan.owners[key] = number
             if mod.format != "fbmod":
                 if res.kind == "chunk" and res.data is not None:
                     if mod.format == "daimod" and res.first_mip != -1:
@@ -181,18 +188,46 @@ def _plan(mods: list[PatchMod], index: GameIndex) -> _Plan:
                     if action.action == "add":
                         plan.toc_add.add(key[1])
                 continue
-            # Frosty ignores a daimod's removals; the replaced chunks stay
-            # listed, unused. Follow it rather than guess at the bookkeeping.
-            if action.action == "remove" and mod.format == "daimod":
+            # A daimod swaps a texture's or mesh's chunks by removing the old
+            # ones and adding new ones under the same h32. Leaving the old
+            # chunk in place gives the game two chunks for one texture, and it
+            # never finishes loading. Removing ebx or res this way is untested
+            # and skipped, as Frosty does.
+            if action.action == "remove" and mod.format == "daimod" and key[0] != "chunk":
                 continue
             bundle = bundle_name(mod, action.bundle)
             if bundle is None:
                 continue
             ops = plan.ops(bundle)
-            target = {"add": ops.add, "modify": ops.modify, "remove": ops.remove}.get(action.action)
-            if target is not None:
-                target.add(key)
+            if action.action == "remove":
+                ops.remove.setdefault(key, set()).add(number)
+            elif action.action in ("add", "modify"):
+                (ops.add if action.action == "add" else ops.modify).add(key)
+    _drop_orphaned_chunks(plan)
     return plan
+
+
+def _drop_orphaned_chunks(plan: _Plan) -> None:
+    """Forget chunks whose texture or mesh was won by another mod.
+
+    Two mods replacing the same texture each bring their own chunk. Only the
+    winner's header is used, so the loser's chunk would sit in the bundle as
+    a second chunk for that texture.
+    """
+    plan.res_owners = {
+        fnv1(key[1]): owner for key, owner in plan.owners.items() if key[0] == "res"}
+    orphans = {
+        key for key, res in plan.payloads.items()
+        if key[0] == "chunk"
+        and plan.res_owners.get(res.h32, plan.owners[key]) != plan.owners[key]}
+    for key in orphans:
+        del plan.payloads[key]
+        del plan.owners[key]
+        plan.toc_add.discard(key[1])
+        plan.toc_modify.discard(key[1])
+    for ops in plan.bundles.values():
+        ops.add -= orphans
+        ops.modify -= orphans
 
 
 # ---------------------------------------------------------------------------
@@ -314,6 +349,9 @@ class _PayloadCache:
     def resource(self, key: Key) -> PatchResource | None:
         return self._plan.payloads.get(key)
 
+    def res_owner(self, h32: int) -> int | None:
+        return self._plan.res_owners.get(h32)
+
     def data(self, key: Key) -> bytes:
         if key not in self._data:
             self._data[key] = self._plan.payloads[key].read_data()
@@ -403,6 +441,23 @@ def _apply(bundle: dict, ops: _BundleOps, payloads: _PayloadCache,
         present = {_entry_key(kind, item): item for item in items or []}
 
         doomed = {key for key in ops.remove if key[0] == kind and key in present}
+        if doomed and kind == "chunk":
+            # chunkMeta runs parallel to the chunk list.
+            metas = bundle.get("chunkMeta")
+            paired = metas is not None and len(metas) == len(items)
+            if paired:
+                # Keep a chunk when the mod that won its texture or mesh did
+                # not ask for the removal: that mod still refers to it.
+                for item, meta in zip(items, metas):
+                    key = _entry_key(kind, item)
+                    owner = payloads.res_owner(meta.get("h32"))
+                    if key in doomed and owner is not None and owner not in ops.remove[key]:
+                        doomed.discard(key)
+                bundle["chunkMeta"] = [
+                    meta for item, meta in zip(items, metas)
+                    if _entry_key(kind, item) not in doomed]
+            else:
+                doomed = set()
         if doomed:
             items[:] = [item for item in items if _entry_key(kind, item) not in doomed]
             changed = True
@@ -475,9 +530,14 @@ def _fill(kind: str, item: dict, res: PatchResource, data: bytes, bundle: dict,
         if res.first_mip != -1:
             item["rangeStart"] = _signed(res.range_start, 32)
             item["rangeEnd"] = _signed(res.range_end, 32)
-            meta = next((m for m in bundle.get("chunkMeta", []) if m.get("h32") == res.h32), None)
-            if meta is not None:
-                meta.setdefault("meta", {})["firstMip"] = res.first_mip
+            if replacing:
+                # chunkMeta runs parallel to the chunk list. A new chunk gets
+                # its own entry below; another chunk's entry is never touched,
+                # even when it shares the h32 of the texture it belonged to.
+                chunks, metas = bundle.get("chunks") or [], bundle.get("chunkMeta") or []
+                position = next((i for i, other in enumerate(chunks) if other is item), -1)
+                if 0 <= position < len(metas) and len(metas) == len(chunks):
+                    metas[position].setdefault("meta", {})["firstMip"] = res.first_mip
         elif replacing:
             item.pop("rangeStart", None)
             item.pop("rangeEnd", None)
@@ -533,6 +593,8 @@ def _rewrite_chunk_lists(superbundles: dict[str, SuperBundle], plan: _Plan,
                 chunk.pop("base", None)
                 chunk["delta"] = True
             used[bytes(res.sha1)] = payloads.data(("chunk", guid))
+        # The shipped patch keeps this list ordered by the GUID's stored bytes.
+        chunks.sort(key=lambda chunk: chunk["id"].bytes_le)
         out[name + ".toc"] = write_toc({"bundles": [], "chunks": chunks, "cas": True})
         if not superbundle.patched:
             out[name + ".sb"] = write_db({"bundles": []})

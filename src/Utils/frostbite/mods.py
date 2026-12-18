@@ -317,7 +317,9 @@ def _read_daimod(path: Path, data) -> PatchMod:
             res.original_size = res.logical_size
             meta = element.get("meta", "00")
             if meta != "00" and len(meta) >= 28:
-                res.first_mip = int(meta[20:28], 16)
+                # A little-endian int32 inside a small tagged object.
+                res.first_mip = int.from_bytes(
+                    bytes.fromhex(meta[20:28]), "little", signed=True)
         if element.get("resourceId") is not None:
             index = _int(element.get("resourceId"))
             if not 0 <= index < len(payloads):
