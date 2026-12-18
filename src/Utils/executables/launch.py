@@ -2287,6 +2287,7 @@ def get_tool_prefix_env(
 
     if prefix_dir is None:
         prefix_dir = isolated_tool_prefix_dir(exe_path, proton_script.parent.name, game)
+    game_process.claim_wine_prefix(prefix_dir)
     is_new = not (prefix_dir / "pfx").is_dir()
     prefix_dir.mkdir(parents=True, exist_ok=True)
 
@@ -2854,6 +2855,7 @@ def get_game_prefix_env(game, log_fn=_noop_log, *,
     entry = selected_entry(game, log=log_fn)
     if entry is not None:
         from amethyst_plugins.launcher_runtime import prefix_environment
+        game_process.claim_wine_prefix(entry["prefix_path"])
         return prefix_environment(entry, log_fn, read_only=read_only)
     from Utils.launchers.steam import (
         find_proton_for_game, find_steam_root_for_proton_script,
@@ -2866,6 +2868,7 @@ def get_game_prefix_env(game, log_fn=_noop_log, *,
                "- deploy/launch the game once, or pick a different prefix option.")
         return None
     log_fn(f"game prefix: {pfx}")
+    game_process.claim_wine_prefix(pfx)
 
     # winecfg's "Show dot files": tools launched into the game's prefix must be
     # able to browse to the manager's dot-dirs (profiles, staged mods) through
@@ -4251,6 +4254,7 @@ def launch_exe_via_proton(
             launch_report.mark_failed(step="proton_override_missing")
             return
         compat_data = tool_prefix_dir(exe_path, proton_script, prefix_mode, game)
+        game_process.claim_wine_prefix(compat_data)
         compat_data.mkdir(parents=True, exist_ok=True)
         log_fn(f"Run EXE: using {proton_script.parent.name} with "
                f"{prefix_mode} prefix at {compat_data}.")
@@ -4263,6 +4267,7 @@ def launch_exe_via_proton(
             log_fn("Run EXE: Proton prefix not configured for this game.")
             launch_report.mark_failed(step="prefix_missing")
             return
+        game_process.claim_wine_prefix(prefix_path)
 
         from Utils.launchers.bottles import is_bottles_prefix
         if not is_bottles_prefix(prefix_path):

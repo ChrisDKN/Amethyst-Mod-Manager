@@ -75,6 +75,7 @@ def prepare_launch(game, executable=None, *, log_fn=lambda message: None):
     from Utils.processes import report
     session = processes.current()
     if session is not None:
+        session.require_exclusive("Close the running executables before running plugin launch hooks.")
         session.attach_launch_report(report.current())
         session.begin_preparation()
 

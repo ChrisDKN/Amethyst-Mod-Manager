@@ -3,7 +3,9 @@ from __future__ import annotations
 import json
 import os
 import time
+from contextlib import contextmanager
 from pathlib import Path
+from threading import Lock
 
 
 def process_identity(pid: int) -> str | None:
@@ -31,6 +33,37 @@ def save_launch(directory: Path, launch_id: str, game, resources, identity) -> P
     write_atomic_text(path, json.dumps(record, ensure_ascii=True))
     path.chmod(0o600)
     return path
+
+
+@contextmanager
+def register_desktop_launch(game, session, profile_dir, companions, *, deploy_required=False):
+    from Utils.operations import _lock_dir, acquire_game_operation
+    from .game import LaunchConflict
+
+    with acquire_game_operation(
+            game, 'launch', owner='desktop:play',
+            companion_ids=frozenset(peer.token for peer in companions)) as lease:
+        if companions and hasattr(game, 'deploy'):
+            if game.get_deploy_active():
+                if profile_dir is None or game.get_last_deployed_profile() != profile_dir.name:
+                    raise LaunchConflict('The running executables must share the deployed profile.')
+            elif deploy_required:
+                raise LaunchConflict('Close the running executables before deploying this profile.')
+        directory = _lock_dir()
+        path = directory / f'launch-{session.token}.json'
+        lock = Lock()
+
+        def publish(identity):
+            with lock:
+                if not session.finished:
+                    save_launch(directory, session.token, game, lease.resources, identity)
+
+        def remove(_completion):
+            with lock:
+                path.unlink(missing_ok=True)
+
+        session.set_identity_callback(publish, release=remove)
+        yield
 
 
 def active_launches(directory: Path, resources=None, *, prune=False) -> list[dict]:

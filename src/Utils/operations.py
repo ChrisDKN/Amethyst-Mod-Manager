@@ -124,11 +124,13 @@ def _write_metadata(fd: int, metadata: dict[str, Any]) -> None:
 
 
 class OperationLease:
-    def __init__(self, game: Any, operation: str, owner: str | None = None):
+    def __init__(self, game: Any, operation: str, owner: str | None = None, *,
+                 companion_ids: frozenset[str] = frozenset()):
         self.game = game
         self.operation = operation
         self.owner = owner or operation
         self.resources = _operation_resources(game)
+        self._companion_ids = companion_ids
         self._files: list[tuple[int, str]] = []
         self._process_acquired = False
         self._registry_context = None
@@ -194,13 +196,18 @@ class OperationLease:
                     pass
                 self._files.append((fd, resource))
             from Utils.processes.leases import active_launches
-            launches = active_launches(directory, self.resources, prune=True)
-            if launches:
+            holder = next((launch for launch in active_launches(
+                directory, self.resources, prune=True)
+                if not (self.operation == "launch"
+                        and launch.get("id") in self._companion_ids
+                        and launch.get("pid") == os.getpid()
+                        and launch.get("resources") == self.resources)), None)
+            if holder is not None:
                 raise OperationBusy({
                     "requested_operation": self.operation,
                     "requested_owner": self.owner,
                     "resource": "managed_launch",
-                    "holder": launches[0],
+                    "holder": holder,
                 })
         except Exception:
             self.release()
@@ -333,8 +340,9 @@ def acquire_game_operation(
     operation: str,
     *,
     owner: str | None = None,
+    companion_ids: frozenset[str] = frozenset(),
 ) -> OperationLease:
-    return OperationLease(game, operation, owner)
+    return OperationLease(game, operation, owner, companion_ids=companion_ids)
 
 
 def acquire_resource_operation(
