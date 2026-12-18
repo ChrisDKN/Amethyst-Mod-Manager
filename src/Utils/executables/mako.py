@@ -11,8 +11,8 @@ import uuid
 from pathlib import Path
 
 # Update the release and checksum together after validating its launch/config contract.
-VERSION = "5.5.0"
-_SHA256 = "4f6d8a170738d4b5297fe76f254689ffc8128a6e36306af59a44a55c45737db2"
+VERSION = "5.8.0"
+_SHA256 = "707459407811da50830a39b91afaaac9eda1bb3a36d5bfa4d1c82a94602dbfc0"
 _URL = (f"https://github.com/eugeniosegala/MAKO/releases/download/render-v{VERSION}/"
         f"MAKO-Renderer-v{VERSION}-linux.tar.xz")
 ENV_KEYS = ("MAKO_CONFIG", "MAKO_PROFILE", "MAKO_ENV", "MAKO_LAUNCH_CONFIG",
