@@ -435,7 +435,8 @@ def test_index_lookups_and_cache_reuse() -> None:
         assert not cache.with_name("index.sqlite.tmp").exists()
 
 
-def _merge_game(root: Path, chunks: tuple = (), chunk_meta: tuple = ()) -> None:
+def _merge_game(root: Path, chunks: tuple = (), chunk_meta: tuple = (),
+                inline_res: bytes | None = None) -> None:
     """The synthetic game plus what a merge needs: catalogue, manifest, sizes."""
     _game(root)
     patch = root / "Update/Patch"
@@ -453,7 +454,8 @@ def _merge_game(root: Path, chunks: tuple = (), chunk_meta: tuple = ()) -> None:
                   "size": Long(100), "originalSize": Long(400), "casPatchType": 2,
                   "baseSha1": Sha1(bytes(20)), "deltaSha1": Sha1(bytes(20))}],
          "res": [{"name": "da3/mesh", "sha1": Sha1(bytes(20)), "size": Long(50),
-                  "originalSize": Long(90), "resType": 7, "resRid": Long(1), "resMeta": b"\0"}],
+                  "originalSize": Long(90), "resType": 7, "resRid": Long(1), "resMeta": b"\0",
+                  **({"idata": inline_res} if inline_res is not None else {})}],
          "chunks": list(chunks), "chunkMeta": list(chunk_meta)},
         _bundle("win32/old", ebx=("da3/gone",)),
     ])
@@ -594,14 +596,15 @@ def test_merge_daimod_adds_chunks_and_keeps_removed_ones() -> None:
             index.close()
 
 
-def _texture_daimod(path: Path, new_chunk: uuid.UUID, label: bytes) -> Path:
+def _texture_daimod(path: Path, new_chunk: uuid.UUID, label: bytes,
+                    range_end: int | None = None) -> Path:
     """A daimod that swaps the chunk of the texture ``da3/mesh`` for a new one."""
     header, streamed = _block(b"header " + label), _block(b"mips " + label)
     h32 = fnv1("da3/mesh")
     manifest = f"""<daimod version="1"><details><name>T</name></details><resources>
 <resource name="da3/mesh" type="res" action="modify" resType="7" resRid="5" meta="0A" originalSize="64" sha1="{hashlib.sha1(header).hexdigest()}" resourceId="0" />
 <resource name="{_GUID.bytes_le.hex()}" type="chunk" action="remove" />
-<resource name="{new_chunk.bytes_le.hex()}" type="chunk" action="add" chunkH32="{h32}" meta="0866697273744D6970000200000000" rangeStart="0" rangeEnd="{len(streamed)}" logicalOffset="0" logicalSize="8" sha1="{hashlib.sha1(streamed).hexdigest()}" resourceId="1" />
+<resource name="{new_chunk.bytes_le.hex()}" type="chunk" action="add" chunkH32="{h32}" meta="0866697273744D6970000200000000" rangeStart="0" rangeEnd="{len(streamed) if range_end is None else range_end}" logicalOffset="0" logicalSize="8" sha1="{hashlib.sha1(streamed).hexdigest()}" resourceId="1" />
 </resources><bundles><bundle name="win32/shared" action="modify"><entries><entry id="0"/><entry id="1"/><entry id="2"/></entries></bundle></bundles></daimod>"""
     path.write_bytes(
         b"DAIMODV2" + struct.pack("<i", 1) + _cstr("T") + _cstr(manifest) + _cstr("")
@@ -622,7 +625,8 @@ def test_merge_daimod_swaps_a_texture_chunk_and_drops_losing_variants() -> None:
                      "logicalOffset": 0, "logicalSize": 4},
                     {"id": _GUID, "sha1": Sha1(bytes(20)), "size": 10, "rangeStart": 0,
                      "rangeEnd": 10, "logicalOffset": 0, "logicalSize": 8}),
-            chunk_meta=({"h32": 77, "meta": {}}, {"h32": h32, "meta": {"firstMip": 1}}))
+            chunk_meta=({"h32": 77, "meta": {}}, {"h32": h32, "meta": {"firstMip": 1}}),
+            inline_res=b"old header kept in the bundle")
         low = _texture_daimod(Path(tmp) / "low.daimod", first, b"low")
         high = _texture_daimod(Path(tmp) / "high.daimod", second, b"high")
         assert next(r for r in read_patch_mod(low).resources
@@ -642,11 +646,20 @@ def test_merge_daimod_swaps_a_texture_chunk_and_drops_losing_variants() -> None:
             assert [chunk["id"] for chunk in shared["chunks"]] == [bystander, first]
             assert shared["chunkMeta"] == [
                 {"h32": 77, "meta": {}}, {"h32": h32, "meta": {"firstMip": 2}}]
+            # A header the bundle carries inline is replaced there too.
+            assert shared["res"][0]["idata"] == _block(b"header low")
+            assert hashlib.sha1(shared["res"][0]["idata"]).digest() == shared["res"][0]["sha1"]
 
             # Two variants of one texture: only the winner's chunk is added.
             shared = shared_after(low, high)
             assert [chunk["id"] for chunk in shared["chunks"]] == [bystander, second]
             assert [meta["h32"] for meta in shared["chunkMeta"]] == [77, h32]
+
+            # A mod that leaves the range empty gets the whole payload as one.
+            empty = _texture_daimod(Path(tmp) / "empty.daimod", first, b"low", range_end=0)
+            chunk = shared_after(empty)["chunks"][1]
+            assert (chunk["rangeStart"], chunk["rangeEnd"]) == (0, chunk["size"])
+            assert chunk["size"] == len(_block(b"mips low"))
         finally:
             index.close()
 

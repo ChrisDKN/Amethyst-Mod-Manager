@@ -528,8 +528,15 @@ def _fill(kind: str, item: dict, res: PatchResource, data: bytes, bundle: dict,
         item["resRid"] = Long(_signed(res.res_rid, 64))
     if kind == "chunk":
         if res.first_mip != -1:
-            item["rangeStart"] = _signed(res.range_start, 32)
-            item["rangeEnd"] = _signed(res.range_end, 32)
+            # The range is the part of the payload the bundle's own mips sit
+            # in, and the game waits forever on an empty one. Some mods leave
+            # it at zero, or longer than the payload; the game's own way of
+            # saying "all of it" is nought to the payload's size.
+            start, end = res.range_start, res.range_end
+            if not start < end <= len(data):
+                start, end = 0, len(data)
+            item["rangeStart"] = _signed(start, 32)
+            item["rangeEnd"] = _signed(end, 32)
             if replacing:
                 # chunkMeta runs parallel to the chunk list. A new chunk gets
                 # its own entry below; another chunk's entry is never touched,
@@ -546,10 +553,11 @@ def _fill(kind: str, item: dict, res: PatchResource, data: bytes, bundle: dict,
         if not replacing:
             meta = {"firstMip": res.first_mip} if res.first_mip != -1 else {}
             bundle.setdefault("chunkMeta", []).append({"h32": res.h32, "meta": meta})
-    if res.inline:
+    # Some entries carry their payload in the bundle itself as well as in the
+    # catalogue, texture headers above all. The game reads that copy, so an
+    # entry that had one keeps one.
+    if res.inline or "idata" in item:
         item["idata"] = data
-    elif kind == "chunk":
-        item.pop("idata", None)
     if replacing:
         # A full replacement, not a delta against the base game's copy.
         item["casPatchType"] = 1
