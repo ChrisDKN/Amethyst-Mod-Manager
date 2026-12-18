@@ -195,6 +195,11 @@ class DetachableTabWidget(QTabWidget):
             self._panel_active.clear()
             self._sync_scoped_stacks()
 
+    def active_content(self):
+        widget = self.widget(self.currentIndex())
+        scoped = self._scoped.get(id(widget))
+        return scoped[1] if scoped else widget
+
     def is_full_tab_active(self) -> bool:
         """Whether the selected tab replaces the permanent main UI entirely."""
         w = self.widget(self.currentIndex())

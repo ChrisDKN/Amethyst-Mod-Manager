@@ -214,6 +214,7 @@ jobs:
     continue-on-error: ${{ matrix.arch == 'aarch64' }} # Continues other builds even when aarch build failes. Remove when aarch64 build works reliable
     steps:
       - uses: actions/checkout@v4
+        id: source
         with:
           ref: ${{ inputs.source_ref || github.ref }}
 
@@ -379,7 +380,9 @@ jobs:
         run: df -h && du -sh /tmp 2>/dev/null || true
 
       - name: Build AppImage
-        run: bash src/appimage/make-appimage.sh
+        run: |
+          echo "__commit__ = '${{ steps.source.outputs.commit }}'" >> src/version.py
+          bash src/appimage/make-appimage.sh
 
       - name: Disk space after build
         if: always()
@@ -451,6 +454,7 @@ jobs:
       HAVE_GPG: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY != '' }}
     steps:
       - uses: actions/checkout@v4
+        id: source
         with:
           ref: ${{ inputs.source_ref || github.ref }}
 
@@ -459,6 +463,9 @@ jobs:
         with:
           name: filegraph-native-x86_64
           path: src/
+
+      - name: Record source revision
+        run: echo "__commit__ = '${{ steps.source.outputs.commit }}'" >> src/version.py
 
       # Sign the export commits at BUILD time (the action passes --gpg-sign to
       # flatpak-builder). Without this the bundle's commit is unsigned, and a

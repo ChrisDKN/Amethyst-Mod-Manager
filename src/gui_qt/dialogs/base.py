@@ -69,6 +69,8 @@ class OverlayBase(QWidget):
 
     def _present(self):
         """Show the overlay - call at the end of the subclass __init__."""
+        from Utils.diagnostics.crash_reports import report_view
+        report_view("dialog", self)
         self._host.installEventFilter(self)
         self._reposition()
         self.show()
@@ -87,6 +89,8 @@ class OverlayBase(QWidget):
         if self._done:
             return
         self._done = True
+        from Utils.diagnostics.crash_reports import report_view
+        report_view("dialog", self, closed=True)
         self._host.removeEventFilter(self)
         cb = self._on_done
         self.hide()

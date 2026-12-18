@@ -654,16 +654,21 @@ def clear_api_key() -> None:
 
 class NexusAPIError(Exception):
     """Raised for non-recoverable API errors."""
-    def __init__(self, message: str, status_code: int = 0, url: str = ""):
+    def __init__(self, message: str, status_code: int = 0, url: str = "", *, retry_count=None):
         super().__init__(message)
         self.status_code = status_code
         self.url = url
+        self.retry_count = retry_count
+        url = url or ""
+        self.endpoint_category = ("graphql" if url in (GRAPHQL_BASE, GRAPHQL_SEARCH_BASE) else
+                                  "v3" if url.startswith(V3_BASE) else
+                                  "v1" if url.startswith(API_BASE) else "other")
 
 
 class RateLimitError(NexusAPIError):
     """Raised when the server returns HTTP 429."""
-    def __init__(self, url: str = ""):
-        super().__init__("Rate limit exceeded - slow down", 429, url)
+    def __init__(self, url: str = "", *, retry_count=None):
+        super().__init__("Rate limit exceeded - slow down", 429, url, retry_count=retry_count)
 
 
 class NexusResponseError(NexusAPIError):
@@ -846,11 +851,11 @@ class NexusAPI:
                                          timeout=self._timeout)
             except requests.ConnectionError as exc:
                 raise NexusAPIError(
-                    f"Connection failed: {exc}", url=url) from exc
+                    f"Connection failed: {exc}", url=url, retry_count=attempt) from exc
             except requests.Timeout as exc:
                 raise NexusAPIError(
                     f"Request timed out after {self._timeout}s",
-                    url=url) from exc
+                    url=url, retry_count=attempt) from exc
 
             self._update_rate_limits(resp)
             self._log_response("GET", path, resp)
@@ -865,7 +870,7 @@ class NexusAPI:
 
             if resp.status_code == 401:
                 raise NexusAPIError(
-                    "Invalid or expired API key", 401, url)
+                    "Invalid or expired API key", 401, url, retry_count=attempt)
 
             if not resp.ok:
                 try:
@@ -873,11 +878,11 @@ class NexusAPI:
                     msg = body.get("message", resp.reason)
                 except Exception:
                     msg = resp.text[:300] or resp.reason
-                raise NexusAPIError(msg, resp.status_code, url)
+                raise NexusAPIError(msg, resp.status_code, url, retry_count=attempt)
 
             return resp.json()
 
-        raise RateLimitError(url)
+        raise RateLimitError(url, retry_count=max(0, retries - 1))
 
     def _post_v3(self, path: str, body: dict,
                  retries: int = _MAX_RETRIES) -> Any:
@@ -903,11 +908,11 @@ class NexusAPI:
                                              timeout=self._timeout)
             except requests.ConnectionError as exc:
                 raise NexusAPIError(
-                    f"Connection failed: {exc}", url=url) from exc
+                    f"Connection failed: {exc}", url=url, retry_count=attempt) from exc
             except requests.Timeout as exc:
                 raise NexusAPIError(
                     f"Request timed out after {self._timeout}s",
-                    url=url) from exc
+                    url=url, retry_count=attempt) from exc
 
             self._update_rate_limits(resp)
             self._log_response(method, path, resp)
@@ -922,7 +927,7 @@ class NexusAPI:
 
             if resp.status_code == 401:
                 raise NexusAPIError(
-                    "Invalid or expired API key", 401, url)
+                    "Invalid or expired API key", 401, url, retry_count=attempt)
 
             if not resp.ok:
                 try:
@@ -936,11 +941,11 @@ class NexusAPI:
                         msg += "\n" + "\n".join(details[:10])
                 except Exception:
                     msg = resp.text[:300] or resp.reason
-                raise NexusAPIError(msg, resp.status_code, url)
+                raise NexusAPIError(msg, resp.status_code, url, retry_count=attempt)
 
             return resp.json() if resp.status_code != 204 else {}
 
-        raise RateLimitError(url)
+        raise RateLimitError(url, retry_count=max(0, retries - 1))
 
     def _request_v3(self, method: str, path: str,
                     body: dict | None = None) -> dict:
@@ -999,11 +1004,11 @@ class NexusAPI:
                     time.sleep(wait)
                     continue
                 raise NexusAPIError(
-                    f"Connection failed: {exc}", url=base_url) from exc
+                    f"Connection failed: {exc}", url=base_url, retry_count=attempt) from exc
             except requests.Timeout as exc:
                 raise NexusAPIError(
                     f"Request timed out after {self._timeout}s",
-                    url=base_url) from exc
+                    url=base_url, retry_count=attempt) from exc
 
             self._update_rate_limits(resp)
             self._log_response("POST", op, resp)
@@ -1018,7 +1023,7 @@ class NexusAPI:
 
             return resp
 
-        raise RateLimitError(base_url)
+        raise RateLimitError(base_url, retry_count=max(0, retries - 1))
 
     def _post_search_graphql(self, query: str, variables: dict | None = None,
                              op: str = "GraphQL") -> requests.Response:

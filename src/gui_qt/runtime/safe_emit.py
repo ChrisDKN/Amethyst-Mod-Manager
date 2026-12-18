@@ -31,6 +31,8 @@ def safe_emit(sig, *args) -> None:
         sig.emit(*args)
     except RuntimeError:
         pass
-    except TypeError:
+    except TypeError as exc:
         if not _stopping.is_set():
+            from Utils.diagnostics.crash_reports import annotate_signal_error
+            annotate_signal_error(exc, sig, args)
             raise

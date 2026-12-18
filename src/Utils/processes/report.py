@@ -329,7 +329,7 @@ def wizard_failure(owner, runner: str, *, started: float | None = None, finished
         step = step or ("process_exit" if started is not None else "start_process")
         if game is None:
             game = getattr(owner, "_game", None)
-        launch = {"game_name": getattr(game, "name", "")}
+        launch = {"route": runner, "failure_step": step, "exit_status": status}
         notes = [f"Wizard: {component}", f"Launch route: {runner}", f"Failure step: {step}"]
         if _PROTON_BUILD.fullmatch(runner_build):
             launch["runner"] = runner_build
@@ -354,4 +354,4 @@ def wizard_failure(owner, runner: str, *, started: float | None = None, finished
         report_failure(Failure.WIZARD_LAUNCH, component=component, reason=f"{runner}_{outcome}",
                        stage=runner, step=step,
                        status=error.errno if isinstance(error, OSError) else status,
-                       warnings=tuple(notes), launch=launch)
+                       warnings=tuple(notes), launch=launch, game=game, error=error)

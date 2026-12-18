@@ -35,7 +35,7 @@ from Nexus.nexus_requirements import (
     _alternative_satisfied_for_game,
     _is_external_for_game,
 )
-from Utils.diagnostics.crash_reports import record_reporting_warning
+from Utils.diagnostics.crash_reports import operation_details, record_reporting_warning
 
 if TYPE_CHECKING:
     from Nexus.nexus_api import NexusAPI
@@ -156,6 +156,10 @@ def _record_lookup_failure(step: str, error: BaseException | None = None) -> Non
         detail = type(error.__cause__ or error).__name__
         if isinstance(error, NexusAPIError) and 100 <= error.status_code <= 599:
             detail += f", HTTP {error.status_code}"
+    operation_details(file_lookup_step=step.replace(" ", "_"), file_endpoint="v3",
+                      file_http_status=getattr(error, "status_code", 0),
+                      file_error=type(error).__name__ if error else "missing_game_id",
+                      file_retry_count=getattr(error, "retry_count", None))
     record_reporting_warning(f"WARNING: Nexus file requirements {step} failed ({detail}).")
 
 

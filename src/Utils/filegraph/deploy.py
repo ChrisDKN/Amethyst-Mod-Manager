@@ -37,6 +37,8 @@ def begin(profile_session, snapshot_generation: int, link_mode: str) -> ActiveDe
         snapshot_generation, link_mode)
     active = ActiveDeployment(profile_session, transaction_id, plan, link_mode)
     _local.deployment = active
+    from Utils.diagnostics.crash_reports import operation_details
+    operation_details(journal_phase=active.phase, journal_mode=link_mode)
     return active
 
 
@@ -63,6 +65,8 @@ def mark_phase(phase: str) -> None:
     active.profile_session.update_deployment_phase(
         active.transaction_id, phase)
     active.phase = phase
+    from Utils.diagnostics.crash_reports import operation_details
+    operation_details(journal_phase=phase)
 
 
 def finish(*, success: bool) -> None:

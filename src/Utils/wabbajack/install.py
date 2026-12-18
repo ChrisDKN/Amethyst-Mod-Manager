@@ -9,7 +9,7 @@ from pathlib import Path
 
 from Utils.diagnostics.crash_reports import (
     Failure, built_in_component, mark_reporting_stage, record_reporting_warning,
-    report_failure, reporting_log, reporting_operation,
+    operation_details, report_failure, reporting_log, reporting_operation,
 )
 from Utils.diagnostics.performance import InstallerTrace
 from Utils.operations import OperationBusy, OperationCancelled
@@ -338,7 +338,10 @@ def run_install(request, *, callbacks=None, control=None, report=None):
                      elapsed_seconds=round(time.monotonic() - started, 3))
                 return InstallResult(status, message="Verified downloads and completed work were retained.")
             if errors:
-                raise WabbajackError("Required files failed:\n" + "\n".join(f"{a.name}: {e}" for a, e in errors[:20]))
+                operation_details(failed_archives=len(errors), archives_ready=counts[0],
+                                  installed_archives=counts[1])
+                message = "\n".join(f"{a.name}: {e}" for a, e in errors[:20])
+                raise WabbajackError("Required files failed:\n" + message) from errors[0][1]
             desired = reconstruction.finish(progress=progress)
             from .post_install import prepare_stock, prepare_smapi, apply_adjustments
             task_records, generated_mods, priority_mods = {}, [], []

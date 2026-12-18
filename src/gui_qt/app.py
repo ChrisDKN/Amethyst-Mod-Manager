@@ -85,7 +85,8 @@ if _MODULE_STARTUP_TIMING is not None:
 from Utils.app_log import safe_print as print  # noqa: A004
 from Utils.diagnostics.crash_reports import (
     mark_reporting_stage, record_reporting_warning, reporting_breadcrumb, reporting_log,
-    reporting_operation, reporting_snapshot,
+    record_application_warning, reporting_operation, reporting_snapshot, report_view,
+    start_watchdog, update_application, update_game_context,
 )
 from Utils.diagnostics.report_logs import classify_log_line
 
@@ -790,6 +791,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._tabs.setCornerWidget(
             self._tab_notif_button, Qt.TopRightCorner)
         self._tabs.currentChanged.connect(self._sync_tab_notification_button)
+        self._tabs.currentChanged.connect(lambda _: report_view("tab", self._tabs.active_content()))
         self._sync_tab_notification_button()
         if startup_timing is not None:
             startup_timing.record(
@@ -1208,9 +1210,11 @@ class MainWindow(QMainWindow, PluginPanelControls):
         probe_started = _startup_time.perf_counter()
 
         def _run():
-            from gui_qt.runtime.gl_support import gl_status
+            from gui_qt.runtime.gl_support import gl_diagnostics, gl_status
+            from Utils.diagnostics.crash_reports import update_graphics
             try:
                 ok = gl_status()[0]
+                update_graphics(gl_diagnostics())
             except Exception:
                 ok = False
             timing = getattr(self, "_startup_timing", None)
@@ -4182,13 +4186,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
         ConfirmOverlay.show_over(
             self, self.tr("Automatic diagnostic reports"),
-            self.tr("Enable automatic reporting to send crash and critical error reports to Sentry. "
-                    "Reports include system information, recent workflow steps, and any relevant "
-                    "warnings and errors captured for the report. Warnings may contain mod names and paths. "
-                    "Collection failures can include the Nexus collection name and revision, and the game name. "
-                    "Sentry receives your IP address when a report is sent.\n\n"
-                    "Reporting starts after your next restart. You can change this under "
-                    "Settings → General → Diagnostics."),
+            self.tr("Reporting starts after your next restart. Amethyst sends critical errors to Sentry "
+                     "as they happen and sends crash and freeze reports when it reopens. "
+                     "Reports can include system information, game and deployment details, plugin IDs and versions, "
+                     "mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, "
+                     "paths and Nexus collection details. Sentry receives your IP address."
+                     "\n\nYou can change this under Settings → General → Diagnostics."),
             choose, confirm_label=self.tr("Enable reporting"),
             cancel_label=self.tr("Leave reporting off"), danger=False, card_h=310)
 
@@ -13400,6 +13403,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         same backend state the Tk app writes (game deploy-state JSON via
         get_deploy_active / get_last_deployed_profile)."""
         game = self._gs.game
+        update_game_context(game)
         deployed = None
         try:
             if game is not None and game.get_deploy_active():
@@ -14846,6 +14850,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             if not self._wabbajack_shutdown_timer.isActive():
                 self._wabbajack_shutdown_timer.start(100)
             return
+        update_application(phase="shutdown")
         reporting_breadcrumb("application", "close_main_window")
         self._cancel_downloads_nexus_lookup()
         self._reinstall_nexus_job = None
@@ -20838,6 +20843,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         entries = self._modlist_model.natural_entries()
         mods = [e for e in entries if not e.is_separator and not e.is_group_header]
         enabled = sum(1 for e in mods if e.enabled)
+        update_application(mod_count=len(mods), enabled_mod_count=enabled)
         lbl.setText(f"{enabled} / {len(mods)}")
         lbl.setToolTip(self.tr("{0} enabled of {1} mods").format(enabled, len(mods)))
 
@@ -23027,11 +23033,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
         elif isinstance(error, Exception) and not isinstance(
                 error, (FileGraphBusy, FileGraphCancelled, FileGraphStale,
                         OperationBusy, OperationCancelled, InterruptedError)):
-            from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+            from Utils.diagnostics.crash_reports import Failure, report_failure
 
-            report_failure(Failure.FILEGRAPH_PROFILE_LOAD,
-                           component=built_in_component(self._gs.game, "Games"), error=error,
-                           workflow="filegraph", stage="build_profile_graph", **(diagnostics or {}))
+            stages = (diagnostics or {}).get("breadcrumbs", ())
+            stage = stages[-1]["message"] if stages else "build_profile_graph"
+            report_failure(Failure.FILEGRAPH_PROFILE_LOAD, game=self._gs.game, error=error,
+                           workflow="filegraph", stage=stage, **(diagnostics or {}))
         self._notify(self.tr(
             "Could not load the profile file graph. See the log for details."),
             "error")
@@ -24299,6 +24306,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
             (line, classify_log_line(line), timestamp)
             for line, timestamp in batch
         ]
+        for line, severity, _ in records:
+            if severity:
+                record_application_warning(line, severity)
         self._log_lines.extend(records)
         banner_len = min(getattr(self, "_log_banner_len", 0),
                          len(self._log_lines))
@@ -25158,7 +25168,11 @@ def run(startup_timing=None) -> int:
             category="services")
         win._startup_event_loop_wait_started = _startup_time.perf_counter()
         QTimer.singleShot(0, win._startup_event_loop_started)
+    update_game_context(win._gs.game)
+    report_view("tab", win._tabs.active_content())
+    update_application(phase="running", qt_platform=app.platformName())
     reporting_breadcrumb("application", "enter_event_loop")
+    start_watchdog(app)
     rc = app.exec()
     reporting_breadcrumb("application", "leave_event_loop")
 

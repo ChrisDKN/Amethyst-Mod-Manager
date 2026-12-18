@@ -273,6 +273,8 @@ class PluginUIController(QObject):
         for error in self.errors:
             self._report(error)
         self.plugins = {p.id: p for p in plugins}
+        from Utils.diagnostics.crash_reports import update_plugins
+        update_plugins(self.plugins.values())
         self.rows.update(plugins)
         self.reads.refresh()
         self.events.refresh(deliver=False)

@@ -1479,12 +1479,11 @@ class SettingsView(ConnectionsSettingsMixin, OverlayBase):
         self._checkbox(
             g, self.tr("Automatically send crash and critical error reports"),
             uc.load_crash_reporting_enabled, uc.save_crash_reporting,
-            help=self.tr("Enable reporting after your next restart. Amethyst sends queued reports "
-                         "to Sentry when it reopens after a crash or critical error. "
-                         "Reports include system information, recent workflow steps, and any relevant "
-                         "warnings and errors captured for the report. Warnings may contain mod names and paths. "
-                         "Collection failures can include the Nexus collection name and revision, and the game name. "
-                         "Sentry receives your IP address when a report is sent."))
+            help=self.tr("Reporting starts after your next restart. Amethyst sends critical errors to Sentry "
+                          "as they happen and sends crash and freeze reports when it reopens. "
+                          "Reports can include system information, game and deployment details, plugin IDs and versions, "
+                          "mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, "
+                          "paths and Nexus collection details. Sentry receives your IP address."))
         self._finish_section(g)
 
     def _build_shortcuts(self):

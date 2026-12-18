@@ -274,10 +274,11 @@ class OnboardingView(QWidget):
         self._reporting_checkbox.toggled.connect(self._save_reporting_choice)
         v.addWidget(self._reporting_checkbox, 0, Qt.AlignHCenter)
         v.addWidget(self._hint(self.tr(
-            "Send crash and critical error reports to Sentry after your next restart. "
-            "Reports include system information, recent workflow steps, and any relevant "
-            "warnings and errors captured for the report. Warnings may contain mod names and paths. "
-            "Sentry receives your IP address when a report is sent.")))
+            "Reporting starts after your next restart. Amethyst sends critical errors to Sentry "
+             "as they happen and sends crash and freeze reports when it reopens. "
+             "Reports can include system information, game and deployment details, plugin IDs and versions, "
+             "mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, "
+             "paths and Nexus collection details. Sentry receives your IP address.")))
         return outer
 
     def _build_theme_picker(self) -> QWidget:

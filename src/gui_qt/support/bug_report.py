@@ -5,11 +5,11 @@ from uuid import uuid4
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
+    QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
     QScrollArea, QVBoxLayout, QWidget,
 )
 
-from Utils.diagnostics.crash_reports import submit_bug_report
+from Utils.diagnostics.crash_reports import recent_reports, submit_bug_report
 from Utils.diagnostics.report_logs import format_report_log, redact_report_text, warning_lines
 from gui_qt.appearance.theme import active_palette, _c
 from gui_qt.dialogs.base import OverlayBase
@@ -77,6 +77,17 @@ class BugReportOverlay(OverlayBase):
                 editor.setTabChangesFocus(True)
             form.addWidget(editor, int(multiline))
 
+        self._related = QComboBox()
+        self._related.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self._related.setMinimumContentsLength(18)
+        self._related.addItem(self.tr("Do not link an automatic report"), "")
+        for event_id, title in recent_reports():
+            self._related.addItem(f"{title} ({event_id[:8]})", event_id)
+        if self._related.count() > 1:
+            label = QLabel(self.tr("Link to a recent error (optional)"))
+            label.setBuddy(self._related)
+            form.addWidget(label)
+            form.addWidget(self._related)
         self._include_log = QCheckBox(self.tr("Include system information and recent warnings and errors"))
         self._include_log.toggled.connect(self._toggle_attachment)
         layout.addWidget(self._include_log)
@@ -164,7 +175,8 @@ class BugReportOverlay(OverlayBase):
         log = self._get_attachment() if self._include_log.isChecked() else b""
         if log is None:
             return
-        attempt = message, log
+        related = self._related.currentData() or ""
+        attempt = message, log, related
         if attempt != self._last_attempt:
             self._last_attempt = attempt
             self._report_id = uuid4().hex
@@ -175,7 +187,7 @@ class BugReportOverlay(OverlayBase):
 
         def send():
             try:
-                submit_bug_report(report_id, message, log)
+                submit_bug_report(report_id, message, log, associated_event_id=related)
             except Exception:
                 safe_emit(self._submitted, report_id, False)
             else:
@@ -185,7 +197,7 @@ class BugReportOverlay(OverlayBase):
 
     def _set_inputs_enabled(self, enabled):
         for widget in (self._summary, self._description, self._steps, self._expected,
-                       self._include_log, self._cancel, self._send):
+                       self._related, self._include_log, self._cancel, self._send):
             widget.setEnabled(enabled)
         self._preview_button.setEnabled(enabled and self._include_log.isChecked())
 

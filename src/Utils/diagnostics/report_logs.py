@@ -10,7 +10,7 @@ from Utils.processes.watch import redact_text
 
 MAX_LOG_BYTES = 32 * 1024
 MAX_LOG_LINES = 40
-MAX_BREADCRUMBS = 16
+MAX_BREADCRUMBS = 40
 LOG_FILENAME = "amethyst-diagnostics.log"
 _STEAM_RUNTIME_LEVEL = re.compile(r"(?:pressure-vessel|pv|srt|steam-runtime)-[\w.-]+\[\d+\]: ([EW]): ")
 _PROCESS_DIAGNOSTIC = re.compile(
@@ -23,12 +23,14 @@ _URL_PARAMETERS = re.compile(
     r"""(?:<redacted>|[^\s"'<>])+""",
     re.IGNORECASE,
 )
-_COOKIE_HEADER = re.compile(r"(\b(?:set-)?cookie\s*:[ \t]*)[^\r\n]+", re.IGNORECASE)
+_SENSITIVE_HEADER = re.compile(
+    r"""(\b(?:(?:set-)?cookie|(?:proxy-)?authorization)["']?[ \t]*[:=][ \t]*)[^\r\n]+""", re.I,
+)
 _AUTOMATIC_URL = re.compile(r"\b(?:https?|nxm|ftp)://[^\s\"'<>]+", re.IGNORECASE)
-_AUTH_HEADER = re.compile(r"(\b(?:proxy-)?authorization\s*:[ \t]*)[^\r\n]+", re.IGNORECASE)
+_SECRET_KEY = r"(?:(?:refresh[-_]?|access[-_]?|id[-_]?)?token|(?:client[-_]?)?secret|(?:x-)?api[-_]?key|password|passwd|cookie|authorization)"
 _PRIVATE_VALUE = re.compile(
-    r"""(?i)(\b(?:refresh[-_]?token|access[-_]?token|client[-_]?secret|x-api-key|api[-_]?key|password|cookie)"""
-    r"""["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,&;]+)"""
+    rf"""(\b{_SECRET_KEY}["']?\s*[:=]\s*|--{_SECRET_KEY}[ \t]+)"""
+    r"""(?:"(?:\\.|[^"\\\r\n])*(?:"|$)|'(?:\\.|[^'\\\r\n])*(?:'|$)|[^\s,&;]+)""", re.I | re.M,
 )
 _LOCAL_LOG_DETAILS = re.compile(
     r"(?:^|:\s*)(?:[^:\n]*\b(?:cmd|command|env):|adding default launch args:|"
@@ -53,8 +55,9 @@ def classify_log_line(line: str) -> str:
 
 
 def redact_report_text(text: str) -> str:
-    text = _URL_PARAMETERS.sub(r"\1<redacted>", redact_text(text))
-    return _COOKIE_HEADER.sub(r"\1<redacted>", text)
+    text = _SENSITIVE_HEADER.sub(r"\1<redacted>", text)
+    text = _PRIVATE_VALUE.sub(r"\1<redacted>", text)
+    return _URL_PARAMETERS.sub(r"\1<redacted>", redact_text(text))
 
 
 def warning_lines(message: str):
@@ -64,8 +67,7 @@ def warning_lines(message: str):
 
 
 def redact_automatic_text(text: str) -> str:
-    safe = _AUTH_HEADER.sub(r"\1<redacted>", _AUTOMATIC_URL.sub("<url>", text))
-    return redact_report_text(_PRIVATE_VALUE.sub(r"\1<redacted>", safe))
+    return redact_report_text(_AUTOMATIC_URL.sub("<url>", text))
 
 
 def automatic_warning_lines(message: str, *, process_output: bool = False):

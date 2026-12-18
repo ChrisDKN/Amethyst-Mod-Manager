@@ -36,7 +36,7 @@ from Nexus.nexus_meta import (
 from Utils.config_paths import get_requirement_external_tool_mod_ids_path
 from Utils.ca_bundle import resolve_ca_bundle
 from Utils.diagnostics.crash_reports import (
-    mark_reporting_stage, reporting_operation, reporting_snapshot,
+    mark_reporting_stage, operation_details, reporting_operation, reporting_snapshot,
 )
 from Utils.mods.metadata import meta_file_lock
 
@@ -781,17 +781,21 @@ def check_requirements_from_gql(
 
     mark_reporting_stage("check_mod_requirements")
     by_mod_id: dict[int, list[NexusModMeta]] = {}
-    lookup_incomplete = False
+    missing_ids, incomplete_ids = set(), set()
     for meta in domain_installed:
         if meta.mod_id <= 0 or (enabled_only is not None and meta.mod_name not in enabled_only):
             continue
         info = gql_info.get(meta.mod_id)
         if info is None or not info.requirements_complete:
-            lookup_incomplete = True
+            (missing_ids if info is None else incomplete_ids).add(meta.mod_id)
             _log(f"  {meta.mod_name}: could not fetch complete Nexus requirements.")
             save_check(meta, "failed")
             continue
         by_mod_id.setdefault(meta.mod_id, []).append(meta)
+    lookup_incomplete = bool(missing_ids or incomplete_ids)
+    operation_details(requested=len(by_mod_id) + len(missing_ids) + len(incomplete_ids),
+                      returned=len(by_mod_id) + len(incomplete_ids), missing=len(missing_ids),
+                      incomplete=len(incomplete_ids), endpoint_category="graphql")
     if not by_mod_id:
         if lookup_incomplete:
             from Utils.diagnostics.crash_reports import Failure, report_failure
@@ -811,6 +815,7 @@ def check_requirements_from_gql(
             api, [meta for metas in by_mod_id.values() for meta in metas],
             game_domain, log=_log, failed_mod_ids=file_failed)
     if lookup_incomplete or file_failed:
+        operation_details(failed_file_lookups=len(file_failed))
         from Utils.diagnostics.crash_reports import Failure, report_failure
         report_failure(Failure.NEXUS_REQUIREMENTS,
                        reason="mod_lookup_incomplete" if lookup_incomplete else "file_lookup_incomplete",

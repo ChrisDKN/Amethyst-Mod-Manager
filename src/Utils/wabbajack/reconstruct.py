@@ -1132,6 +1132,8 @@ class Reconstruction:
                  elapsed_seconds=round(elapsed, 3))
             succeeded = True
         except BaseException as exc:
+            if current_directive:
+                exc.directive_kind = current_directive.kind
             emit_exception(self.cb.on_log, "reconstruct.archive.failed", exc,
                            archive=archive.name, source=path,
                            directive=current_directive.path if current_directive else None,
@@ -1306,6 +1308,8 @@ class Reconstruction:
                  elapsed_seconds=round(time.monotonic() - started, 3))
             notify("Provided files verified", force=True)
         except BaseException as exc:
+            if current:
+                exc.directive_kind = current.kind
             emit_exception(self.cb.on_log, "reconstruct.inline.failed", exc,
                            path=current.path if current else None,
                            kind=current.kind if current else None,
@@ -1424,6 +1428,7 @@ class Reconstruction:
                  hash=self.results[directive.path]["authored_hash"],
                  elapsed_seconds=round(time.monotonic() - started, 3))
         except BaseException as exc:
+            exc.directive_kind = directive.kind
             with self._lock:
                 self._build_error = exc
             raise

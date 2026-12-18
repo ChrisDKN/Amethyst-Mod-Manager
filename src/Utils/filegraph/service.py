@@ -994,6 +994,8 @@ class ProfileSession:
                 rows = unpack(self._native.incomplete_operations())
             except BaseException as exc:
                 raise _native_error(exc) from exc
+        from Utils.diagnostics.crash_reports import operation_details
+        operation_details(incomplete_operations=len(rows))
         return tuple(OperationRecord.from_wire(row) for row in rows)
 
     def deployed_entries(self) -> tuple[DeployedStateEntry, ...]:
@@ -1136,9 +1138,14 @@ class LibrarySession:
 
     def status(self) -> CatalogStatus:
         try:
-            return CatalogStatus.from_wire(unpack(self._native.status()))
+            status = CatalogStatus.from_wire(unpack(self._native.status()))
         except BaseException as exc:
             raise _native_error(exc) from exc
+
+        from Utils.diagnostics.crash_reports import operation_details
+        operation_details(schema_version=status.schema_version, inventory_generation=status.inventory_generation,
+                          catalog_ready=status.ready, catalog_mods=status.mod_count)
+        return status
 
     def try_inventory_snapshot(
         self, profile_dir: Path,

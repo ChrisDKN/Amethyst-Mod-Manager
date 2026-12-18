@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections import deque
+import atexit
+from collections import Counter, deque
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -10,7 +11,6 @@ import errno
 import fcntl
 from functools import wraps
 from hashlib import sha256
-from itertools import count
 import json
 import os
 from pathlib import Path
@@ -68,7 +68,7 @@ _PLUGIN_CONTEXT = "amethyst_plugin"
 _ERROR_CONTEXT = "amethyst_error"
 _DEPLOYMENT_CONTEXT = "amethyst_deployment"
 _GAME_FIELDS = ("game_name", "game_id", "game_source", "deploy_mode",
-                "deployment_state", "active_deploy_mode")
+                "deployment_state", "active_deploy_mode", "recovery_pending")
 _CONTEXT_FIELDS = {
     _COLLECTION_CONTEXT: ("name", "game_name", "slug", "domain", "revision", "source", "mode",
                           "selected_mods", "required_folders", "missing_files", "missing_modlist_rows",
@@ -78,7 +78,9 @@ _CONTEXT_FIELDS = {
                       "output"),
     _DEPLOYMENT_CONTEXT: _GAME_FIELDS,
 }
-_REPORT_CONTEXTS = {_SYSTEM_CONTEXT, _PLUGIN_CONTEXT, _ERROR_CONTEXT, *_CONTEXT_FIELDS}
+_OPERATION_CONTEXT = "amethyst_operation"
+_APP_CONTEXT = "amethyst_application"
+_REPORT_CONTEXTS = {_OPERATION_CONTEXT, _APP_CONTEXT, _SYSTEM_CONTEXT, _PLUGIN_CONTEXT, _ERROR_CONTEXT, *_CONTEXT_FIELDS}
 _DEPLOY_MODES = {"hardlink", "symlink", "copy", "vfs"}
 _SYSTEM_TAGS = {"distribution": "distro", "architecture": "architecture", "session_type": "session_type"}
 _CODE = re.compile(r"[a-zA-Z0-9_]{1,64}")
@@ -87,10 +89,31 @@ _GL_FIELDS = ("renderer", "vendor", "version", "glsl", "surface", "qt_platform",
 _NIF_GL_CALLBACKS = {"initializeGL", "paintGL", "resizeGL", "resizeEvent", "showEvent", "event",
                      "_on_context_lost", "release_gl", "_render_offscreen", "_grab"}
 _failure_sink = None
+_freeze_sink = None
 _native_context_sink = None
 _crash_breadcrumbs: deque[dict] | None = None
-_diagnostics_lock = threading.Lock()
+_diagnostics_lock = threading.RLock()
 _nif_viewports: dict[int, dict] = {}
+_application = {"phase": "startup"}
+_recent_warnings = deque(maxlen=MAX_LOG_LINES)
+_active_workflows = {}
+_native_dirty = threading.Event()
+_native_ids = ""
+_delivery_wake = threading.Event()
+_health = Counter()
+_recent_reports = deque(maxlen=8)
+_PRIORITY_OPERATIONS = {"deploy_recovery", "restore", "profile_write", "backup_restore", "mod_install_state"}
+
+
+def _health_count(reason):
+    try:
+        from Utils.app_log import app_log
+        _health[reason] += 1
+        n = _health[reason]
+        if n & (n - 1) == 0:
+            app_log(f"[crash reporting] {reason} (session count {n})", defer=True)
+    except Exception:
+        pass
 
 
 class Failure(Enum):
@@ -117,6 +140,9 @@ class Failure(Enum):
 @dataclass
 class _Workflow:
     name: str
+    identifier: str = field(default_factory=lambda: uuid4().hex[:12])
+    started: float = field(default_factory=time.monotonic)
+    details: dict = field(default_factory=dict)
     stages: deque[dict] = field(default_factory=lambda: deque(maxlen=MAX_BREADCRUMBS))
     warnings: deque[str] = field(default_factory=lambda: deque(maxlen=MAX_LOG_LINES))
 
@@ -136,18 +162,29 @@ def reporting_operation(name: str):
     if not failure_reporting_enabled():
         yield
         return
-    token = _workflow.set(_Workflow(name))
+    scope = _Workflow(name)
+    token = _workflow.set(scope)
+    with _diagnostics_lock:
+        _active_workflows[scope.identifier] = scope
     try:
         mark_reporting_stage("started")
         yield
     finally:
+        with _diagnostics_lock:
+            _active_workflows.pop(scope.identifier, None)
+        reporting_breadcrumb(name, "finished")
         _workflow.reset(token)
 
 
 def _record_warning(scope: _Workflow, message: str) -> None:
     try:
         timestamp = time.strftime("%H:%M:%S UTC", time.gmtime())
-        scope.warnings.extend([f"[{timestamp}] {line}" for line in automatic_warning_lines(message)])
+        lines = [f"[{timestamp}] {line}" for line in automatic_warning_lines(message)]
+        if lines:
+            with _diagnostics_lock:
+                scope.warnings.extend(lines)
+                _recent_warnings.extend(lines)
+                _native_dirty.set()
     except Exception:
         pass
 
@@ -195,6 +232,89 @@ def _breadcrumb(message: str, data: dict, *, level="info", timestamp=None) -> di
             "timestamp": time.time() if timestamp is None else timestamp}
 
 
+def update_application(**fields):
+    if _crash_breadcrumbs is None:
+        return
+    with _diagnostics_lock:
+        _application.update(fields)
+        _native_dirty.set()
+
+
+def update_game_context(game):
+    if _crash_breadcrumbs is None:
+        return
+    try:
+        info = game_reporting_context(game, built_in_component(game, "Games")) if game else {}
+        fields = _operation_context(_DEPLOYMENT_CONTEXT, info)
+        with _diagnostics_lock:
+            for key in _GAME_FIELDS:
+                _application.pop(key, None)
+            update_application(**fields)
+    except Exception:
+        pass
+
+
+def update_plugins(plugins):
+    if _crash_breadcrumbs is None:
+        return
+    versions = [f"{p.id}@{p.version}" for p in plugins
+                if re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,99}", p.id or "")
+                and re.fullmatch(r"[a-zA-Z0-9.+_-]{0,48}", p.version or "")]
+    update_application(manager_plugins=", ".join(versions[:24])[:800])
+
+
+def worker_breadcrumb(fn, stage, error=None):
+    if _crash_breadcrumbs is None:
+        return
+    try:
+        module = getattr(fn, "__module__", "") or ""
+        if module.partition(".")[0] not in _APP_MODULES:
+            return
+        component = getattr(fn, "__qualname__", "").split(".<locals>.")[0].split(".")[-1]
+        reporting_breadcrumb("worker", stage, component=component)
+        if error is not None and _CODE.fullmatch(component) and _CODE.fullmatch(module.split(".")[-1]):
+            with _diagnostics_lock:
+                _recent_warnings.append(f"Worker {module.split('.')[-1]}.{component} failed ({_type_name(error)})")
+    except Exception:
+        pass
+
+
+def record_application_warning(message, severity):
+    if _crash_breadcrumbs is None or severity not in {"warning", "error"}:
+        return
+    try:
+        source = re.match(r"\[(qt-guard|filegraph|filemap|loot|plugin-store|nexus|wabbajack|collection|deploy|restore)\]",
+                          message, re.I)
+        if not source:
+            return
+        line = next(automatic_warning_lines(message), "")
+        if line:
+            with _diagnostics_lock:
+                entry = f"[{time.strftime('%H:%M:%S UTC', time.gmtime())}] {line}"
+                if not _recent_warnings or _recent_warnings[-1] != entry:
+                    _recent_warnings.append(entry)
+                    _native_dirty.set()
+    except Exception:
+        pass
+
+
+def report_view(kind, widget, *, closed=False):
+    if _crash_breadcrumbs is None:
+        return
+    name = _type_name(widget) if widget is not None else ""
+    update_application(**{kind: "" if closed else name})
+    reporting_breadcrumb(kind, "closed" if closed else "opened", component=name)
+
+
+def _application_snapshot():
+    with _diagnostics_lock:
+        result = _application.copy()
+        if _active_workflows:
+            result["active_operations"] = ", ".join(
+                f"{scope.name} ({scope.identifier})" for scope in list(_active_workflows.values())[-8:])
+        return result
+
+
 def reporting_breadcrumb(operation: str, stage: str, *, component: str = "") -> dict | None:
     if _failure_sink is None and _crash_breadcrumbs is None:
         return None
@@ -203,11 +323,16 @@ def reporting_breadcrumb(operation: str, stage: str, *, component: str = "") -> 
     data = {"operation": operation, "thread": _thread_role()}
     if _CODE.fullmatch(component):
         data["component"] = component
+    if scope := _workflow.get():
+        data.update(operation_id=scope.identifier, elapsed_ms=int((time.monotonic() - scope.started) * 1000))
     entry = _breadcrumb(stage, data)
     with _diagnostics_lock:
         if _crash_breadcrumbs is not None:
             _crash_breadcrumbs.append(entry)
-        _save_native_context()
+        if operation in {"worker", "dialog", "tab"}:
+            _native_dirty.set()
+        else:
+            _save_native_context()
     return entry
 
 
@@ -223,11 +348,20 @@ def _breadcrumb_history(stages, outcome: dict) -> dict:
     return {"values": [*stages, outcome][-MAX_BREADCRUMBS:]}
 
 
+def operation_details(**fields):
+    scope = _workflow.get()
+    if scope is not None:
+        for key, value in fields.items():
+            if type(value) in (bool, int) or (isinstance(value, str) and _CODE.fullmatch(value)):
+                scope.details[key] = value
+
+
 def reporting_snapshot() -> dict:
     scope = _workflow.get()
     if scope is None:
         return {}
-    return {"breadcrumbs": tuple(scope.stages.copy()), "warnings": tuple(scope.warnings.copy())}
+    return {"breadcrumbs": tuple(scope.stages.copy()), "warnings": tuple(scope.warnings.copy()),
+            "details": scope.details.copy()}
 
 
 def _error_code(error: BaseException | None) -> str:
@@ -242,6 +376,31 @@ def _thread_role() -> str:
     return "main" if threading.current_thread() is threading.main_thread() else "worker"
 
 
+def _app_stack(error):
+    frames = (_frame(frame.f_code.co_filename, line, frame.f_code.co_name)
+              for frame, line in walk_tb(error.__traceback__))
+    return list(deque((frame for frame in frames if frame["in_app"]), maxlen=_MAX_FRAMES))
+
+
+def _type_name(obj):
+    cls = type(obj)
+    if (cls.__module__.partition(".")[0] in _APP_MODULES | {"builtins", "PySide6"}
+            and _CODE.fullmatch(cls.__name__)):
+        return cls.__name__
+    return "other"
+
+
+def annotate_signal_error(error, sig, args):
+    try:
+        details = {"argument_count": len(args), "argument_types": ", ".join(map(_type_name, args[:8]))}
+        match = re.search(r"SignalInstance ([a-zA-Z_]\w{0,63})\(([a-zA-Z0-9_., *:]{0,120})\)", repr(sig))
+        if match:
+            details.update(signal=match[1], expected_types=match[2])
+        error._amethyst_signal = details
+    except Exception:
+        pass
+
+
 def _error_context(error: BaseException) -> dict:
     context = {"thread": _thread_role()}
     seen = set()
@@ -252,6 +411,46 @@ def _error_context(error: BaseException) -> dict:
         name = type(error).__name__
         context[prefix + "exception_type"] = name if _CODE.fullmatch(name) else "PythonException"
         context[prefix + "error_code"] = _error_code(error)
+        if prefix:
+            stack = _app_stack(error)
+            if stack:
+                context[prefix + "stack"] = "\n".join(map(_format_frame, stack[-8:]))
+                context[prefix + "origin"] = _origin(stack)
+        for key in ("directive_kind", "retry_count", "endpoint_category"):
+            value = getattr(error, key, None)
+            if type(value) is int or (isinstance(value, str) and _CODE.fullmatch(value)):
+                context[prefix + key] = value
+        if isinstance(error, OSError):
+            if type(error.errno) is int:
+                context[prefix + "errno"] = error.errno
+            if isinstance(error.filename, str):
+                path = error.filename
+                context[prefix + "path_category"] = next(
+                    (label for root, label in (("/run/media/", "removable"), ("/media/", "removable"),
+                                               ("/tmp/", "temporary"), ("/home/", "home"),
+                                               ("/app/", "package"), ("/usr/", "system"))
+                     if path.startswith(root)), "other")
+        status = getattr(error, "status_code", None)
+        if type(status) is int and 100 <= status <= 599:
+            context[prefix + "http_status"] = status
+        if type(error) is TypeError:
+            signal = getattr(error, "_amethyst_signal", {})
+            for key in ("signal", "expected_types", "argument_count", "argument_types"):
+                value = signal.get(key) if isinstance(signal, dict) else None
+                if type(value) is int or isinstance(value, str) and re.fullmatch(r"[\w., *:]{0,160}", value):
+                    context[prefix + key] = value
+            message = error.args[0] if error.args and isinstance(error.args[0], str) else ""
+            counts = re.search(r"takes (\d+) (?:positional )?arguments? but (\d+) (?:was|were) given", message)
+            if counts:
+                context[prefix + "expected_count"] = int(counts[1][:6])
+                context[prefix + "argument_count"] = int(counts[2][:6])
+            for pattern, code in (("unexpected keyword argument", "unexpected_keyword"),
+                                  ("required positional argument", "missing_argument"),
+                                  ("wrong argument types", "wrong_types"), ("not callable", "not_callable"),
+                                  ("not subscriptable", "not_subscriptable")):
+                if pattern in message:
+                    context[prefix + "reason"] = code
+                    break
         if isinstance(error, json.JSONDecodeError):
             context[prefix + "json_line"] = error.lineno
             context[prefix + "json_column"] = error.colno
@@ -270,6 +469,11 @@ def _error_context(error: BaseException) -> dict:
             if error.args[0].startswith(("Internal C++ object (", "libshiboken: Internal C++ object (")):
                 if error.args[0].endswith("already deleted."):
                     context[prefix + "reason"] = "qt_object_deleted"
+                    owner = re.search(r"\((?:PySide6\.\w+\.)?(\w+)\)", error.args[0])
+                    if owner and _CODE.fullmatch(owner[1]):
+                        context[prefix + "target_type"] = owner[1]
+            elif error.args[0].startswith("Signal source has been deleted"):
+                context[prefix + "reason"] = "qt_signal_deleted"
         cause = error.__cause__
         error = error.__context__ if cause is None and not error.__suppress_context__ else cause
     return context
@@ -320,6 +524,8 @@ def game_reporting_context(game, component: str) -> dict:
         state = {}
     except Exception:
         state = None
+    if isinstance(state, dict):
+        context["recovery_pending"] = int(bool(state.get("recovery_context")))
     active = state.get("deploy_active", False) if isinstance(state, dict) else None
     context["deployment_state"] = "active" if active is True else "inactive" if active is False else "unknown"
     if active is True:
@@ -338,12 +544,61 @@ def _operation_context(name: str, fields: dict) -> dict:
     return context
 
 
+def _storage_context(game):
+    from Utils.fs_check import mount_fs_type
+
+    info = {}
+    devices = []
+    for label, getter in (("game", "get_game_path"), ("staging", "get_effective_mod_staging_path")):
+        try:
+            path = getattr(game, getter)()
+            if not path:
+                continue
+            mount = mount_fs_type(path)
+            if mount and re.fullmatch(r"[a-zA-Z0-9_.-]{1,40}", mount[0]):
+                info[label + "_filesystem"] = mount[0]
+            devices.append(os.stat(path).st_dev)
+            fs = os.statvfs(path)
+            info[label + "_free_mib"] = fs.f_bavail * fs.f_frsize // 1048576
+            info[label + "_read_only"] = bool(fs.f_flag & os.ST_RDONLY)
+        except OSError as exc:
+            info[label + "_access"] = _error_code(exc)
+        except Exception:
+            continue
+    if len(devices) == 2:
+        info["same_device"] = devices[0] == devices[1]
+    return info
+
+
+def _origin(frames):
+    for frame in reversed(frames):
+        if frame["in_app"]:
+            return f'{frame["filename"]}:{frame["function"]}'
+    return ""
+
+
+def _failure_key(tags, context, frames):
+    parts = ["critical_failure"]
+    for key in ("operation", "component", "reason", "stage", "step", "status", "plugin_id", "error"):
+        if key in tags:
+            parts.append(f"{key}:{tags[key]}")
+    for key in ("exception_type", "reason", "signal", "http_status", "directive_kind", "cause_directive_kind",
+                "cause_exception_type", "cause_error_code",
+                "underlying_cause_exception_type", "underlying_cause_error_code"):
+        if key in context:
+            parts.append(f"{key}:{context[key]}")
+    if origin := context.get("underlying_cause_origin") or context.get("cause_origin") or _origin(frames):
+        parts.append(origin)
+    return parts
+
+
 def report_failure(kind: Failure, *, component: str = "", reason: str = "",
                    status: int | None = None, error: BaseException | None = None,
                    graphics: dict | None = None, workflow: str = "", stage: str = "",
                    step: str = "", warnings: tuple[str, ...] | None = None,
                    breadcrumbs: tuple[dict, ...] = (), collection: dict | None = None,
-                   launch: dict | None = None, plugin: dict | None = None, game=None) -> None:
+                   launch: dict | None = None, plugin: dict | None = None, game=None,
+                   details: dict | None = None) -> None:
     sink = _failure_sink
     if sink is None:
         return
@@ -358,7 +613,6 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
                 tags[key] = value
         if type(status) is int and -255 <= status <= 65535:
             tags["status"] = str(status)
-        fingerprint = ["critical_failure", *(f"{k}:{v}" for k, v in tags.items())]
         scope = _workflow.get()
         if scope is not None:
             workflow = workflow or scope.name
@@ -367,12 +621,9 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
         for key, value in (("workflow", workflow), ("stage", stage), ("step", step)):
             if _CODE.fullmatch(value):
                 tags[key] = value
-                if kind is Failure.COLLECTION_INSTALL and key == "stage":
-                    fingerprint.append(f"{key}:{value}")
         event = {
             "level": "error",
             "tags": tags,
-            "fingerprint": fingerprint,
             "exception": {"values": [{"type": "AmethystOperationError", "value": kind.value,
                                       "mechanism": {"type": "generic", "handled": True}}]},
         }
@@ -392,7 +643,6 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
             plugin_id = plugin.get("id", "")
             if isinstance(plugin_id, str) and re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,99}", plugin_id):
                 context["id"] = tags["plugin_id"] = plugin_id
-                fingerprint.append(f"plugin_id:{plugin_id}")
             version = plugin.get("version", "")
             if isinstance(version, str) and re.fullmatch(r"v?[0-9][a-zA-Z0-9.+_-]{0,47}", version):
                 context["version"] = version
@@ -400,29 +650,57 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
                 context["exception_type"] = type(error).__name__
             event["contexts"] = {_PLUGIN_CONTEXT: context}
         if game is not None:
-            game_context = _operation_context(_DEPLOYMENT_CONTEXT, game_reporting_context(game, component))
+            handler = built_in_component(game, "Games") if kind is Failure.WIZARD_LAUNCH else component
+            game_context = _operation_context(_DEPLOYMENT_CONTEXT, game_reporting_context(game, handler))
+            if kind in (Failure.DEPLOY, Failure.DEPLOY_RECOVERY, Failure.RESTORE, Failure.FILEGRAPH_PROFILE_LOAD):
+                game_context.update(_storage_context(game))
             event.setdefault("contexts", {})[_DEPLOYMENT_CONTEXT] = game_context
+        if details is None and scope is not None:
+            details = scope.details.copy()
+        if details:
+            event.setdefault("contexts", {})[_OPERATION_CONTEXT] = {
+                key: value for key, value in details.items() if _CODE.fullmatch(key)
+                and (type(value) in (bool, int) or isinstance(value, str) and _CODE.fullmatch(value))
+            }
         for key in _GAME_FIELDS[1:]:
             value = game_context.get(key, "")
             if isinstance(value, str) and _TAG_ID.fullmatch(value):
                 tags[key] = value
         stages = breadcrumbs or (scope.stages.copy() if scope is not None else ())
+        if stages:
+            operation_id = stages[-1].get("data", {}).get("operation_id")
+            if operation_id:
+                event.setdefault("extra", {})["operation_id"] = operation_id
         if not stages and (checkpoint := tags.get("stage")):
             stages = (_breadcrumb(checkpoint, {"operation": tags.get("workflow", tags["operation"])}),)
+        if _crash_breadcrumbs:
+            earlier = [crumb for crumb in _crash_breadcrumbs.copy()
+                       if not stages or crumb["timestamp"] < stages[0]["timestamp"]]
+            stages = [*earlier[-8:], *stages]
+        outcome = {**tags, "thread": _thread_role()}
+        if scope is not None:
+            outcome.update(operation_id=scope.identifier, elapsed_ms=int((time.monotonic() - scope.started) * 1000))
         event["breadcrumbs"] = _breadcrumb_history(stages, _breadcrumb(
-            "operation_failed", {**tags, "thread": _thread_role()}, level="error"))
+            "operation_failed", outcome, level="error"))
+        context = {}
+        app_frames = []
         if error is not None:
-            event.setdefault("contexts", {})[_ERROR_CONTEXT] = _error_context(error)
-            frames = (_frame(frame.f_code.co_filename, line, frame.f_code.co_name)
-                      for frame, line in walk_tb(error.__traceback__))
-            app_frames = deque((frame for frame in frames if frame["in_app"]), maxlen=_MAX_FRAMES)
+            context = _error_context(error)
+            tags["exception_type"] = context["exception_type"]
+            event.setdefault("contexts", {})[_ERROR_CONTEXT] = context
+            app_frames = _app_stack(error)
             if app_frames:
                 event["exception"]["values"][0]["stacktrace"] = {"frames": list(app_frames)}
         if kind is Failure.NIF_OPENGL and graphics is not None:
-            event["extra"] = {"opengl": _graphics_fields(graphics)}
-        sink(fingerprint, event, warnings=warnings)
+            event.setdefault("extra", {})["opengl"] = _graphics_fields(graphics)
+        event["fingerprint"] = _failure_key(tags, context, app_frames)
+        sink(event["fingerprint"], event, warnings=warnings)
     except Exception:
-        pass
+        _health_count("failure capture failed")
+
+
+def update_graphics(info):
+    update_application(**{f"gl_{k}": v for k, v in _graphics_fields(info).items()})
 
 
 def _graphics_fields(info: dict) -> dict:
@@ -444,8 +722,8 @@ def _save_native_context() -> None:
     if _native_context_sink is not None:
         try:
             _native_context_sink()
-        except OSError:
-            pass
+        except Exception:
+            _health_count("native checkpoint failed")
 
 
 def track_nif_viewport(key: int, graphics: dict | None = None) -> None:
@@ -529,6 +807,10 @@ class _RejectedReport(OSError):
     pass
 
 
+class _AttachmentLimited(OSError):
+    pass
+
+
 class _RateLimited(OSError):
     def __init__(self, retry_at: float):
         super().__init__("Sentry rate limit reached")
@@ -601,6 +883,8 @@ def _post_envelope(auth, envelope) -> None:
     limits = _read_rate_limits(rate_path, now)
     retry_at = max(limits.get(category, 0) for category in categories)
     if retry_at > now:
+        if "error" in categories and max(limits.get(k, 0) for k in ("", "error")) <= now:
+            raise _AttachmentLimited()
         raise _RateLimited(retry_at)
 
     with requests.post(
@@ -614,6 +898,10 @@ def _post_envelope(auth, envelope) -> None:
         if updates:
             limits = _store_rate_limits(rate_path, updates, now)
         if response.status_code == 429:
+            if ("error" in categories and "attachment" in categories
+                    and limits.get("attachment", 0) > now
+                    and max(limits.get(k, 0) for k in ("", "error")) <= now):
+                raise _AttachmentLimited()
             raise _RateLimited(max((limits[category] for category in categories if category in limits),
                                    default=now + 60))
         if not 200 <= response.status_code < 300:
@@ -651,10 +939,22 @@ def _report_metadata() -> dict:
     environment = "testing" if "-" in version else "production"
     if package == "Source":
         environment = "development"
+    tags = {"package_type": package}
+    try:
+        import version as build
+        revision = getattr(build, "__commit__", "")
+        if not revision and package == "Source" and (_SOURCE_ROOT.parent / ".git").exists():
+            import subprocess
+            revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=_SOURCE_ROOT,
+                                               stderr=subprocess.DEVNULL, timeout=1, text=True).strip()
+        if re.fullmatch(r"[a-f0-9]{40,64}", revision):
+            tags["build_commit"] = revision
+    except Exception:
+        pass
     return {
         "release": f"amethyst@{version}",
         "environment": os.environ.get("SENTRY_ENVIRONMENT") or environment,
-        "tags": {"package_type": package},
+        "tags": tags,
     }
 
 
@@ -662,7 +962,25 @@ def _report_directory() -> Path:
     return get_config_dir(create=False) / "logs" / "crash-reports"
 
 
-def submit_bug_report(report_id: str, message: str, log: bytes = b"") -> None:
+def recent_reports():
+    consent = load_crash_reporting_consent()
+    return [(event_id, label) for token, event_id, label in reversed(_recent_reports.copy())
+            if consent and token == consent]
+
+
+def _remember_report(report):
+    event = report["event"]
+    error = event["exception"]["values"][-1]
+    title = error["value"] if error["type"] == "AmethystOperationError" else error["type"]
+    stage = event.get("tags", {}).get("stage")
+    if stage:
+        title += f" ({stage.replace('_', ' ')})"
+    stamp = time.strftime("%d %b %H:%M:%S", time.localtime(event["timestamp"]))
+    if re.fullmatch(r"[a-f0-9]{32}", event["event_id"]):
+        _recent_reports.append((report["consent"], event["event_id"], f"{stamp} · {title[:90]}"))
+
+
+def submit_bug_report(report_id: str, message: str, log: bytes = b"", *, associated_event_id="") -> None:
     from sentry_sdk.envelope import Envelope, Item, PayloadRef
     from sentry_sdk.utils import Dsn
 
@@ -678,6 +996,10 @@ def submit_bug_report(report_id: str, message: str, log: bytes = b"") -> None:
         "level": "info",
         "contexts": {"feedback": {"message": message}},
     }
+    if associated_event_id:
+        if associated_event_id not in dict(recent_reports()):
+            raise OSError("Report link unavailable")
+        event["contexts"]["feedback"]["associated_event_id"] = associated_event_id
     envelope = Envelope(headers={"event_id": report_id})
     envelope.add_item(Item(payload=PayloadRef(json=event), type="feedback"))
     if log:
@@ -687,52 +1009,71 @@ def submit_bug_report(report_id: str, message: str, log: bytes = b"") -> None:
 
 
 def _send_pending(directory: Path, dsn: str, session: str) -> None:
-    from Utils.app_log import app_log
+    deferred = {}
+    attempts = {}
+    while True:
+        _delivery_wake.clear()
+        try:
+            with (directory / ".lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                deferred = _drain_pending(directory, dsn, session, deferred=deferred, attempts=attempts)
+            if not dsn or not (load_crash_reporting_consent() or load_failure_reporting_consent()):
+                return
+            delay = max(1, min(deferred.values()) - time.time()) if deferred else None
+        except BlockingIOError:
+            delay = 15
+        except Exception:
+            _health_count("delivery deferred")
+            delay = 300
+        _delivery_wake.wait(delay)
 
-    try:
-        with (directory / ".lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            deferred = _drain_pending(directory, dsn, session)
-        while deferred:
-            time.sleep(max(0, min(deferred.values()) - time.time()))
-            now = time.time()
-            ready = [path for path, retry_at in deferred.items() if retry_at <= now]
-            if ready:
-                with (directory / ".lock").open("a") as lock:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    remaining = _drain_pending(directory, dsn, session, paths=ready)
-                if remaining:
-                    app_log("[crash reporting] Delivery deferred until the next launch.")
-                for path in ready:
-                    del deferred[path]
-    except BlockingIOError:
-        pass
-    except Exception as exc:
-        app_log(f"[crash reporting] Delivery deferred ({type(exc).__name__}).")
+
+def _delivery_priority(item):
+    path, report = item
+    event = report["event"]
+    operation = (event.get("tags") or {}).get("operation")
+    priority = (0 if "native_pid" in report else 1 if operation in _PRIORITY_OPERATIONS else
+                2 if event.get("level") == "fatal" else 3)
+    return priority, float(event["timestamp"])
 
 
 def _drain_pending(directory: Path, dsn: str, session: str, *,
-                   paths: list[Path] | None = None) -> dict[Path, float]:
+                   deferred: dict[Path, float] | None = None,
+                   attempts: dict[Path, int] | None = None) -> dict[Path, float]:
+    if attempts is None:
+        attempts = {}
     retention = LOG_RETENTION_DAYS * 86400
     cutoff = time.time() - retention
     client = None
     attempted = 0
+    pending = []
+    previous = deferred or {}
     deferred = {}
-    for path in sorted(directory.glob("*.json") if paths is None else paths):
+    for path in directory.glob("*.json"):
         if not re.fullmatch(r"(?:handled-)?[0-9a-f]{32}", path.stem):
             continue
         load_consent = (load_failure_reporting_consent if path.stem.startswith("handled-")
                         else load_crash_reporting_consent)
         try:
             report = json.loads(path.read_text(encoding="utf-8"))
-            if report["session"] == session:
-                continue
+            if not path.stem.startswith("handled-"):
+                if report["session"] == session:
+                    continue
             consent = load_consent()
             if not consent or report["consent"] != consent:
                 path.unlink(missing_ok=True)
                 continue
+            owner = report.get("owner_pid")
+            if (type(owner) is int and owner != os.getpid() and path.stat().st_mtime >= cutoff
+                    and Path(f"/proc/{owner}").exists()):
+                deferred[path] = time.time() + 60
+                continue
+            if previous.get(path, 0) > time.time():
+                deferred[path] = previous[path]
+                continue
             event = report["event"]
-            if not isinstance(event, dict):
+            if (not isinstance(event, dict) or not isinstance(event.get("tags", {}), dict)
+                    or not isinstance(event.get("tags", {}).get("operation", ""), str)):
                 raise ValueError("Invalid report event")
             if "native_pid" in report:
                 native = _read_native_crash(
@@ -750,7 +1091,7 @@ def _drain_pending(directory: Path, dsn: str, session: str, *,
                         level="fatal", timestamp=event["timestamp"]))
             timestamp = float(event["timestamp"])
             exception = event["exception"]
-            tags = event.get("tags")
+            tags = event.get("tags", {})
             if not event.get("breadcrumbs", {}).get("values"):
                 operation = tags.get("operation", "application") if isinstance(tags, dict) else "application"
                 event["breadcrumbs"] = _breadcrumb_history((), _breadcrumb(
@@ -759,30 +1100,56 @@ def _drain_pending(directory: Path, dsn: str, session: str, *,
         except (FileNotFoundError, AttributeError, KeyError, TypeError, ValueError):
             path.unlink(missing_ok=True)
             continue
+        except BlockingIOError:
+            deferred[path] = time.time() + 30
+            continue
         except OSError:
+            _health_count("queue read failed")
             continue
 
         if (timestamp < cutoff or not exception
                 or (isinstance(tags, dict) and tags.get("operation") in {"game_launch", "nexus_server"})):
             path.unlink(missing_ok=True)
-        elif dsn and attempted < _REPORTS_PER_LAUNCH:
-            if client is None:
-                client = _client(dsn)
-            if load_consent() != consent:
-                continue
-            attempted += 1
-            try:
-                if _send_event(client, event, report) is None:
-                    continue
-            except _RejectedReport:
-                pass
-            except OSError as exc:
-                now = time.time()
-                retry_at = exc.retry_at if isinstance(exc, _RateLimited) else now + _DELIVERY_RETRY_DELAY
-                if retry_at < min(timestamp, now) + retention:
-                    deferred[path] = retry_at
-                continue
+        elif dsn:
+            pending.append((path, report))
+
+    for path, report in sorted(pending, key=_delivery_priority):
+        if attempted >= _REPORTS_PER_LAUNCH:
+            deferred[path] = time.time() + 15
+            continue
+        if client is None:
+            client = _client(dsn)
+        load_consent = (load_failure_reporting_consent if path.stem.startswith("handled-")
+                        else load_crash_reporting_consent)
+        if not report["consent"] or load_consent() != report["consent"]:
             path.unlink(missing_ok=True)
+            continue
+        attempted += 1
+        event = report["event"]
+        try:
+            if _send_event(client, event, report) is None:
+                _health_count("SDK declined report")
+                deferred[path] = time.time() + 3600
+                continue
+        except _RejectedReport as exc:
+            _health_count(str(exc))
+        except Exception as exc:
+            now = time.time()
+            if isinstance(exc, _RateLimited):
+                retry_at = exc.retry_at
+            else:
+                _health_count(f"delivery failed ({type(exc).__name__})")
+                attempts[path] = min(10, attempts.get(path, 0) + 1)
+                retry_at = now + min(3600, _DELIVERY_RETRY_DELAY * 2 ** (attempts[path] - 1))
+            deferred[path] = min(max(now + 1, retry_at), float(event["timestamp"]) + retention)
+            continue
+        else:
+            try:
+                _remember_report(report)
+            except Exception:
+                _health_count("report reference unavailable")
+        attempts.pop(path, None)
+        path.unlink(missing_ok=True)
     return deferred
 
 
@@ -796,6 +1163,8 @@ def _format_checkpoint(crumb: dict) -> str:
     operation = data.get("operation", "application")
     qualifiers = ", ".join(data[key] for key in ("component", "thread") if data.get(key))
     suffix = f" ({qualifiers})" if qualifiers else ""
+    if "operation_id" in data:
+        suffix += f" [{data['operation_id']} +{data['elapsed_ms']} ms]"
     return f"[{clock} UTC] {operation}: {crumb['message']}{suffix}"
 
 
@@ -823,6 +1192,7 @@ def _automatic_attachment(event: dict, report: dict) -> bytes:
     extra = event.get("extra", {})
     sections.append(("OpenGL information", _field_lines(extra.get("opengl", {}))))
     for key, title in (("native_frames", "Native stack (most recent call first)"),
+                       ("native_build_ids", "Native library build IDs"),
                        ("other_python_threads", "Other Python threads (most recent call last)")):
         if extra.get(key):
             sections.append((title, (extra[key],)))
@@ -847,6 +1217,8 @@ def _send_event(client, event, report):
             return client.capture_event(event, scope=scope)
         except _RejectedReport:
             status = "rejected"
+        except _AttachmentLimited:
+            status = "rate_limited"
     return client.capture_event({**event, "tags": {**event.get("tags", {}), "diagnostics_attachment": status}})
 
 
@@ -856,12 +1228,17 @@ def _failure_recorder(directory, consent, release, queue_report):
 
     def record(fingerprint, event, *, warnings=None):
         nonlocal sent
-        if sent >= _REPORTS_PER_LAUNCH or load_failure_reporting_consent() != consent:
+        critical = event["tags"]["operation"] in _PRIORITY_OPERATIONS
+        limit = _REPORTS_PER_LAUNCH if critical else _REPORTS_PER_LAUNCH - 1
+        if sent >= limit:
+            _health_count("session failure limit reached")
+            return
+        if load_failure_reporting_consent() != consent:
             return
         signature = sha256(json.dumps([consent, release, fingerprint]).encode()).hexdigest()
         with (directory / ".failure-lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            if sent >= _REPORTS_PER_LAUNCH:
+            if sent >= limit:
                 return
             now = time.time()
             try:
@@ -873,6 +1250,7 @@ def _failure_recorder(directory, consent, release, queue_report):
             recent = {key: stamp for key, stamp in previous.items()
                       if isinstance(stamp, (int, float)) and 0 <= now - stamp < _FAILURE_INTERVAL}
             if signature in recent:
+                _health["duplicates suppressed"] += 1
                 return
             event_id = uuid4().hex
             scope = _workflow.get()
@@ -888,8 +1266,29 @@ def _failure_recorder(directory, consent, release, queue_report):
     return record
 
 
+def _load_native_ids():
+    global _native_ids
+    try:
+        from Utils.diagnostics.system import native_build_ids
+        _native_ids = native_build_ids()
+        _native_dirty.set()
+    except Exception:
+        _health_count("native library details unavailable")
+
+
+def start_watchdog(app):
+    if _freeze_sink is not None:
+        try:
+            from Utils.diagnostics import watchdog
+            watchdog.start(app, _freeze_sink)
+            if _native_context_sink is not None:
+                threading.Thread(target=_load_native_ids, name="native-builds", daemon=True).start()
+        except Exception:
+            _health_count("watchdog unavailable")
+
+
 def start() -> None:
-    global _failure_sink, _native_context_sink, _crash_breadcrumbs
+    global _failure_sink, _native_context_sink, _crash_breadcrumbs, _freeze_sink
     consent = load_crash_reporting_consent()
     failure_consent = load_failure_reporting_consent()
     dsn = os.environ.get("SENTRY_DSN", _DEFAULT_DSN)
@@ -906,7 +1305,17 @@ def start() -> None:
                 return False
             prefix = "handled-" if handled else ""
             tags = {**metadata["tags"], **event.get("tags", {})}
-            event = {**metadata, **event, "event_id": report_id, "tags": tags}
+            event = {**metadata, **event, "event_id": report_id, "tags": tags,
+                     "contexts": dict(event.get("contexts", {}))}
+            if _APP_CONTEXT not in event["contexts"]:
+                event["contexts"][_APP_CONTEXT] = _application_snapshot()
+            for key in ("game_id", "deploy_mode", "deployment_state", "phase", "tab", "dialog"):
+                value = event["contexts"][_APP_CONTEXT].get(key)
+                if isinstance(value, str) and _TAG_ID.fullmatch(value):
+                    tags.setdefault(key, value)
+            if not fields.get("warnings"):
+                history = list(_recent_warnings.copy())
+                fields["warnings"] = history[-8:] if handled else history
             try:
                 system_info = report_system_info()
             except Exception:
@@ -920,7 +1329,11 @@ def start() -> None:
                 "event": event,
                 **fields,
             }
+            if not handled and "native_pid" not in fields:
+                report["owner_pid"] = os.getpid()
             write_atomic_text(directory / f"{prefix}{report_id}.json", json.dumps(report))
+            if handled:
+                _delivery_wake.set()
             return True
 
         if failure_consent:
@@ -937,25 +1350,79 @@ def start() -> None:
 
             def save_native_context():
                 nonlocal last_context
-                event = {"breadcrumbs": {"values": list(crash_breadcrumbs)}}
+                event = {"breadcrumbs": {"values": list(crash_breadcrumbs)},
+                         "contexts": {_APP_CONTEXT: _application_snapshot()}}
+                warnings = list(_recent_warnings)
                 graphics = next(reversed(_nif_viewports.values()), None)
                 if graphics is not None:
                     event.update(tags={"nif_viewer_active": "true"}, extra={"opengl": graphics})
-                if event == last_context:
+                if _native_ids:
+                    event.setdefault("extra", {})["native_build_ids"] = _native_ids
+                if (event, warnings) == last_context:
                     return
-                if queue_report(event_id, event, native_pid=os.getpid()):
-                    last_context = event
+                if queue_report(event_id, event, native_pid=os.getpid(), warnings=warnings):
+                    last_context = event, warnings
 
             with _diagnostics_lock:
                 _native_context_sink = save_native_context
                 _save_native_context()
 
-        attempts = count()
+            def persist_updates():
+                while _native_dirty.wait():
+                    time.sleep(0.5)
+                    with _diagnostics_lock:
+                        _native_dirty.clear()
+                        _save_native_context()
+
+            threading.Thread(target=persist_updates, name="diagnostic-context", daemon=True).start()
+
+        def record_freeze(report_id, elapsed, *, main=None, workers="", recovered=None):
+            if _application["phase"] != "running" or load_crash_reporting_consent() != consent:
+                return None
+            if recovered is None:
+                now = time.time()
+                exception = _exception("UIFreeze", "Qt event loop unresponsive", main)
+                exception["values"][0]["mechanism"]["handled"] = True
+                event = {
+                    "timestamp": now, "level": "error", "exception": exception,
+                    "tags": {"operation": "ui_freeze", "outcome": "no_recovery_observed"},
+                    "contexts": {_APP_CONTEXT: _application_snapshot()},
+                    "breadcrumbs": _breadcrumb_history(crash_breadcrumbs.copy(), _breadcrumb(
+                        "ui_freeze", {"operation": "application"}, level="error", timestamp=now)),
+                    "extra": {"other_python_threads": workers},
+                }
+                warnings = list(_recent_warnings.copy())
+            else:
+                event, warnings = recovered
+                event["tags"]["outcome"] = "recovered"
+            event["contexts"][_APP_CONTEXT]["unresponsive_ms"] = int(elapsed * 1000)
+            if queue_report(report_id, event, warnings=warnings):
+                return event, warnings
+            return None
+
+        _freeze_sink = record_freeze
+        captured = {}
+        capture_lock = threading.Lock()
+        pending_counts = {}
+
+        def flush_counts():
+            if not capture_lock.acquire(timeout=0.1):
+                return
+            try:
+                for report_id, original in pending_counts.items():
+                    try:
+                        queue_report(report_id, original)
+                    except Exception:
+                        _health_count("repeat count unavailable")
+                pending_counts.clear()
+            finally:
+                capture_lock.release()
+
+        atexit.register(flush_counts)
 
         def capture(exc_type, error, tb):
             try:
-                if (issubclass(exc_type, (SystemExit, KeyboardInterrupt, GeneratorExit))
-                        or next(attempts) >= _REPORTS_PER_LAUNCH):
+                if issubclass(exc_type, (SystemExit, KeyboardInterrupt, GeneratorExit)):
                     return
                 traceback = deque(walk_tb(tb), maxlen=_MAX_FRAMES)
                 frames = [_frame(frame.f_code.co_filename, line, frame.f_code.co_name)
@@ -967,6 +1434,7 @@ def start() -> None:
                                             "Uncaught Python exception", frames),
                     "contexts": {_ERROR_CONTEXT: _error_context(error)},
                 }
+                event["contexts"][_APP_CONTEXT] = _application_snapshot()
                 with _diagnostics_lock:
                     event["breadcrumbs"] = _breadcrumb_history(crash_breadcrumbs, _breadcrumb(
                         "uncaught_python_exception", {"exception": event["exception"]["values"][0]["type"],
@@ -977,9 +1445,28 @@ def start() -> None:
                     event["tags"] = {"operation": Failure.NIF_OPENGL.name.lower()}
                     if graphics is not None:
                         event["extra"] = {"opengl": graphics}
-                queue_report(uuid4().hex, event)
+                context = event["contexts"][_ERROR_CONTEXT]
+                key = (*_failure_key({}, context, frames), frames[-1]["lineno"] if frames else 0,
+                       _error_code(error), context.get("attribute"))
+                with capture_lock:
+                    if key in captured:
+                        report_id, original = captured[key]
+                        tags = original.setdefault("tags", {})
+                        repeats = int(tags.get("occurrences", "1")) + 1
+                        tags["occurrences"] = str(repeats)
+                        if repeats <= 10 or repeats % 100 == 0:
+                            queue_report(report_id, original)
+                            pending_counts.pop(report_id, None)
+                        else:
+                            pending_counts[report_id] = original
+                    elif len(captured) < _REPORTS_PER_LAUNCH:
+                        report_id = uuid4().hex
+                        if queue_report(report_id, event):
+                            captured[key] = report_id, event
+                    else:
+                        _health_count("session exception limit reached")
             except Exception:
-                pass
+                _health_count("exception capture failed")
 
         previous_main_hook = sys.excepthook
         previous_thread_hook = threading.excepthook
