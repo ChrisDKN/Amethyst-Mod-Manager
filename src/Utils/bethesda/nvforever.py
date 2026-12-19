@@ -222,6 +222,9 @@ def install_archive(game, archive, *, release=None, log_fn, checkpoint, cancel) 
             raise RuntimeError("The NVForever engine is not a Linux x86-64 executable.")
         binary.chmod(binary.stat().st_mode | 0o100)
         script.chmod(script.stat().st_mode | 0o100)
+        launcher = bundle / "nvforever-launcher"
+        if launcher.is_file():
+            launcher.chmod(launcher.stat().st_mode | 0o100)
         engine = bundle.rename(extracted.root / "engine")
         (engine / ".amethyst-version").write_text(tag + "\n", encoding="utf-8")
         files = tuple(Path("engine", *path.parts[1:]) for path in extracted.files)
@@ -295,15 +298,20 @@ def _ini_settings(lines, section_name="settings"):
                 yield index, key.strip().casefold(), value.strip()
 
 
-def display_state(game, profile_dir: Path) -> dict:
+def _profile_display_settings(home: Path) -> dict[str, str]:
     profile = {}
-    for _, key, value in _ini_settings(_read_ini(_profile_ini(profile_home(profile_dir))).splitlines()):
+    for _, key, value in _ini_settings(_read_ini(_profile_ini(home)).splitlines()):
         if key is not None:
             profile.setdefault(key, value)
     if "display-sync" not in profile and "vsync" in profile:
         profile["display-sync"] = profile["vsync"]
+    return _display_values(profile)
+
+
+def display_state(game, profile_dir: Path) -> dict:
+    profile = _profile_display_settings(profile_home(profile_dir))
     shared = _shared_display_settings(game)
-    settings = DISPLAY_DEFAULTS | _display_values(profile) | shared
+    settings = DISPLAY_DEFAULTS | profile | shared
     identity = (str(profile_dir), str(_display_settings_path(game)), shared, settings)
     return {"settings": settings, "shared": shared, "revision": hashlib.sha256(
         json.dumps(identity, sort_keys=True).encode("utf-8")).hexdigest()}
@@ -374,7 +382,28 @@ def _apply_ttw_start_settings(lines, enabled, newline):
         _insert_ini_lines(lines, section, "General", additions, newline)
 
 
-def _apply_profile_ini(game, home: Path, plugins) -> None:
+def _reconcile_launcher_display(game, home: Path) -> None:
+    from Utils.atomic_write import write_atomic_text
+    from Utils.deployment.locking import game_mutation_lock
+
+    pending = home / ".amethyst-launcher-display.json"
+    with game_mutation_lock(game):
+        if pending.is_symlink():
+            raise ValueError("The NVForever launcher display state must be inside the profile.")
+        try:
+            baseline = _display_values(json.loads(pending.read_text(encoding="utf-8")))
+        except FileNotFoundError:
+            return
+        shared = _shared_display_settings(game)
+        profile = _profile_display_settings(home)
+        changes = {key: profile[key] for key, value in baseline.items()
+                   if shared.get(key) == value and key in profile and profile[key] != value}
+        if changes:
+            write_atomic_text(_display_settings_path(game), json.dumps(shared | changes, indent=2) + "\n")
+        pending.unlink()
+
+
+def _apply_profile_ini(game, home: Path, plugins=None) -> None:
     from Utils.atomic_write import write_atomic_text
 
     shared = _shared_display_settings(game)
@@ -396,7 +425,8 @@ def _apply_profile_ini(game, home: Path, plugins) -> None:
     if missing:
         _insert_ini_lines(lines, section, "Settings",
                           [f"{key}={value}{newline}" for key, value in missing.items()], newline)
-    _apply_ttw_start_settings(lines, any(name.casefold() == _TTW_PLUGIN for name in plugins), newline)
+    if plugins is not None:
+        _apply_ttw_start_settings(lines, any(name.casefold() == _TTW_PLUGIN for name in plugins), newline)
     updated = "".join(lines)
     if updated != text:
         write_atomic_text(ini.resolve(), updated, errors="surrogateescape")
@@ -591,7 +621,8 @@ def _check_flatpak_paths(engine, view, base_files):
         raise RuntimeError(f"The Flatpak host cannot read a staged NVForever mod file: {detail}")
 
 
-def launch(game, profile_dir: Path, session, *, log_fn, launch_id=None):
+def launch(game, profile_dir: Path, session, *, log_fn, launch_id=None, launcher=False):
+    from Utils.atomic_write import write_atomic_text
     from Utils.deployment.locking import game_mutation_lock
     from Utils.environment.xdg import host_env
     from Utils.executables.launch import spawn_process_watched
@@ -610,6 +641,7 @@ def launch(game, profile_dir: Path, session, *, log_fn, launch_id=None):
         raise RuntimeError("Configure a Fallout New Vegas installation for this profile.")
     game_root = Path(game.get_game_path()).resolve(strict=True)
     engine = application_dir(game) / "engine"
+    label = "NVForever Launcher" if launcher else LABEL
     home = profile_home(profile_dir)
     if home.is_symlink():
         raise RuntimeError("The profile's NVForever home must be a directory inside the profile.")
@@ -635,6 +667,9 @@ def launch(game, profile_dir: Path, session, *, log_fn, launch_id=None):
             raise RuntimeError("The selected New Vegas profile is unavailable.")
         if not installed_version(game):
             raise RuntimeError("Install NVForever with the New Vegas wizard.")
+        launcher_exe = engine / "nvforever-launcher"
+        if launcher and not launcher_exe.is_file():
+            raise RuntimeError("The installed NVForever release has no launcher. Install or update NVForever with the New Vegas wizard.")
         env = host_env()
         _require_host_runtime()
         base_data = _base_data(game, game_root)
@@ -645,24 +680,41 @@ def launch(game, profile_dir: Path, session, *, log_fn, launch_id=None):
         if missing:
             raise RuntimeError(f"New Vegas data is missing in {base_data}: {', '.join(missing)}")
         home.mkdir(parents=True, exist_ok=True)
-        game.get_effective_mod_staging_path().mkdir(parents=True, exist_ok=True)
-        views = home / ".amethyst-launches"
-        if views.is_symlink():
-            raise RuntimeError("The NVForever launch folder must be inside the profile.")
-        views.mkdir(mode=0o700, exist_ok=True)
-        # The game operation lease excludes any older launch still using its view.
-        for old_view in views.iterdir():
-            if re.fullmatch(r"[0-9a-f]{32}", old_view.name) and not old_view.is_symlink():
-                shutil.rmtree(old_view, ignore_errors=True)
-        view = views / session.token
-        view.mkdir(mode=0o700)
-        session.add_finish_callback(lambda _completion: shutil.rmtree(view, ignore_errors=True))
-        plugins = _export_profile(game, profile_dir, view, base_files, log_fn=log_fn, checkpoint=checkpoint)
-        if in_flatpak():
-            required = (base_files[name.lower()] for name in ("FalloutNV.esm", *_BASE_ARCHIVES, "Update.bsa"))
-            _check_flatpak_paths(engine, view, required)
-        checkpoint()
-        _apply_profile_ini(game, home, plugins)
+        _reconcile_launcher_display(game, home)
+        data_path = base_data if base_data.name.lower() == "data_core" else game_root
+        if launcher:
+            _apply_profile_ini(game, home)
+            shared = _shared_display_settings(game)
+            if shared:
+                # Keep the settings baseline if Amethyst closes before the launcher.
+                pending = home / ".amethyst-launcher-display.json"
+                write_atomic_text(pending, json.dumps(shared, indent=2) + "\n")
+                session.add_finish_callback(lambda _completion: _reconcile_launcher_display(game, home))
+            env["NVFOREVER_DATA"] = str(data_path)
+            env["NVF_LAUNCHER_CODEMODS_UI"] = "1"
+            command = [str(launcher_exe)]
+        else:
+            game.get_effective_mod_staging_path().mkdir(parents=True, exist_ok=True)
+            views = home / ".amethyst-launches"
+            if views.is_symlink():
+                raise RuntimeError("The NVForever launch folder must be inside the profile.")
+            views.mkdir(mode=0o700, exist_ok=True)
+            # The game operation lease excludes any older launch still using its view.
+            for old_view in views.iterdir():
+                if re.fullmatch(r"[0-9a-f]{32}", old_view.name) and not old_view.is_symlink():
+                    shutil.rmtree(old_view, ignore_errors=True)
+            view = views / session.token
+            view.mkdir(mode=0o700)
+            session.add_finish_callback(lambda _completion: shutil.rmtree(view, ignore_errors=True))
+            plugins = _export_profile(game, profile_dir, view, base_files, log_fn=log_fn, checkpoint=checkpoint)
+            if in_flatpak():
+                required = (base_files[name.lower()] for name in ("FalloutNV.esm", *_BASE_ARCHIVES, "Update.bsa"))
+                _check_flatpak_paths(engine, view, required)
+            checkpoint()
+            _apply_profile_ini(game, home, plugins)
+            # With --data, NVForever takes the plugin list from --mo2.
+            command = [str(engine / "nvforever.sh"), "--data", str(data_path),
+                       "--mo2", str(view), "--profile", "Amethyst"]
 
         directory = _lock_dir()
         launch_id = launch_id or session.token
@@ -678,15 +730,11 @@ def launch(game, profile_dir: Path, session, *, log_fn, launch_id=None):
 
         session.set_identity_callback(publish)
         env["NVFOREVER_HOME"] = str(home)
-        # With --data, NVForever takes the plugin list from --mo2.
-        command = [str(engine / "nvforever.sh"), "--data",
-                   str(base_data if base_data.name.lower() == "data_core" else game_root),
-                   "--mo2", str(view), "--profile", "Amethyst"]
         if in_flatpak():
             overrides = [f"--env={key}={value}" for key, value in env.items()
                          if key.startswith("NVF_") or key in (
-                             "NVFOREVER_HOME", "RUST_LOG", "SteamAppId", "SteamGameId", "SteamOverlayGameId")]
+                             "NVFOREVER_HOME", "NVFOREVER_DATA", "RUST_LOG", "SteamAppId", "SteamGameId", "SteamOverlayGameId")]
             command = ["flatpak-spawn", "--host", f"--directory={engine}", *overrides, *command]
-        log_fn(f"NVForever: launching {profile_dir.name} using {base_data}. Logs: {home / 'logs'}")
+        log_fn(f"{label}: launching {profile_dir.name} using {base_data}. Logs: {home / 'logs'}")
         checkpoint()
-        spawn_process_watched(command, env=env, cwd=engine, label=LABEL, log_fn=log_fn)
+        spawn_process_watched(command, env=env, cwd=engine, label=label, log_fn=log_fn)

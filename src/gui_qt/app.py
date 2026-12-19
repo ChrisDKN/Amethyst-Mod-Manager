@@ -14075,7 +14075,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         else:
             _launch()
 
-    def _play_nvforever(self, game):
+    def _play_nvforever(self, game, *, launcher=False):
         import threading
         from Utils.bethesda import nvforever
         from Utils.processes import game as game_process
@@ -14088,10 +14088,15 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if profile_dir is None:
             self._notify(self.tr("Select a New Vegas profile."), "warning")
             return
+        if launcher and (self._play_in_use() or self._tool_busy or self._deploy_running
+                         or self._install_running or self._col_install_running
+                         or self._staged_finish_running or self._staged_finish_queue or self._post_deploy_action):
+            self._notify(self.tr("Wait for the current manager operation to finish."), "warning")
+            return
 
-        label = nvforever.LABEL
+        label = self.tr("NVForever Launcher") if launcher else nvforever.LABEL
         self._start_play_toast(self.tr("Preparing {0}…").format(label))
-        session = self._new_play_session(label, label)
+        session = self._new_play_session(nvforever.LABEL, label)
         session.begin_preparation()
 
         def failed(detail):
@@ -14104,7 +14109,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 session.attach_launch_report(report)
                 report.set_route("native")
                 try:
-                    nvforever.launch(game, profile_dir, session, log_fn=self._play_log)
+                    nvforever.launch(game, profile_dir, session, log_fn=self._play_log, launcher=launcher)
                 except Exception as exc:
                     self._play_log(f"NVForever: {exc}")
                     if not session.stopping:
@@ -14113,7 +14118,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     if session.end_preparation():
                         report.finish()
                         if report.spawned and not session.finished:
-                            self._play_toast_done.emit(session, self.tr("{0} started").format(label), "success")
+                            message = (self.tr("NVForever Launcher opened. Close it and use Amethyst’s Play button to launch with your active mods.")
+                                       if launcher else self.tr("{0} started").format(label))
+                            self._play_toast_done.emit(session, message, "success")
                     elif session.stopping:
                         self._play_toast_done.emit(session, "", "info")
                     session.finish_dispatch()
@@ -14133,12 +14140,14 @@ class MainWindow(QMainWindow, PluginPanelControls):
             return
         label = self._play_exe_selector.current()
         if self._is_nvforever_entry(label) and which in (
-                "settings", "display", "nvforever_folder", "logs", "steam"):
+                "settings", "display", "nvforever_launcher", "nvforever_folder", "logs", "steam"):
             from Utils.bethesda import nvforever
             if which == "settings":
                 self._open_wizard_tool_by_id(nvforever.WIZARD_ID)
             elif which == "display":
                 self._open_nvforever_display(game)
+            elif which == "nvforever_launcher":
+                self._play_nvforever(game, launcher=True)
             elif which == "steam":
                 self._open_nvforever_steam_shortcut(game)
             else:
@@ -14205,6 +14214,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
             actions = [
                 (self.tr("Install or Update NVForever"),
                  lambda: self._on_play_action("settings"), {"enabled": not running}),
+                (self.tr("Open NVForever Launcher"),
+                 lambda: self._on_play_action("nvforever_launcher"), {"enabled": not running}),
                 (self.tr("NVForever display settings…"),
                  lambda: self._on_play_action("display"), {"enabled": not running}),
                 (self.tr("Steam launch command…"), lambda: self._on_play_action("steam")),
