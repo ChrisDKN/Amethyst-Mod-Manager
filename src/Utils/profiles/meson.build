@@ -7,6 +7,7 @@ py.install_sources(
   'export.py',
   'groups.py',
   'manage.py',
+  'modlist_export.py',
   'state.py',
   'structure.py',
   subdir: 'Utils/profiles',

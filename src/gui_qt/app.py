@@ -12716,6 +12716,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._open_profile_groups_tab()
         elif which == "export":
             self._open_export_profile_tab()
+        elif which == "export_modlist":
+            self._export_modlist()
         elif which == "import":
             self._import_profile()
         elif which == "export_code":
@@ -12724,6 +12726,19 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._import_profile_code()
         else:
             self._append_log(f"[profile] {which} (not wired yet)")
+
+    def _export_modlist(self):
+        game = self._gs.game
+        if game is None or not game.is_configured():
+            self._notify(self.tr("No configured game selected."), "warning")
+            return
+        modlist_path = self._gs.modlist_path()
+        if modlist_path is None or not modlist_path.is_file():
+            self._notify(self.tr("No active profile to export."), "warning")
+            return
+        from gui_qt.profiles.modlist_export import ModListExportOverlay
+        ModListExportOverlay(self.window(), modlist_path, self._gs.staging_dir(),
+                             nexus_domain=game.nexus_game_domain)
 
     def _open_export_profile_tab(self):
         """Open the Export Profile panel scoped over the MODLIST panel (like Profile
@@ -15364,6 +15379,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         actions.extend([
             (self.tr("Export profile…"), lambda: self._on_profile_action("export")),
             (self.tr("Import profile…"), lambda: self._on_profile_action("import")),
+            (self.tr("Export mod list…"), lambda: self._on_profile_action("export_modlist")),
             (self.tr("Export code…"), lambda: self._on_profile_action("export_code")),
             (self.tr("Import code…"), lambda: self._on_profile_action("import_code")),
         ])

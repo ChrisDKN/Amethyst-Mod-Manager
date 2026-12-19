@@ -835,15 +835,14 @@ def _run_portal_save_impl_jeepney(
     return _CANCELLED
 
 
-def _zenity_save(title: str, current_name: str) -> "Path | object | None":
+def _zenity_save(title: str, current_name: str, filters) -> "Path | object | None":
     result = _run_zenity([
         "--file-selection",
         "--save",
         "--confirm-overwrite",
         f"--title={title}",
         f"--filename={current_name}",
-        "--file-filter=JSON files (*.json) | *.json",
-        "--file-filter=All files | *",
+        *(f"--file-filter={label} | {' '.join(globs)}" for label, globs in filters),
     ])
     if result is None:
         return None
@@ -879,7 +878,7 @@ def _run_save_worker(
     chosen = _run_waterfall(
         [
             ("XDG portal SaveFile (jeepney)", lambda: _run_portal_save_impl_jeepney(title, "", current_name=current_name, filters=filters)),
-            ("zenity save", lambda: _zenity_save(title, current_name)),
+            ("zenity save", lambda: _zenity_save(title, current_name, filters)),
             ("tkinter save", lambda: _tkinter_save(title, current_name, tk_filters)),
         ],
         Path, None, "Save path",
