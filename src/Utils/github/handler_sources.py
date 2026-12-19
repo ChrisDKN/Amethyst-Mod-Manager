@@ -66,7 +66,7 @@ class HandlerSources:
     def _lock(self):
         from Utils.games.instances import registry_lock
         self.root.mkdir(parents=True, exist_ok=True)
-        with registry_lock(), (self.root / "lock").open("a") as handle:
+        with registry_lock(owner="game_handlers"), (self.root / "lock").open("a") as handle:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:

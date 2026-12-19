@@ -1431,12 +1431,12 @@ def run_deploy_pipeline(
     mark_reporting_stage("acquire_operation_lock")
     try:
         lease = acquire_game_operation(
-            game, "deploy", owner=operation_owner or "deploy")
+            game, "deploy", owner=operation_owner or "deploy", wait_for_registry=True)
         lease.acquire()
     except OperationBusy as exc:
         if raise_busy:
             raise
-        log_fn(f"Deploy aborted: {exc}")
+        log_fn(f"Deploy failed: {exc}")
         if error_fn is not None:
             error_fn(str(exc))
         return False
@@ -1611,12 +1611,12 @@ def run_restore_pipeline(
             _apply_recorded_restore_paths(game, missing_paths=missing_paths)
         mark_reporting_stage("acquire_operation_lock")
         lease = acquire_game_operation(
-            game, "restore", owner=operation_owner or "restore")
+            game, "restore", owner=operation_owner or "restore", wait_for_registry=True)
         lease.acquire()
     except OperationBusy as exc:
         if raise_busy:
             raise
-        log_fn(f"Restore aborted: {exc}")
+        log_fn(f"Restore failed: {exc}")
         return False
     except OSError as exc:
         message = f"Restore aborted: could not acquire the operation lock: {exc}"

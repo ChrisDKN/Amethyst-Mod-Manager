@@ -7,6 +7,7 @@ import os
 import re
 import stat
 import threading
+import time
 import unicodedata
 from contextlib import contextmanager
 from functools import wraps
@@ -38,8 +39,8 @@ _known_games = {}
 
 
 @contextmanager
-def registry_lock():
-    from Utils.operations import acquire_resource_operation
+def registry_lock(*, owner=None, wait=False):
+    from Utils.operations import OperationBusy, acquire_resource_operation
 
     if getattr(_registry_state, "pid", None) == os.getpid() and getattr(_registry_state, "depth", 0):
         _registry_state.depth += 1
@@ -48,13 +49,25 @@ def registry_lock():
         finally:
             _registry_state.depth -= 1
         return
-    with acquire_resource_operation("game-instance-registry", "game_instances", blocking=False):
+    lease = acquire_resource_operation("game-instance-registry", "game_instances",
+                                       owner=owner, blocking=False)
+    deadline = time.monotonic() + (5 if wait else 0)
+    while True:
+        try:
+            lease.acquire()
+            break
+        except OperationBusy:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            time.sleep(min(0.1, remaining))
+    try:
         _registry_state.pid = os.getpid()
         _registry_state.depth = 1
-        try:
-            yield
-        finally:
-            _registry_state.depth = 0
+        yield
+    finally:
+        _registry_state.depth = 0
+        lease.release()
 
 
 def _read(path):

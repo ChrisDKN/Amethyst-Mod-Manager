@@ -42,7 +42,8 @@ def register_desktop_launch(game, session, profile_dir, companions, *, deploy_re
 
     with acquire_game_operation(
             game, 'launch', owner='desktop:play',
-            companion_ids=frozenset(peer.token for peer in companions)) as lease:
+            companion_ids=frozenset(peer.token for peer in companions),
+            wait_for_registry=True) as lease:
         if companions and hasattr(game, 'deploy'):
             if game.get_deploy_active():
                 if profile_dir is None or game.get_last_deployed_profile() != profile_dir.name:

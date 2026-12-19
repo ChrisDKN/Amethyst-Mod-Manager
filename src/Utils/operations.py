@@ -21,6 +21,14 @@ class OperationBusy(RuntimeError):
     def __init__(self, details: dict[str, Any]):
         self.details = details
         holder = details.get("holder") or {}
+        if details.get("resource") == "game-instance-registry":
+            if holder.get("owner") == "game_handlers":
+                message = "Amethyst is updating game handlers. Please try again shortly."
+            else:
+                message = ("Amethyst's game instance registry is in use. "
+                           "Please try again when the current operation finishes.")
+            super().__init__(message)
+            return
         operation = holder.get("operation") or "operation"
         game_name = holder.get("game_name")
         pid = holder.get("pid")
@@ -125,12 +133,14 @@ def _write_metadata(fd: int, metadata: dict[str, Any]) -> None:
 
 class OperationLease:
     def __init__(self, game: Any, operation: str, owner: str | None = None, *,
-                 companion_ids: frozenset[str] = frozenset()):
+                 companion_ids: frozenset[str] = frozenset(),
+                 wait_for_registry: bool = False):
         self.game = game
         self.operation = operation
         self.owner = owner or operation
         self.resources = _operation_resources(game)
         self._companion_ids = companion_ids
+        self._wait_for_registry = wait_for_registry
         self._files: list[tuple[int, str]] = []
         self._process_acquired = False
         self._registry_context = None
@@ -162,8 +172,9 @@ class OperationLease:
 
         try:
             from Utils.games.instances import registry_lock
-            self._registry_context = registry_lock()
-            self._registry_context.__enter__()
+            context = registry_lock(owner=self.operation, wait=self._wait_for_registry)
+            context.__enter__()
+            self._registry_context = context
             directory = _lock_dir()
             flags = os.O_RDWR | os.O_CREAT
             flags |= getattr(os, "O_CLOEXEC", 0)
@@ -341,8 +352,10 @@ def acquire_game_operation(
     *,
     owner: str | None = None,
     companion_ids: frozenset[str] = frozenset(),
+    wait_for_registry: bool = False,
 ) -> OperationLease:
-    return OperationLease(game, operation, owner, companion_ids=companion_ids)
+    return OperationLease(game, operation, owner, companion_ids=companion_ids,
+                          wait_for_registry=wait_for_registry)
 
 
 def acquire_resource_operation(
