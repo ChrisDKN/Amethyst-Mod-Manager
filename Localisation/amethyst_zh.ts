@@ -16650,7 +16650,7 @@ Daily: {1}</source>
     </message>
     <message>
       <source>Loading gallery…</source>
-      <translation type="unfinished">Loading gallery…</translation>
+      <translation>正在加载图库......</translation>
     </message>
     <message>
       <source>Could not load the gallery.</source>
@@ -16666,7 +16666,7 @@ Daily: {1}</source>
     </message>
     <message>
       <source>Loading image…</source>
-      <translation type="unfinished">Loading image…</translation>
+      <translation>正在加载图片……</translation>
     </message>
     <message>
       <source>Could not load this image.</source>
@@ -16729,7 +16729,7 @@ Daily: {1}</source>
     </message>
     <message>
       <source>Loading image…</source>
-      <translation type="unfinished">Loading image…</translation>
+      <translation>正在加载图片……</translation>
     </message>
     <message>
       <source>Could not load the gallery.</source>
@@ -26050,9 +26050,7 @@ Choose the install destination, then click Next.</source>
       <source>This replaces all files in the existing mod folder, including any local changes.
 
 {0}</source>
-      <translation type="unfinished">This replaces all files in the existing mod folder, including any local changes.
-
-{0}</translation>
+      <translation>这将移除已有的模组文件夹中的所有文件，包括所有本地进行的更改。</translation>
     </message>
     <message>
       <source>Replace</source>
