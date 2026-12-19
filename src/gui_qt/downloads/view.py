@@ -12,12 +12,17 @@ import time
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QTreeView, QAbstractItemView, QMenu,
+    QWidget, QVBoxLayout, QTreeView, QAbstractItemView, QMenu, QComboBox,
 )
 
 import Utils.downloads.core as dc
+from Utils.config_paths import (
+    get_download_cache_dir, get_download_cache_dir_for_game,
+)
+from Utils.downloads.cache import enumerate_game_caches
 from Utils.downloads.locations import (
     archive_path_key, load_hidden_archive_paths, save_hidden_archive_paths,
+    is_cache_default_disabled,
 )
 from gui_qt.downloads.model import (
     DownloadsModel, COLUMNS, COL_CHECK, COL_NAME, COL_SIZE, COL_DOWNLOADED,
@@ -45,6 +50,9 @@ class DownloadsView(QWidget):
         self.game = None
         self.profile_dir = None
         self.game_name_getter = None      # callable -> active game name | None
+        self._configured_game_name = None
+        self._selected_cache_game = None
+        self._cache_header_row = None
         self.on_install = None            # callback(path) - per-row / selected
         self.on_move = None
         self.on_toggle_hidden = None
@@ -93,10 +101,14 @@ class DownloadsView(QWidget):
         self.game = game
         self.profile_dir = Path(profile_dir) if profile_dir is not None else None
         self.game_name_getter = game_name_getter
+        name = self._game_name()
+        if name != self._configured_game_name:
+            self._configured_game_name = name
+            self._selected_cache_game = None
         self._dirty = True
         # Start watching immediately so files added before the tab is first
         # opened still mark it dirty (it'll rebuild on show).
-        self._update_watch_dirs(self._game_name())
+        self._update_watch_dirs(self._cache_game_name())
 
     def set_visible_tab(self, visible: bool):
         self._is_visible = visible
@@ -169,8 +181,58 @@ class DownloadsView(QWidget):
         self._has_paired_buttons = False
         self._install_width_before_pair = install_width
         self._restore_column_visibility()
+        self._cache_combo = QComboBox(self._tree.viewport())
+        self._cache_combo.setAccessibleName(self.tr("Game download cache"))
+        self._cache_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self._cache_combo.setMinimumContentsLength(0)
+        self._cache_combo.hide()
+        self._cache_combo.activated.connect(self._on_cache_game_selected)
+        self._cache_geometry_timer = QTimer(self)
+        self._cache_geometry_timer.setSingleShot(True)
+        self._cache_geometry_timer.timeout.connect(self._position_cache_selector)
+        self._model.modelReset.connect(self._on_cache_model_reset)
+        hdr.sectionResized.connect(self._schedule_cache_geometry)
+        hdr.sectionMoved.connect(self._schedule_cache_geometry)
+        hdr.geometriesChanged.connect(self._schedule_cache_geometry)
+        self._tree.verticalScrollBar().valueChanged.connect(self._schedule_cache_geometry)
+        self._tree.horizontalScrollBar().valueChanged.connect(self._schedule_cache_geometry)
         self._tree.viewport().installEventFilter(self)
         v.addWidget(self._tree, 1)
+
+    def _on_cache_model_reset(self):
+        self._cache_header_row = next((
+            row for row in range(self._model.rowCount())
+            if self._model.entry(row).is_section_header
+            and self._model.entry(row).section_name == "Mod Manager Cache"
+        ), None)
+        self._schedule_cache_geometry()
+
+    def _schedule_cache_geometry(self, *_args):
+        self._cache_geometry_timer.start(0)
+
+    def _position_cache_selector(self):
+        row = self._cache_header_row
+        if row is None or not self._cache_combo.count():
+            self._cache_combo.hide()
+            return
+        rects = [self._tree.visualRect(self._model.index(row, col))
+                 for col in (COL_SIZE, COL_DOWNLOADED)
+                 if not self._tree.isColumnHidden(col)]
+        if len(rects) == 2 and (rects[0].united(rects[1]).width()
+                                == rects[0].width() + rects[1].width()):
+            rect = rects[0].united(rects[1])
+        elif rects:
+            rect = max(rects, key=lambda r: r.width())
+        else:
+            rect = self._tree.visualRect(self._model.index(row, COL_NAME))
+            if rect.width() >= 285:
+                rect.setLeft(rect.left() + 175)
+        rect = rect.adjusted(4, 3, -4, -3)
+        if not rect.isValid() or not self._tree.viewport().rect().intersects(rect):
+            self._cache_combo.hide()
+            return
+        self._cache_combo.setGeometry(rect)
+        self._cache_combo.show()
 
     def _on_context_menu(self, pos):
         index = self._tree.indexAt(pos)
@@ -245,6 +307,7 @@ class DownloadsView(QWidget):
         if obj is self._tree.viewport():
             if event.type() == QEvent.Resize:
                 self._fit_name_to_width()
+                self._schedule_cache_geometry()
             # Keep ordinary clicks with the delegate until a drag starts.
             elif (event.type() == QEvent.MouseButtonPress
                     and event.button() == Qt.LeftButton):
@@ -425,6 +488,7 @@ class DownloadsView(QWidget):
         self._update_download_progress_width()
         self._fit_name_to_width()
         self._tree.viewport().update()
+        self._schedule_cache_geometry()
         self._save_column_visibility()
 
     def _save_column_visibility(self):
@@ -455,8 +519,41 @@ class DownloadsView(QWidget):
         except Exception:
             return None
 
+    def _cache_game_name(self):
+        return self._selected_cache_game or self._game_name()
+
+    def _refresh_cache_games(self):
+        active = self._game_name()
+        names = []
+        if active and not is_cache_default_disabled():
+            names.append(active)
+            try:
+                active_cache = get_download_cache_dir_for_game(active).resolve()
+                names.extend(path.name for path in enumerate_game_caches()
+                             if path.name not in {active, ".amethyst", "wabbajack"}
+                             and path.resolve() != active_cache)
+            except (OSError, RuntimeError):
+                pass
+        if self._selected_cache_game not in names:
+            self._selected_cache_game = None
+        combo = self._cache_combo
+        if names != [combo.itemData(i) for i in range(combo.count())]:
+            combo.clear()
+            for name in names:
+                combo.addItem(name, name)
+        combo.setCurrentIndex(combo.findData(self._cache_game_name()))
+        combo.setToolTip(self.tr("Browse the {0} cache. Installs target {1}.").format(
+            combo.currentText(), active) if names else "")
+
+    def _on_cache_game_selected(self, index: int):
+        name = self._cache_combo.itemData(index)
+        if name and name != self._cache_game_name():
+            self._selected_cache_game = name
+            self.refresh()
+
     def _rescan(self):
-        name = self._game_name()
+        self._refresh_cache_games()
+        name = self._cache_game_name()
         self._update_watch_dirs(name)
         self._hidden_paths = load_hidden_archive_paths()
         self._all_entries = dc.scan_download_dirs(name)
@@ -480,7 +577,8 @@ class DownloadsView(QWidget):
             filetypes_exclude=frozenset(self._exc_exts) or None,
             search=self._search,
             hidden_paths=frozenset(self._hidden_paths),
-            show_hidden=self._show_hidden)
+            show_hidden=self._show_hidden,
+            keep_cache_header=True)
         self._model.set_rows(
             rows, installed, hidden_paths=frozenset(self._hidden_paths))
         self._schedule_uninstalled_expiry(installed.next_uninstalled_expiry)
@@ -512,6 +610,11 @@ class DownloadsView(QWidget):
         mod is removed (in-app or externally)."""
         watched = set(self._watcher.directories())
         wanted = {str(p) for p in dc.get_scan_dirs(game_name) if p.is_dir()}
+        if game_name and not is_cache_default_disabled():
+            try:
+                wanted.add(str(get_download_cache_dir()))
+            except OSError:
+                pass
         staging = self._staging_dir()
         if staging is not None:
             wanted.add(str(staging))
@@ -560,7 +663,7 @@ class DownloadsView(QWidget):
         return [(ext or "(none)", ext or "(no ext)", n) for ext, n in items]
 
     def location_items(self) -> list[tuple]:
-        return dc.location_options(self._all_entries, self._game_name())
+        return dc.location_options(self._all_entries, self._cache_game_name())
 
     # -- search -------------------------------------------------------------
     def _on_search(self, text: str):
