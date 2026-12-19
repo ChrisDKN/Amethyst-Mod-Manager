@@ -36,8 +36,8 @@ from Utils.diagnostics.crash_reports import (
 )
 from Utils.downloads.resources import current_work, time_phase
 from Utils.archives.process import (
-    extract_zip_member, failure_kind, run_extractor as _run_extractor_cancellable,
-    run_python_extractor)
+    extract_zip_member, failure_kind, is_zip_root_directory,
+    run_extractor as _run_extractor_cancellable, run_python_extractor)
 from Utils.downloads.core import record_download_install
 from amethyst_plugins.lifecycle import (archive_hooks, install_hooks,
                                        before_prepared_install, after_prepared_install)
@@ -1054,6 +1054,8 @@ def _small_zip_fast_path_eligible(archive_path: str) -> bool:
         expanded = 0
         conventional = size_ok and len(members) <= _SMALL_ZIP_MAX_MEMBERS
         for member in members:
+            if is_zip_root_directory(member):
+                continue
             _normalise_relative_install_path(
                 member.filename, label="archive member", allow_empty=False)
             expanded += max(0, member.file_size)
@@ -1309,6 +1311,8 @@ def _extract_archive(archive_path: str, dest_dir: str, log_fn: LogFn,
             for info in infos:
                 if _cancelled():
                     return False
+                if is_zip_root_directory(info):
+                    continue
                 extracted = extract_zip_member(archive, info, dest_dir)
                 mode = (info.external_attr >> 16) & 0o777
                 if mode:
