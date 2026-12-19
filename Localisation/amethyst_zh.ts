@@ -12826,7 +12826,7 @@ Press Deploy to apply your mods, then start the game from Steam, Heroic, Lutris,
     </message>
     <message>
       <source>Preparing {0}…</source>
-      <translation type="unfinished">Preparing {0}…</translation>
+      <translation>正在准备 {0}……</translation>
     </message>
     <message>
       <source>This profile has no NVForever logs yet.</source>
@@ -15948,7 +15948,7 @@ Your modlist was restored before downgrading - use Deploy to put it back.</sourc
     </message>
     <message>
       <source>Cancelling…</source>
-      <translation type="unfinished">Cancelling…</translation>
+      <translation>正在取消……</translation>
     </message>
     <message>
       <source>Cancelled.</source>
@@ -15984,7 +15984,7 @@ Your modlist was restored before downgrading - use Deploy to put it back.</sourc
     </message>
     <message>
       <source>Downloading {0}…</source>
-      <translation type="unfinished">Downloading {0}…</translation>
+      <translation>正在下载 {0}……</translation>
     </message>
   </context>
   <context>
@@ -16650,7 +16650,7 @@ Daily: {1}</source>
     </message>
     <message>
       <source>Loading gallery…</source>
-      <translation>正在加载图库......</translation>
+      <translation>正在加载图库……</translation>
     </message>
     <message>
       <source>Could not load the gallery.</source>
@@ -16662,7 +16662,7 @@ Daily: {1}</source>
     </message>
     <message>
       <source>{0} of {1}</source>
-      <translation type="unfinished">{0} of {1}</translation>
+      <translation>第 {0} 个，共 {1} 个</translation>
     </message>
     <message>
       <source>Loading image…</source>
