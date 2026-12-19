@@ -1679,8 +1679,9 @@ class ConfigureGameView(QWidget):
         # the GUI thread via a Signal before touching any widget (see the note
         # on _ScanSignals). Calling _set_game here directly would segfault Qt.
         from Utils.ui.portal import pick_folder
+        signal = self._sig.game_picked
         pick_folder("Select game install folder",
-                    lambda path: self._sig.game_picked.emit(path))
+                    lambda path: safe_emit(signal, path))
 
     def _on_game_picked(self, path):
         if path:
@@ -1688,8 +1689,9 @@ class ConfigureGameView(QWidget):
 
     def _browse_prefix(self):
         from Utils.ui.portal import pick_folder
+        signal = self._sig.prefix_picked
         pick_folder("Select Proton/Wine prefix (pfx)",
-                    lambda path: self._sig.prefix_picked.emit(path))
+                    lambda path: safe_emit(signal, path))
 
     def _on_prefix_picked(self, path):
         if path:
@@ -1698,9 +1700,10 @@ class ConfigureGameView(QWidget):
 
     def _browse_appimage(self):
         from Utils.ui.portal import pick_file
+        signal = self._sig.appimage_picked
         pick_file(
             "Select OpenMW AppImage",
-            lambda path: self._sig.appimage_picked.emit(path),
+            lambda path: safe_emit(signal, path),
             filters=[("AppImage", ["*.AppImage", "*.appimage"]),
                      ("All files", ["*"])],
         )
@@ -1715,15 +1718,17 @@ class ConfigureGameView(QWidget):
 
     def _browse_staging(self):
         from Utils.ui.portal import pick_folder
+        signal = self._sig.staging_picked
         pick_folder("Select mod staging folder",
-                    lambda path: self._sig.staging_picked.emit(path),
+                    lambda path: safe_emit(signal, path),
                     direct_access=True)
 
     def _browse_saves(self):
         # Same worker-thread caveat as _browse_game - marshal via the signal.
         from Utils.ui.portal import pick_folder
+        signal = self._sig.saves_picked
         pick_folder("Select saves folder",
-                    lambda path: self._sig.saves_picked.emit(path))
+                    lambda path: safe_emit(signal, path))
 
     def _on_saves_picked(self, path):
         if not path:

@@ -1217,11 +1217,20 @@ class WabbajackView(QWidget):
 
     def _game_selected(self, *_):
         game = self._game
+        cache_error = None
         if game and not self._info:
             from Utils.config_paths import get_download_cache_dir_for_game
             self._directory.setText(str(new_installation_directory(Path(game.get_profile_root()))))
-            self._downloads.setText(str(get_download_cache_dir_for_game(game.name)))
+            try:
+                self._downloads.setText(str(get_download_cache_dir_for_game(game.name)))
+            except (OSError, ValueError) as exc:
+                self._downloads.clear()
+                cache_error = str(exc)
         self._invalidate()
+        if cache_error is not None:
+            self._status.setText(self.tr(
+                "Could not open the default download folder. Choose another download folder.\n{0}"
+            ).format(cache_error))
 
     def _path_row(self, parent, field, callback, placeholder):
         """One-line elided path display backed by a hidden line edit."""
@@ -1568,6 +1577,9 @@ class WabbajackView(QWidget):
         if not game:
             self._diag("ui.preflight.game_missing")
             self._status.setText(self.tr("Configure the required game before installing this modlist."))
+            return
+        if not self._downloads.text().strip():
+            self._status.setText(self.tr("Choose a download folder before checking requirements."))
             return
         profiles = self._selected_choices(self._profiles)
         api = self._get_api()
