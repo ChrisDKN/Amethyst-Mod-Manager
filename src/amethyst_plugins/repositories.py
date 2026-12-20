@@ -7,7 +7,10 @@ from copy import deepcopy
 import hashlib
 import importlib.util
 import io
+import os
 from Utils import json_limits as json
+from Utils.memory_cache import ByteLruCache
+from Utils.mods.metadata import meta_file_signature
 from pathlib import Path
 import re
 import sys
@@ -41,12 +44,26 @@ def lookup(game_id, plugin_id, provider_id):
     return plugin, provider
 
 
+_PROVIDER_METADATA_CACHE = ByteLruCache(8 * 1024 * 1024)
+
+
 def _read_provider_metadata(path):
+    path = os.path.abspath(path)
+    signature = meta_file_signature(path)
+    cached = _PROVIDER_METADATA_CACHE.get(path)
+    if signature is not None and cached is not None and cached[0] == signature:
+        return cached[1]
+
     parser = configparser.ConfigParser(interpolation=None)
     try:
-        parser.read(path, encoding="utf-8")
+        loaded = parser.read(path, encoding="utf-8")
     except configparser.Error as exc:
         raise ValueError("The installed mod's metadata file is malformed.") from exc
+    if not (parser.has_section("ManagerPluginSource")
+            or parser.has_section("ManagerPluginUpdate")):
+        parser = None
+    if loaded and signature is not None and meta_file_signature(path) == signature:
+        _PROVIDER_METADATA_CACHE.put(path, (signature, parser))
     return parser
 
 
@@ -54,8 +71,11 @@ def installed(path):
     path = Path(path)
     if not path.is_file():
         return None
-    parser = _read_provider_metadata(path)
-    if not parser.has_section("ManagerPluginSource"):
+    return _installed_record(_read_provider_metadata(path))
+
+
+def _installed_record(parser):
+    if parser is None or not parser.has_section("ManagerPluginSource"):
         return None
     record = dict(parser["ManagerPluginSource"])
     for key in ("plugin_id", "provider_id"):
@@ -168,10 +188,10 @@ def catalogue(game, record, log, control=None):
 
 def update_state(path):
     parser = _read_provider_metadata(path)
-    if not parser.has_section("ManagerPluginUpdate"):
+    if parser is None or not parser.has_section("ManagerPluginUpdate"):
         return {}
     result = json.loads(parser.get("ManagerPluginUpdate", "state", fallback="{}"))
-    record = installed(path)
+    record = _installed_record(parser)
     if not isinstance(result, dict) or record is None or result.get("identity") != record["identity"]:
         return {}
     ignored = parser.getboolean("ManagerPluginUpdate", "ignoreUpdate", fallback=False)
