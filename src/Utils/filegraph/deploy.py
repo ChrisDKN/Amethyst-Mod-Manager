@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Iterator
 
+from Utils.filegraph.constants import ROOT_FOLDER_NAME
 from Utils.filegraph.models import DeployEntry, DeploymentPlan
 
 
@@ -27,6 +28,34 @@ class ActiveDeployment:
 
 
 _local = threading.local()
+
+
+def missing_source(plan: DeploymentPlan, *, root_folder_enabled: bool) -> Path | None:
+    """Find a stale source using one directory listing per source directory."""
+    directories: dict[bytes, set[bytes]] = {}
+    roots: dict[Path, bytes] = {}
+    for entry in plan.entries:
+        if entry.source_root is None:
+            continue
+        if entry.mod_name == ROOT_FOLDER_NAME and not root_folder_enabled:
+            continue
+        root = roots.get(entry.source_root)
+        if root is None:
+            root = roots[entry.source_root] = os.fsencode(entry.source_root)
+        source = os.path.join(root, entry.source_rel)
+        directory, name = os.path.split(source)
+        files = directories.get(directory)
+        if files is None:
+            try:
+                with os.scandir(directory) as listing:
+                    files = {item.name for item in listing
+                             if item.is_file(follow_symlinks=False)}
+            except (FileNotFoundError, NotADirectoryError):
+                return Path(os.fsdecode(source))
+            directories[directory] = files
+        if name not in files:
+            return Path(os.fsdecode(source))
+    return None
 
 
 def begin(profile_session, snapshot_generation: int, link_mode: str) -> ActiveDeployment:

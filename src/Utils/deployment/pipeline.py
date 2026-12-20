@@ -1036,16 +1036,45 @@ def _run_deploy_pipeline(
             else LinkMode.HARDLINK
         )
         from Utils.filegraph.deploy import begin as begin_filegraph_deployment
+        from Utils.filegraph.deploy import missing_source
         from Utils.filegraph.models import FileGraphStale
         mark_reporting_stage("plan_deployment")
         if progress_fn is not None:
             progress_fn(0, 0, "Building the deployment plan…")
 
+        refreshed_missing_sources = False
+
         def begin_validated_deployment():
+            nonlocal filegraph_generation, refreshed_missing_sources
+            # The catalog can only be refreshed before reserving the deployment journal.
+            while True:
+                plan = filegraph_profile.build_deployment_plan(filegraph_generation)
+                if progress_fn is not None:
+                    progress_fn(0, 0, "Checking deployment sources…")
+                missing = missing_source(plan, root_folder_enabled=root_folder_enabled)
+                if missing is None:
+                    break
+                if refreshed_missing_sources:
+                    raise RuntimeError(
+                        f"Deployment source is still missing after refreshing the modlist: {missing}")
+                refreshed_missing_sources = True
+                staging = game.get_effective_mod_staging_path()
+                if not staging.is_dir():
+                    raise RuntimeError(f"Mod staging folder is unavailable: {staging}")
+                log_fn(f"Deployment source missing: {missing}. "
+                       "Refreshing the modlist and rebuilding the deployment plan.")
+                if progress_fn is not None:
+                    progress_fn(0, 0, "Refreshing modlist after external file changes…")
+                from Utils.mods.modlist import sync_modlist_with_mods_folder
+                sync_modlist_with_mods_folder(profile_dir / "modlist.txt", staging)
+                filegraph_library.refresh(profile_dir)
+                filegraph_profile.ensure_reconciled(
+                    operation_hint={"kind": "deployment"})
+                filegraph_generation = filegraph_profile.snapshot().generation
             validate_plan = getattr(game, "validate_deployment_plan", None)
             if callable(validate_plan):
                 validate_plan(
-                    filegraph_profile.build_deployment_plan(filegraph_generation),
+                    plan,
                     root_folder_enabled=root_folder_enabled,
                 )
             return begin_filegraph_deployment(

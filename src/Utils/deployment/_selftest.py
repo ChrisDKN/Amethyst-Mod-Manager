@@ -74,6 +74,9 @@ class _ProfileSession:
     def incomplete_operations(self):
         return ()
 
+    def build_deployment_plan(self, _generation: int):
+        return self.plan
+
     def begin_deployment(self, _generation: int, _mode: str):
         return "test-transaction", self.plan
 
@@ -98,6 +101,7 @@ class _Library:
 
 class _PipelineGame:
     name = "Transfer Failure Test"
+    game_id = "transfer_failure_test"
     restore_before_deploy = False
     root_folder_deploy_enabled = True
     wine_dll_overrides: dict[str, str] = {}
@@ -129,16 +133,19 @@ class _PipelineGame:
     def get_last_deployed_profile(self):
         return None
 
-    def set_active_profile_dir(self, path: Path) -> None:
-        self._active_profile_dir = Path(path)
+    def set_active_profile_dir(self, path: Path | None) -> None:
+        self._active_profile_dir = Path(path) if path is not None else None
 
-    def load_paths(self) -> None:
+    def load_paths(self, **_kwargs) -> None:
         return None
 
     def get_effective_root_folder_path(self) -> Path:
         return self.root_folder
 
     def get_effective_mod_staging_path(self) -> Path:
+        return self.staging
+
+    def get_mod_staging_path(self) -> Path:
         return self.staging
 
     def get_effective_filemap_path(self) -> Path:
