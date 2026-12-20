@@ -76,6 +76,8 @@ def run_install(request, *, callbacks=None, control=None, report=None):
             last_phase, last_emit = phase, now
 
     def report_install_failure(exc):
+        if getattr(exc, "_amethyst_dependency_reported", False):
+            return
         stage = _INSTALL_PHASES.get(last_phase, "installation")
         record_reporting_warning("Wabbajack install failed", exc)
         report_failure(Failure.WABBAJACK_INSTALL, component=built_in_component(request.game, "Games"),

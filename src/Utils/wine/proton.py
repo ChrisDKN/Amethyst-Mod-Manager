@@ -11,11 +11,15 @@ identical across both front-ends.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
 from Utils.launchers.steam import proton_run_command
+from Utils.wine.diagnostics import (
+    dependency_failure, dependency_process, dependency_stage,
+    dependency_verification, report_dependency,
+)
 
 LogFn = Callable[[str], None]
 
@@ -46,6 +50,7 @@ class PrefixToolsTarget:
     _prefix_path: Path
     proton_script: Path
     env: dict
+    reporting_game: object | None = field(default=None, repr=False, compare=False)
 
     def get_prefix_path(self) -> Path:
         return self._prefix_path
@@ -57,11 +62,11 @@ class PrefixToolsTarget:
 #   102  = already installed / no-op
 #   1638 = another (newer) version already present
 #   3010 = installed, reboot required
-#   1    = ambiguous under Wine but ~always means the runtime is already present
-#          and the bundle declined to reinstall - treat as done, not a failure.
+#   1    = ambiguous under Wine; accept only when the runtime is verified.
 DOTNET_OK_CODES: frozenset[int] = frozenset({0, 102, 1638, 3010, 1})
 
 
+@report_dependency(lambda args: f"dotnet{args['version']}")
 def install_dotnet_runtime(
     version: str,
     proton_script: "Path",
@@ -71,6 +76,9 @@ def install_dotnet_runtime(
     log_fn: LogFn = _noop,
     status_fn: "Callable[[str], None] | None" = None,
     dep_key: "str | None" = None,
+    game=None,
+    wizard=None,
+    source: str = "",
 ) -> bool:
     """Download (cached) + silently install the .NET desktop runtime *version*
     into the prefix behind *proton_script*/*env*.
@@ -87,16 +95,19 @@ def install_dotnet_runtime(
     from Utils.ca_bundle import download_file
     from Utils.config_paths import get_dotnet_cache_dir
     from Utils.wine.protontricks import (
-        dotnet_dep_key, mark_dep_installed, prefix_downgrade_warning,
+        PREFIX_INSTALLER_TIMEOUT_S, dotnet_dep_key, mark_dep_installed, prefix_downgrade_warning,
         run_prefix_installer,
     )
 
     _status = status_fn or (lambda _m: None)
 
     dl_url = DOTNET_URLS.get(version)
+    dependency_stage("preflight", method="silent_installer", version=version)
     if dl_url is None:
         log_fn(f"no download URL known for .NET {version}.")
+        dependency_failure("unsupported_version")
         return False
+    dependency_stage("preflight", version=dl_url.rpartition("/")[0].rpartition("/")[2])
 
     # Older Proton driving a newer prefix hangs under runinprefix - refuse with
     # the fix instead of sitting on a dead progress bar (GH#333).
@@ -105,8 +116,10 @@ def install_dotnet_runtime(
     if stale_prefix:
         _status(f".NET {version}: prefix needs a downgrade first.")
         log_fn(f".NET {version}: {stale_prefix}")
+        dependency_failure("prefix_downgrade_required")
         return False
 
+    dependency_stage("download")
     cache_path = get_dotnet_cache_dir() / f"windowsdesktop-runtime-{version}-win-x64.exe"
     if not cache_path.is_file():
         _status(f"Downloading .NET {version} runtime…")
@@ -118,6 +131,7 @@ def install_dotnet_runtime(
 
     _status(f"Installing .NET {version} (silent)…\n(this can take a minute or two)")
     log_fn(f"installing .NET {version} in prefix (silent) …")
+    dependency_stage("install")
     rc, output = run_prefix_installer(
         # runinprefix: no steam.exe shim, so the silent install doesn't show
         # the game as "Running" in Steam (the prefix already exists here).
@@ -128,17 +142,33 @@ def install_dotnet_runtime(
         label=f".NET {version}", log_fn=log_fn,
         proton_script=proton_script, compat_data=compat_data,
     )
+    dependency_process(rc, output, PREFIX_INSTALLER_TIMEOUT_S)
     if rc is None:
         _status(f".NET {version} install timed out - see log.")
         return False                    # run_prefix_installer logged the abort
     if rc not in DOTNET_OK_CODES:
+        dependency_failure("installer_exit")
         log_fn(f".NET {version} installer exited with code {rc}.")
         if output:
             log_fn(f".NET {version} output:\n{output}")
         return False
 
-    if prefix_path and Path(prefix_path).is_dir():
-        mark_dep_installed(Path(prefix_path), dep_key or dotnet_dep_key(version))
+    dependency_stage("verify")
+    from Utils.wine.health import detect_component
+    try:
+        verified = detect_component(f"dotnet{version}", Path(prefix_path)) if prefix_path else None
+    except (OSError, ValueError) as exc:
+        dependency_verification(None)
+        dependency_failure("verification_failed", exc)
+        log_fn(f".NET {version}: runtime verification failed: {exc}")
+        return False
+    dependency_verification(verified)
+    if verified is not True:
+        dependency_failure("verification_failed")
+        log_fn(f".NET {version} installer exited with code {rc}, but the Windows Desktop runtime could not be verified.")
+        _status(f".NET {version} installation could not be verified.")
+        return False
+    mark_dep_installed(Path(prefix_path), dep_key or dotnet_dep_key(version))
 
     if rc == 1:
         _status(f".NET {version} already installed - continuing.")
@@ -461,9 +491,12 @@ def launch_exe_in_prefix(game, exe_path, log_fn: LogFn = _noop) -> bool:
 # ---------------------------------------------------------------------------
 # Installers (run on a worker thread; return True on success)
 # ---------------------------------------------------------------------------
+@report_dependency("vcredist")
 def install_vcredist(game, log_fn: LogFn = _noop) -> bool:
+    dependency_stage("resolve_runner", method="silent_installer")
     proton_script, env = resolve_proton_env(game, log_fn)
     if proton_script is None:
+        dependency_failure("runner_unavailable")
         return False
     get_prefix = getattr(game, "get_prefix_path", None)
     prefix_path = (get_prefix() if callable(get_prefix)
@@ -472,13 +505,15 @@ def install_vcredist(game, log_fn: LogFn = _noop) -> bool:
     return bool(_impl(proton_script, env, log_fn=log_fn, prefix_path=prefix_path))
 
 
-def install_d3dcompiler_47(game, log_fn: LogFn = _noop, *, strict_prefix: bool = False) -> bool:
+@report_dependency("d3dcompiler_47")
+def install_d3dcompiler_47(game, log_fn: LogFn = _noop, *, strict_prefix: bool = False,
+                          wizard=None) -> bool:
     from Utils.wine.protontricks import install_d3dcompiler_47 as _impl
     from Utils.launchers.steam import game_steam_id
     steam_id = game_steam_id(game)
     prefix_path = game.get_prefix_path()
     return bool(_impl(steam_id, log_fn=log_fn, prefix_path=prefix_path,
-                      strict_prefix=strict_prefix, game=game))
+                      strict_prefix=strict_prefix, game=game, wizard=wizard))
 
 
 def install_xact(game, log_fn: LogFn = _noop, *, strict_prefix: bool = False) -> bool:
@@ -495,7 +530,8 @@ def install_xact(game, log_fn: LogFn = _noop, *, strict_prefix: bool = False) ->
     return ok
 
 
-def install_lavfilters(game, log_fn: LogFn = _noop, *, strict_prefix: bool = False) -> bool:
+def install_lavfilters(game, log_fn: LogFn = _noop, *, strict_prefix: bool = False,
+                       source: str = "") -> bool:
     """Install LAV Filters (winetricks ``lavfilters``) into the game's prefix.
 
     Registers real DirectShow decoders so games that stream their radio/music
@@ -505,9 +541,10 @@ def install_lavfilters(game, log_fn: LogFn = _noop, *, strict_prefix: bool = Fal
     300 s default the DLL-drop verbs get."""
     from Utils.wine.protontricks import install_winetricks_verb
     return install_winetricks_verb(game, "lavfilters", log_fn=log_fn, timeout=600,
-                                  strict_prefix=strict_prefix)
+                                  strict_prefix=strict_prefix, source=source)
 
 
+@report_dependency("lavfilters")
 def repair_lavfilters(game, log_fn: LogFn = _noop, *, strict_prefix: bool = False) -> bool:
     """Repair an unhealthy LAV Filters installation.
 
@@ -524,9 +561,11 @@ def repair_lavfilters(game, log_fn: LogFn = _noop, *, strict_prefix: bool = Fals
         prefix_path = game.get_prefix_path()
     except Exception as exc:
         log_fn(f"LAV Filters: could not read the prefix path: {exc}")
+        dependency_failure("prefix_unavailable", exc)
         return False
     if prefix_path is None:
         log_fn("LAV Filters: no prefix is configured for this game.")
+        dependency_failure("prefix_unavailable")
         return False
 
     pfx = wine_reg.normalize_pfx(Path(prefix_path))
@@ -536,9 +575,12 @@ def repair_lavfilters(game, log_fn: LogFn = _noop, *, strict_prefix: bool = Fals
         log_fn("LAV Filters: files are missing or incomplete; running the installer.")
         return install_lavfilters(game, log_fn=log_fn, strict_prefix=strict_prefix)
 
+    dependency_stage("resolve_runner", method="register_filters")
     proton_script, resolved_env = resolve_proton_env(game, log_fn)
     if proton_script is None:
+        dependency_failure("runner_unavailable")
         return False
+    dependency_stage("preflight", runner=proton_script)
     env = dict(resolved_env or {})
     env.setdefault("WINEDEBUG", "-all")
 
@@ -549,9 +591,11 @@ def repair_lavfilters(game, log_fn: LogFn = _noop, *, strict_prefix: bool = Fals
     stale_prefix = prefix_downgrade_warning(proton_script, compat_data)
     if stale_prefix:
         log_fn(f"LAV Filters: {stale_prefix}")
+        dependency_failure("prefix_downgrade_required")
         return False
 
     log_fn("LAV Filters: files are present; repairing DirectShow registrations …")
+    dependency_stage("install")
     all_ok = True
     for name in filter_names:
         win_filter = rf"C:\Program Files (x86)\LAV Filters\x86\{name}"
@@ -578,6 +622,9 @@ def repair_lavfilters(game, log_fn: LogFn = _noop, *, strict_prefix: bool = Fals
             log_fn(f"LAV Filters: registered {name}.")
             continue
         all_ok = False
+        dependency_process(rc, output, 60)
+        if rc is not None:
+            dependency_failure("installer_exit")
         if rc is not None:
             detail = f": {output}" if output else ""
             log_fn(f"LAV Filters: regsvr32 failed for {name} (exit {rc}){detail}")
@@ -588,8 +635,11 @@ def repair_lavfilters(game, log_fn: LogFn = _noop, *, strict_prefix: bool = Fals
     # Do not claim success merely because regsvr32 returned zero.  The same
     # registry-backed check that raised the warning is the source of truth.
     from Utils.wine.health import HealthStatus, check_lavfilters
+    dependency_stage("verify")
     check = check_lavfilters(pfx)
+    dependency_verification(check.status is HealthStatus.OK)
     if check.status is not HealthStatus.OK:
+        dependency_failure("verification_failed")
         log_fn("LAV Filters: registration commands completed, but the DirectShow "
                "registrations are still not visible in the prefix.")
         return False
@@ -597,14 +647,17 @@ def repair_lavfilters(game, log_fn: LogFn = _noop, *, strict_prefix: bool = Fals
     return True
 
 
+@report_dependency(lambda args: "dotnet" + str(args["version"]).replace(".", ""))
 def install_dotnet(game, version: str, log_fn: LogFn = _noop) -> bool:
     """Download (cached) + silently install the .NET desktop runtime *version*
     into the game's prefix. Mirrors the Tk panel's ``_run_install_dotnet``
     worker. Thin wrapper over :func:`install_dotnet_runtime`."""
     if version == "4.8":
         return install_dotnet48(game, log_fn)
+    dependency_stage("resolve_runner", method="silent_installer", version=version)
     proton_script, env = resolve_proton_env(game, log_fn)
     if proton_script is None:
+        dependency_failure("runner_unavailable")
         return False
     prefix_path = game.get_prefix_path()
     try:
@@ -612,12 +665,16 @@ def install_dotnet(game, version: str, log_fn: LogFn = _noop) -> bool:
             version, proton_script, env, prefix_path, log_fn=log_fn)
     except Exception as e:
         log_fn(f"Error: {e}")
+        dependency_failure("", e)
         return False
 
 
+@report_dependency("dotnet48")
 def install_dotnet48(game, log_fn: LogFn = _noop) -> bool:
     from Utils.wine.framework import install_framework_runtime
+    dependency_stage("resolve_runner", method="framework_installer", version="4.8")
     proton_script, env = resolve_proton_env(game, log_fn)
     if proton_script is None:
+        dependency_failure("runner_unavailable")
         return False
     return install_framework_runtime(proton_script, env, game.get_prefix_path(), log_fn)

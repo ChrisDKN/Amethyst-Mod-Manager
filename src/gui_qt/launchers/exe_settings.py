@@ -620,9 +620,9 @@ class ExeSettingsView(QWidget):
                     log("Java: could not resolve a prefix - pick a Proton "
                         "version or deploy/launch the game once first.")
                     return
-                _script, compat_data, _env = result
+                script, compat_data, _env = result
                 from Utils.wine.jre import install_windows_jre
-                install_windows_jre(compat_data, log_fn=log)
+                install_windows_jre(compat_data, log_fn=log, game=game, proton_script=script)
             finally:
                 safe_emit(self._install_java_done)
 

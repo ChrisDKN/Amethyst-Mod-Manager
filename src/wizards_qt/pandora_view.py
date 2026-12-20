@@ -451,7 +451,8 @@ class PandoraView(QWidget):
                     install_net10(
                         proton_script, compat_data, env,
                         log_fn=lambda m: self._log(f"Pandora Wizard: {m}"),
-                        status_fn=lambda t: safe_emit(self._deps_status_sig, t, ""))
+                        status_fn=lambda t: safe_emit(self._deps_status_sig, t, ""),
+                        wizard=self)
                     safe_emit(self._deps_status_sig,
                         self.tr(".NET 10 installed successfully."), ok_text())
                 safe_emit(self._goto_step_sig, self._PG_RUN)

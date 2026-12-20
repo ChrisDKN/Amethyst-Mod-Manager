@@ -256,13 +256,13 @@ class CreationKitView(WizardViewBase):
                 if not is_dep_installed(pfx, D3D_DEP_KEY):
                     safe_emit(self._run_status_sig,
                               self.tr("Installing d3dcompiler_47…"), "")
-                    install_d3dcompiler_47("", log_fn=_wlog, prefix_path=pfx)
+                    install_d3dcompiler_47("", log_fn=_wlog, prefix_path=pfx, wizard=self)
                 if not is_dep_installed(pfx, VCREDIST_DEP_KEY):
                     safe_emit(self._run_status_sig,
                               self.tr("Installing VC++ Redistributable (first run "
                               "only)…"), "")
                     install_vcredist(proton_script, env, log_fn=_wlog,
-                                     prefix_path=pfx)
+                                     prefix_path=pfx, wizard=self)
 
                 link_plugins_txt(game, pfx, _wlog)
                 link_mygames(game, pfx, _wlog)

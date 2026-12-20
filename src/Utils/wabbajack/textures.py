@@ -195,6 +195,7 @@ def install_compressonator(stop=None, *, request=None, log=None):
 
 def prepare_texture_runtime(target, stop=None, log=None, *, request=None):
     from types import SimpleNamespace
+    from Utils.wine.diagnostics import dependency_report, dependency_stage
     from Utils.wine.protontricks import install_vcredist
     request = request or SimpleNamespace(texconv=target, proton=None, setup_options={})
     request.texconv = target
@@ -212,43 +213,46 @@ def prepare_texture_runtime(target, stop=None, log=None, *, request=None):
         from Utils.executables.launch import shutdown_prefix_wineserver
         prefix = _prefix(request)
         backup = None
-        try:
-            for attempt in range(2):
-                try:
-                    emit(log, "texture.runtime.install_attempt", attempt=attempt + 1,
-                         prefix=prefix)
-                    _, env = _command(request, [])
-                    if stop is not None and stop.is_set():
-                        raise InterruptedError("Texture setup stopped")
-                    if not install_vcredist(request.proton, env, log_fn=log, prefix_path=prefix / "pfx"):
-                        raise WabbajackError("Could not install the texture tool's Visual C++ runtime")
-                    probe_texture_tool(request, stop, log=log)
-                    if backup:
-                        shutil.rmtree(backup)
-                    emit(log, "texture.runtime.prepare.completed", prefix=prefix,
-                         attempt=attempt + 1)
-                    return
-                except InterruptedError:
-                    raise
-                except (WabbajackError, OSError) as exc:
-                    emit_exception(log, "texture.runtime.install_failed", exc,
-                                   attempt=attempt + 1)
-                    if attempt:
+        with dependency_report("vcredist", game=getattr(request, "game", None),
+                               source="wabbajack_texture", runner=request.proton, cancel=stop):
+            try:
+                for attempt in range(2):
+                    try:
+                        emit(log, "texture.runtime.install_attempt", attempt=attempt + 1,
+                             prefix=prefix)
+                        dependency_stage("prepare_prefix")
+                        _, env = _command(request, [])
+                        if stop is not None and stop.is_set():
+                            raise InterruptedError("Texture setup stopped")
+                        if not install_vcredist(request.proton, env, log_fn=log, prefix_path=prefix / "pfx"):
+                            raise WabbajackError("Could not install the texture tool's Visual C++ runtime")
+                        probe_texture_tool(request, stop, log=log)
+                        if backup:
+                            shutil.rmtree(backup)
+                        emit(log, "texture.runtime.prepare.completed", prefix=prefix,
+                             attempt=attempt + 1)
+                        return
+                    except InterruptedError:
                         raise
+                    except (WabbajackError, OSError) as exc:
+                        emit_exception(log, "texture.runtime.install_failed", exc,
+                                       attempt=attempt + 1)
+                        if attempt:
+                            raise
+                        shutdown_prefix_wineserver(request.proton, prefix, log_fn=log)
+                        backup = prefix.with_name(prefix.name + f".failed-{time.time_ns()}")
+                        if prefix.exists():
+                            prefix.rename(backup)
+                            emit(log, "texture.runtime.prefix_quarantined",
+                                 prefix=prefix, backup=backup)
+            finally:
+                if backup and backup.exists():
                     shutdown_prefix_wineserver(request.proton, prefix, log_fn=log)
-                    backup = prefix.with_name(prefix.name + f".failed-{time.time_ns()}")
                     if prefix.exists():
-                        prefix.rename(backup)
-                        emit(log, "texture.runtime.prefix_quarantined",
-                             prefix=prefix, backup=backup)
-        finally:
-            if backup and backup.exists():
-                shutdown_prefix_wineserver(request.proton, prefix, log_fn=log)
-                if prefix.exists():
-                    shutil.rmtree(prefix)
-                backup.replace(prefix)
-                emit(log, "texture.runtime.prefix_restored",
-                     prefix=prefix, backup=backup)
+                        shutil.rmtree(prefix)
+                    backup.replace(prefix)
+                    emit(log, "texture.runtime.prefix_restored",
+                         prefix=prefix, backup=backup)
 
 
 def _command(request, arguments):

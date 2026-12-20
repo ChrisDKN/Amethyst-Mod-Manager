@@ -64,6 +64,7 @@ _EVENT_KEYS = {"event_id", "timestamp", "level", "platform", "release", "environ
 _SYSTEM_CONTEXT = "amethyst_system"
 _COLLECTION_CONTEXT = "amethyst_collection"
 _LAUNCH_CONTEXT = "amethyst_launch"
+_DEPENDENCY_CONTEXT = "amethyst_dependency"
 _PLUGIN_CONTEXT = "amethyst_plugin"
 _ERROR_CONTEXT = "amethyst_error"
 _DEPLOYMENT_CONTEXT = "amethyst_deployment"
@@ -76,6 +77,10 @@ _CONTEXT_FIELDS = {
     _LAUNCH_CONTEXT: (*_GAME_FIELDS, "target", "route", "failure_step",
                       "runner", "exit_status", "exit_after_ms", "error_code", "exception_type",
                       "output"),
+    _DEPENDENCY_CONTEXT: ("dependency", "version", "method", "source", "wizard",
+                          "runner_type", "runner", "runner_version", "runner_source",
+                          "verification", "exit_status",
+                          "timeout_seconds", "timed_out", "elapsed_ms", "output"),
     _DEPLOYMENT_CONTEXT: _GAME_FIELDS,
 }
 _OPERATION_CONTEXT = "amethyst_operation"
@@ -118,6 +123,7 @@ def _health_count(reason):
 
 class Failure(Enum):
     WIZARD_LAUNCH = "Wizard tool launch failed"
+    WINDOWS_DEPENDENCY_INSTALL = "Windows dependency installation failed"
     DEPLOY = "Deployment failed"
     DEPLOY_RECOVERY = "Deployment needs recovery"
     RESTORE = "Game restore failed"
@@ -590,7 +596,8 @@ def _origin(frames):
 
 def _failure_key(tags, context, frames):
     parts = ["critical_failure"]
-    for key in ("operation", "component", "reason", "stage", "step", "status", "plugin_id", "error"):
+    for key in ("operation", "component", "dependency", "method", "reason",
+                "stage", "step", "status", "plugin_id", "error"):
         if key in tags:
             parts.append(f"{key}:{tags[key]}")
     for key in ("exception_type", "reason", "signal", "missing_module", "http_status", "directive_kind", "cause_directive_kind",
@@ -608,7 +615,8 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
                    graphics: dict | None = None, workflow: str = "", stage: str = "",
                    step: str = "", warnings: tuple[str, ...] | None = None,
                    breadcrumbs: tuple[dict, ...] = (), collection: dict | None = None,
-                   launch: dict | None = None, plugin: dict | None = None, game=None,
+                   launch: dict | None = None, dependency: dict | None = None,
+                   plugin: dict | None = None, game=None,
                    details: dict | None = None) -> None:
     sink = _failure_sink
     if sink is None:
@@ -649,6 +657,12 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
         elif kind is Failure.WIZARD_LAUNCH and launch:
             context = _operation_context(_LAUNCH_CONTEXT, launch)
             event["contexts"] = {_LAUNCH_CONTEXT: context}
+        elif kind is Failure.WINDOWS_DEPENDENCY_INSTALL and dependency:
+            context = _operation_context(_DEPENDENCY_CONTEXT, dependency)
+            event["contexts"] = {_DEPENDENCY_CONTEXT: context}
+            for key in ("dependency", "method"):
+                if _CODE.fullmatch(context.get(key, "")):
+                    tags[key] = context[key]
         elif kind is Failure.PLUGIN_CLOSE and plugin:
             context = {}
             plugin_id = plugin.get("id", "")
@@ -661,7 +675,9 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
                 context["exception_type"] = type(error).__name__
             event["contexts"] = {_PLUGIN_CONTEXT: context}
         if game is not None:
-            handler = built_in_component(game, "Games") if kind is Failure.WIZARD_LAUNCH else component
+            handler = (built_in_component(game, "Games")
+                       if kind in (Failure.WIZARD_LAUNCH, Failure.WINDOWS_DEPENDENCY_INSTALL)
+                       else component)
             game_context = _operation_context(_DEPLOYMENT_CONTEXT, game_reporting_context(game, handler))
             if kind in (Failure.DEPLOY, Failure.DEPLOY_RECOVERY, Failure.RESTORE, Failure.FILEGRAPH_PROFILE_LOAD):
                 game_context.update(_storage_context(game))

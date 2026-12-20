@@ -14,6 +14,10 @@ from pathlib import Path
 
 from Utils.atomic_write import atomic_writer, write_atomic_text
 from Utils.wine import registry
+from Utils.wine.diagnostics import (
+    dependency_failure, dependency_process, dependency_stage,
+    dependency_verification, report_dependency,
+)
 
 
 _PACKAGES = {
@@ -114,6 +118,7 @@ class _Installer:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
+                dependency_failure("prefix_busy")
                 raise RuntimeError(".NET Framework setup is already running for this prefix") from None
             try:
                 yield
@@ -132,7 +137,11 @@ class _Installer:
             proton_run_command(self.proton, "runinprefix", *map(str, args), env=env, host_cwd=self.prefix),
             env, self.prefix, label=label, log_fn=self.log, timeout=timeout,
             proton_script=self.proton, compat_data=env.get("STEAM_COMPAT_DATA_PATH", self.prefix))
+        if not allow_failure:
+            dependency_process(rc, output, timeout)
         if rc not in (0, 194) and not allow_failure:
+            if rc is not None:
+                dependency_failure("installer_exit")
             details = self.job / "installer-error.log"
             from Utils.diagnostics.privacy import redact_paths
             details.write_text(redact_paths(output), encoding="utf-8")
@@ -297,32 +306,40 @@ class _Installer:
     def install(self):
         from Utils.processes.game import matching_pids, prefix_markers
         if matching_pids(prefix_markers(self.prefix)) != set():
+            dependency_failure("prefix_in_use")
             raise RuntimeError("Close the game and all tools using its prefix before installing .NET Framework 4.8")
         self.job.mkdir(exist_ok=True, mode=0o700)
         if self.job.is_symlink() or any((self.job / name).is_symlink() for name in ("backup", "failed", "state.json", "lock")):
             raise RuntimeError(f"Unexpected symlink in the .NET recovery directory: {self.job}")
         with self.locked():
+            dependency_stage("recover_prefix")
             self.recover()
+            dependency_stage("verify_existing")
             try:
                 if self.probe():
+                    dependency_verification(True)
                     self.log(".NET Framework 4.8 is already installed and passed execution checks.")
                     return True
             except RuntimeError as exc:
                 self.log(f"Existing .NET installation needs repair: {exc}")
                 self.stop()
+            dependency_stage("download", method="framework_installer", version="4.8")
             packages = {v: _download(v, self.log) for v in (("4.8",) if self.native_clr() else ("4.0", "4.8"))}
             try:
+                dependency_stage("backup_prefix")
                 self.snapshot()
             except Exception:
                 self.recover()
                 raise
             try:
+                dependency_stage("prepare_prefix")
                 self.detach_links()
                 version = registry.read_value(self.prefix, r"Software\Wine", "Version", hive=registry.HIVE_USER)
                 if "4.0" in packages:
                     self.remove_mono()
                     self.run("winecfg", "-v", "winxp")
                     self.log("Installing .NET Framework 4.0 prerequisite; this can take several minutes…")
+                    dependency_stage("install_framework40")
                     self.run(packages["4.0"], "/q", '/c:install.exe /q /norestart',
                              label="Installing .NET Framework 4.0", timeout=1800, overrides="fusion=b")
                     self.configure()
@@ -334,15 +351,26 @@ class _Installer:
                 except ValueError:
                     installed = 0
                 repair = ["/repair"] if installed >= 528040 and self.native_clr() else []
+                dependency_stage("install_framework48")
                 self.run(packages["4.8"], *repair, "/q", "/norestart", label="Installing .NET Framework 4.8",
                          timeout=1800, overrides="fusion=b")
+                dependency_stage("configure_framework")
                 self.configure()
                 if version:
                     self.run("winecfg", "-v", version)
                 else:
                     self.run("reg", "delete", r"HKCU\Software\Wine", "/v", "Version", "/f", allow_failure=True)
                 self.stop()
-                if not self.probe():
+                dependency_stage("verify")
+                try:
+                    verified = self.probe()
+                except Exception as exc:
+                    dependency_verification(False)
+                    dependency_failure("verification_failed", exc)
+                    raise
+                dependency_verification(verified)
+                if not verified:
+                    dependency_failure("verification_failed")
                     raise RuntimeError("Microsoft .NET Framework 4.8 files or registry verification failed")
                 self.stop()
                 self.state("complete")
@@ -356,23 +384,29 @@ class _Installer:
             return True
 
 
+@report_dependency("dotnet48")
 def install_framework_runtime(proton, env, prefix, log_fn):
     from Utils.wine.protontricks import prefix_downgrade_warning
+    dependency_stage("preflight", method="framework_installer", version="4.8")
     if not prefix or not (registry.normalize_pfx(Path(prefix)) / "user.reg").is_file():
+        dependency_failure("prefix_not_initialized")
         log_fn("Configure and initialize the selected game prefix before installing .NET Framework 4.8.")
         return False
     warning = prefix_downgrade_warning(proton, env.get("STEAM_COMPAT_DATA_PATH"))
     if warning:
+        dependency_failure("prefix_downgrade_required")
         log_fn(warning)
         return False
     installer = _Installer(proton, env, prefix, log_fn)
     compat = env.get("STEAM_COMPAT_DATA_PATH")
     if Path(proton).name not in {"wine", "wine64"} and (
             not compat or (Path(compat) / "pfx").resolve() != installer.prefix):
+        dependency_failure("prefix_mismatch")
         log_fn("The selected Proton environment does not point to the configured prefix.")
         return False
     try:
         return installer.install()
     except Exception as exc:
         log_fn(f".NET Framework 4.8: {exc}")
+        dependency_failure("", exc)
         return False

@@ -2887,7 +2887,8 @@ class ConfigureGameView(QWidget):
                         skipped.append("vcredist")
                         continue
                     app_log(f"{game.name}: auto-installing VC++ Redistributable …")
-                    ok = install_vcredist(proton_script, env, log_fn=app_log, prefix_path=prefix)
+                    ok = install_vcredist(proton_script, env, log_fn=app_log, prefix_path=prefix,
+                                          game=game, source="game_setup")
                     (installed if ok else failed).append("vcredist")
                 elif dep == "d3dcompiler_47":
                     if is_dep_installed(prefix, D3D_DEP_KEY):
@@ -2896,7 +2897,8 @@ class ConfigureGameView(QWidget):
                         continue
                     app_log(f"{game.name}: auto-installing d3dcompiler_47 …")
                     ok = install_d3dcompiler_47(
-                        game_steam_id(game), log_fn=app_log, prefix_path=prefix)
+                        game_steam_id(game), log_fn=app_log, prefix_path=prefix,
+                        report_game=game, source="game_setup")
                     (installed if ok else failed).append("d3dcompiler_47")
                 elif dep == "lavfilters":
                     # Same installer the Proton Tools menu entry uses, so a
@@ -2906,7 +2908,7 @@ class ConfigureGameView(QWidget):
                         skipped.append("lavfilters")
                         continue
                     app_log(f"{game.name}: auto-installing LAV Filters (radio/music codecs) …")
-                    ok = install_lavfilters(game, log_fn=app_log)
+                    ok = install_lavfilters(game, log_fn=app_log, source="game_setup")
                     (installed if ok else failed).append("lavfilters")
                 elif (dep.startswith("dotnet")
                       and dep[len("dotnet"):] in DOTNET_VERSIONS):
@@ -2925,7 +2927,8 @@ class ConfigureGameView(QWidget):
                     app_log(f"{game.name}: auto-installing .NET {version} "
                             "Desktop Runtime …")
                     ok = install_dotnet_runtime(
-                        version, proton_script, env, prefix, log_fn=app_log)
+                        version, proton_script, env, prefix, log_fn=app_log,
+                        game=game, source="game_setup")
                     (installed if ok else failed).append(dep)
                 elif dep in WINETRICKS_VERB_DEPS:
                     # Plain winetricks verbs (legacy DirectX redist DLLs).
@@ -2937,7 +2940,7 @@ class ConfigureGameView(QWidget):
                         skipped.append(dep)
                         continue
                     app_log(f"{game.name}: auto-installing {dep} …")
-                    ok = install_winetricks_verb(game, dep, log_fn=app_log)
+                    ok = install_winetricks_verb(game, dep, log_fn=app_log, source="game_setup")
                     (installed if ok else failed).append(dep)
                 else:
                     app_log(f"{game.name}: unknown auto_install dep '{dep}' - skipping.")
@@ -2946,7 +2949,7 @@ class ConfigureGameView(QWidget):
             for index, comp in enumerate(components, start=len(deps)):
                 progress(index, comp)
                 app_log(f"{game.name}: installing {comp} via winetricks …")
-                if _install_via_winetricks(prefix, comp, app_log, game=game):
+                if _install_via_winetricks(prefix, comp, app_log, game=game, source="game_setup"):
                     installed.append(comp)
                 else:
                     app_log(f"{game.name}: {comp} install failed (see log above).")

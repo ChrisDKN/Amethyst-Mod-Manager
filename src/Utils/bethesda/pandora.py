@@ -76,7 +76,7 @@ def net10_installed(compat_data: Path) -> bool:
 
 
 def install_net10(proton_script: Path, compat_data: Path, env: dict,
-                  log_fn=_noop, status_fn=_noop) -> None:
+                  log_fn=_noop, status_fn=_noop, *, wizard=None) -> None:
     """Download (cached) + silently install the .NET 10 desktop runtime into
     the prefix, then mark the dep key. Raises on failure. Blocking.
 
@@ -87,7 +87,7 @@ def install_net10(proton_script: Path, compat_data: Path, env: dict,
 
     ok = install_dotnet_runtime(
         "10", proton_script, env, Path(compat_data) / "pfx",
-        log_fn=log_fn, status_fn=status_fn, dep_key=NET10_DEP_KEY)
+        log_fn=log_fn, status_fn=status_fn, dep_key=NET10_DEP_KEY, wizard=wizard)
     if not ok:
         raise RuntimeError("Pandora .NET 10 install failed (see log).")
 

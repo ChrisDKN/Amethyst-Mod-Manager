@@ -24,6 +24,10 @@ from typing import Callable
 from Utils.app_log import safe_log as _safe_log
 
 from Utils.environment.appimage import in_appimage, strip_appimage_vars
+from Utils.wine.diagnostics import (
+    dependency_failure, dependency_process, dependency_stage, dependency_steam_runner,
+    dependency_verification, report_dependency,
+)
 
 
 def strip_appimage_env(env: dict) -> dict:
@@ -362,6 +366,7 @@ def _get_protontricks_cmd(steam_id: str) -> list[str] | None:
     return [*base, steam_id] if base else None
 
 
+@report_dependency(lambda args: args["component"])
 def _install_via_winetricks(
     prefix_path: Path,
     component: str,
@@ -369,9 +374,12 @@ def _install_via_winetricks(
     timeout: int = 300,
     *,
     game=None,
+    wizard=None,
+    source: str = "",
 ) -> bool:
     """Install *component* directly via the bundled winetricks using WINEPREFIX."""
     from Utils.wine.winetricks import build_winetricks_command
+    dependency_stage("prepare_winetricks", method="winetricks")
     cmd, env = build_winetricks_command(prefix_path, "-q", component,
                                        game=game, log_fn=log_fn)
     if cmd is None:
@@ -379,55 +387,94 @@ def _install_via_winetricks(
 
     log_fn(f"Installing {component} via winetricks (this may take a minute) …")
     try:
+        dependency_stage("winetricks_install")
         # -q = unattended: suppresses the per-DLL regsvr32 success dialogs
         # (xact alone pops ~a dozen) and makes verb installers run silent.
         result = subprocess.run(
             cmd,
             capture_output=True, text=True, timeout=timeout, env=env,
         )
+        dependency_process(result.returncode, (result.stdout or "") + "\n" + (result.stderr or ""), timeout)
         if result.returncode == 0:
+            dependency_stage("verify")
+            if not _verify_installed_component(component, prefix_path, log_fn):
+                return False
             log_fn(f"{component} installed successfully.")
             return True
         else:
+            dependency_failure("installer_exit")
             log_fn(f"{component} install failed: {result.stderr or result.stdout or 'unknown error'}")
             return False
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
+        dependency_process(None, exc.stderr or exc.stdout or "", timeout)
         log_fn(f"{component} install timed out after {timeout // 60} minutes.")
         return False
     except Exception as exc:
+        dependency_failure("installer_error", exc)
         log_fn(f"{component} error: {exc}")
         return False
 
 
+@report_dependency(lambda args: args["component"])
 def _install_via_protontricks(
     steam_id: str,
     component: str,
     log_fn: Callable[[str], None],
     timeout: int = 300,
+    *,
+    prefix_path: Path | None = None,
 ) -> bool:
     """Install *component* via system protontricks against *steam_id*."""
+    dependency_stage("prepare_protontricks", method="protontricks")
     cmd = _get_protontricks_cmd(steam_id)
     if cmd is None:
+        dependency_failure("protontricks_unavailable")
         return False
+    dependency_steam_runner(steam_id)
     # -q = unattended (forwarded to winetricks inside the prefix) - no
     # regsvr32 popups, silent verb installers.
     cmd = cmd + ["-q", component]
     log_fn(f"Installing {component} via protontricks (this may take a minute) …")
     try:
+        dependency_stage("protontricks_install")
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        dependency_process(result.returncode, (result.stdout or "") + "\n" + (result.stderr or ""), timeout)
         if result.returncode == 0:
+            dependency_stage("verify")
+            if not _verify_installed_component(component, prefix_path, log_fn):
+                return False
             log_fn(f"{component} installed successfully.")
             return True
+        dependency_failure("installer_exit")
         log_fn(f"{component} install failed: {result.stderr or result.stdout or 'unknown error'}")
         return False
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
+        dependency_process(None, exc.stderr or exc.stdout or "", timeout)
         log_fn(f"{component} install timed out after {timeout // 60} minutes.")
         return False
     except Exception as exc:
+        dependency_failure("installer_error", exc)
         log_fn(f"{component} error: {exc}")
         return False
 
 
+def _verify_installed_component(component, prefix_path, log_fn):
+    from Utils.wine.health import detect_component
+
+    try:
+        detected = detect_component(component, Path(prefix_path)) if prefix_path else None
+    except (OSError, ValueError) as exc:
+        log_fn(f"{component}: could not verify the installed dependency: {exc}")
+        detected = None
+    dependency_verification(detected)
+    if detected is False:
+        dependency_failure("verification_failed")
+        log_fn(f"{component}: installation completed, but the dependency was not detected in the prefix.")
+        return False
+    return True
+
+
+@report_dependency(lambda args: args["verb"])
 def install_winetricks_verb(
     game,
     verb: str,
@@ -435,6 +482,7 @@ def install_winetricks_verb(
     *,
     timeout: int = 300,
     strict_prefix: bool = False,
+    source: str = "",
 ) -> bool:
     """Install a generic winetricks *verb* into *game*'s Proton prefix.
 
@@ -454,6 +502,7 @@ def install_winetricks_verb(
     if prefix is not None and not Path(prefix).is_dir():
         prefix = None
     if strict_prefix and prefix is None:
+        dependency_failure("prefix_unavailable")
         _log(f"{verb}: the selected prefix is unavailable.")
         return False
 
@@ -477,12 +526,14 @@ def install_winetricks_verb(
     from Utils.launchers.steam import game_steam_id
     steam_id = game_steam_id(game)
     if steam_id and _get_protontricks_cmd(steam_id) is not None:
-        if _install_via_protontricks(steam_id, verb, _log, timeout):
+        if _install_via_protontricks(steam_id, verb, _log, timeout,
+                                     prefix_path=prefix):
             _mark()
             return True
         return False
 
     if prefix is None:
+        dependency_failure("prefix_or_runner_unavailable")
         _log(f"{verb}: no prefix path or working protontricks available - cannot install.")
     return False
 
@@ -495,10 +546,12 @@ def _download_verified(url: str, sha256: str, log_fn: Callable[[str], None]) -> 
         with urllib.request.urlopen(req, timeout=60, context=get_ssl_context()) as resp:
             data = resp.read()
     except Exception as exc:
+        dependency_failure("download_failed", exc)
         log_fn(f"Download failed for {url}: {exc}")
         return None
     digest = hashlib.sha256(data).hexdigest()
     if digest != sha256:
+        dependency_failure("checksum_mismatch")
         log_fn(f"Checksum mismatch for {url} (got {digest}).")
         return None
     return data
@@ -514,11 +567,13 @@ def _install_d3dcompiler_47_fxc2(prefix_path: Path, log_fn: Callable[[str], None
     sys32 = win / "system32"
     syswow64 = win / "syswow64"
     if not sys32.is_dir():
+        dependency_failure("prefix_unavailable")
         log_fn(f"Prefix has no system32 dir at {sys32}.")
         return False
 
     arch = prefix_architecture(prefix_path)
     if arch is None:
+        dependency_failure("prefix_architecture_unknown")
         log_fn("Cannot determine the prefix architecture from system.reg.")
         return False
     sources = [(sys32, _D3DCOMPILER_47_32_URL, _D3DCOMPILER_47_32_SHA256)] if arch == "win32" else [
@@ -527,27 +582,32 @@ def _install_d3dcompiler_47_fxc2(prefix_path: Path, log_fn: Callable[[str], None
         sources.append((syswow64, _D3DCOMPILER_47_32_URL, _D3DCOMPILER_47_32_SHA256))
 
     log_fn("Installing d3dcompiler_47 (Mozilla fxc2, Win 8.1 SDK) …")
+    dependency_stage("download")
     payloads = []
     for directory, url, digest in sources:
         data = _download_verified(url, digest, log_fn)
         if data is None:
             return False
         payloads.append((directory / "d3dcompiler_47.dll", data))
+    dependency_stage("install")
     for path, data in payloads:
         try:
             write_atomic(path, data)
         except OSError as exc:
+            dependency_failure("write_failed", exc)
             log_fn(f"Failed to write {path}: {exc}")
             return False
 
     from Utils.deployment.wine_dll import apply_wine_dll_overrides
     if not apply_wine_dll_overrides(prefix_path, {"d3dcompiler_47": "native"}, log_fn=log_fn):
+        dependency_failure("dll_override_failed")
         log_fn("Failed to apply the d3dcompiler_47 native DLL override.")
         return False
     log_fn("d3dcompiler_47 installed (fxc2).")
     return True
 
 
+@report_dependency("d3dcompiler_47")
 def install_d3dcompiler_47(
     steam_id: str,
     log_fn: Callable[[str], None] | None = None,
@@ -555,6 +615,9 @@ def install_d3dcompiler_47(
     *,
     strict_prefix: bool = False,
     game=None,
+    wizard=None,
+    source: str = "",
+    report_game=None,
 ) -> bool:
     """Install d3dcompiler_47 into the game's Proton prefix.
 
@@ -567,6 +630,7 @@ def install_d3dcompiler_47(
     _log = _safe_log(log_fn)
     prefix = Path(prefix_path) if prefix_path else None
     if strict_prefix and (prefix is None or not prefix.is_dir()):
+        dependency_failure("prefix_unavailable")
         _log("d3dcompiler_47: the selected prefix is unavailable.")
         return False
 
@@ -575,14 +639,18 @@ def install_d3dcompiler_47(
             mark_dep_installed(prefix, D3D_DEP_KEY)
 
     if prefix and prefix.is_dir():
+        dependency_stage("prepare_fxc2", method="fxc2")
         if _install_d3dcompiler_47_fxc2(prefix, _log):
-            _mark()
-            return True
+            dependency_stage("verify")
+            if _verify_installed_component("d3dcompiler_47", prefix, _log):
+                _mark()
+                return True
         _log("fxc2 install failed - falling back to protontricks/winetricks "
              "(note: that DLL may not support Community Shaders / ENB).")
 
     if not strict_prefix and steam_id and _get_protontricks_cmd(steam_id) is not None:
-        if _install_via_protontricks(steam_id, "d3dcompiler_47", _log):
+        if _install_via_protontricks(steam_id, "d3dcompiler_47", _log,
+                                     prefix_path=prefix):
             _mark()
             return True
         _log("Falling back to bundled winetricks …")
@@ -593,6 +661,7 @@ def install_d3dcompiler_47(
             return True
         return False
 
+    dependency_failure("prefix_or_runner_unavailable")
     _log("d3dcompiler_47: no prefix path or working protontricks available - cannot install.")
     return False
 
@@ -774,6 +843,8 @@ def _vcredist_cache_needs_refresh(cache_path: Path) -> bool:
         return True
     from Utils.wine.health import VCREDIST_MIN_VERSION
     version = _vcredist_installer_version(cache_path)
+    if version is not None:
+        dependency_stage("download", version=".".join(map(str, version)))
     return version is None or version < VCREDIST_MIN_VERSION or age > _VCREDIST_CACHE_MAX_AGE
 
 
@@ -786,8 +857,10 @@ def _download_vcredist(cache_path: Path, log_fn: Callable[[str], None]) -> None:
         download_file(_VCREDIST_URL, pending)
         version = _vcredist_installer_version(pending)
         if version is None or version < VCREDIST_MIN_VERSION:
+            dependency_failure("invalid_installer_version")
             raise RuntimeError("downloaded VC++ Redistributable has an invalid version")
         pending.replace(cache_path)
+        dependency_stage("download", version=".".join(map(str, version)))
         log_fn("Download complete (version " + ".".join(map(str, version)) + ").")
     finally:
         try:
@@ -887,11 +960,16 @@ def build_proton_env_for_game(game, *, read_only=False) -> "tuple[Path, dict] | 
     return proton_script, env
 
 
+@report_dependency("vcredist")
 def install_vcredist(
     proton_script: "Path",
     env: dict,
     log_fn: Callable[[str], None] | None = None,
     prefix_path: "Path | None" = None,
+    *,
+    game=None,
+    wizard=None,
+    source: str = "",
 ) -> bool:
     """Install the VC++ Redistributable silently into the prefix via Proton.
 
@@ -904,6 +982,7 @@ def install_vcredist(
     """
     _log = _safe_log(log_fn)
     from Utils.config_paths import get_vcredist_cache_path
+    dependency_stage("preflight", method="silent_installer", version="14")
 
     # Flatpak without the Compat.i386 extension: wine would die with the
     # cryptic "/lib/ld-linux.so.2: could not open" - fail with the fix instead.
@@ -911,6 +990,7 @@ def install_vcredist(
     i386_err = preflight_i386_error(proton_script)
     if i386_err:
         _log(f"VC++ Redistributable: {i386_err}")
+        dependency_failure("missing_i386_runtime")
         return False
 
     # Older Proton driving a newer prefix hangs under runinprefix - refuse with
@@ -919,8 +999,10 @@ def install_vcredist(
     stale_prefix = prefix_downgrade_warning(proton_script, compat_data)
     if stale_prefix:
         _log(f"VC++ Redistributable: {stale_prefix}")
+        dependency_failure("prefix_downgrade_required")
         return False
 
+    dependency_stage("download")
     cache_path = get_vcredist_cache_path()
     try:
         refresh_cache = _vcredist_cache_needs_refresh(cache_path)
@@ -935,10 +1017,12 @@ def install_vcredist(
                 cached = _vcredist_installer_version(cache_path)
                 if cached is None or cached < VCREDIST_MIN_VERSION:
                     raise
+                dependency_stage("download", version=".".join(map(str, cached)))
                 _log("Download failed; using the compatible cached installer.")
         else:
             _log("Using cached VC++ Redistributable installer.")
         _log("Installing VC++ Redistributable in game prefix (silent) - please wait …")
+        dependency_stage("install")
         from Utils.launchers.steam import proton_run_command
         rc, output = run_prefix_installer(
             proton_run_command(proton_script, "runinprefix",
@@ -948,13 +1032,19 @@ def install_vcredist(
             label="VC++ Redistributable", log_fn=_log,
             proton_script=proton_script, compat_data=compat_data,
         )
+        dependency_process(rc, output, PREFIX_INSTALLER_TIMEOUT_S)
         if rc is None:
             return False                # run_prefix_installer logged the abort
         # 0 = success, 1638 = already installed, 3010 = reboot required, 1641 = reboot initiated
         if rc in {0, 1638, 3010, 1641}:
+            dependency_stage("verify")
+            dependency_verification(None)
             if prefix_path and Path(prefix_path).is_dir():
                 from Utils.wine.health import detect_vcredist, vcredist_x64_version
-                if detect_vcredist(Path(prefix_path)) is not True:
+                detected = detect_vcredist(Path(prefix_path))
+                dependency_verification(detected)
+                if detected is not True:
+                    dependency_failure("verification_failed")
                     version = vcredist_x64_version(Path(prefix_path))
                     detail = ".".join(map(str, version)) if version else "unknown"
                     _log("VC++ Redistributable installer completed, but the "
@@ -964,9 +1054,11 @@ def install_vcredist(
             _log(f"VC++ Redistributable installed (exit {rc}).")
             return True
         _log(f"VC++ Redistributable installer exited with code {rc}.")
+        dependency_failure("installer_exit")
         if output:
             _log(f"VC++ Redistributable output:\n{output}")
         return False
     except Exception as exc:
         _log(f"VC++ Redistributable install error: {exc}")
+        dependency_failure("", exc)
         return False

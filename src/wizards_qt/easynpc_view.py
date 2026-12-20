@@ -250,13 +250,13 @@ class EasyNpcView(WizardViewBase):
                     safe_emit(self._deps_status_sig,
                               self.tr("Installing Visual C++ x64…"), "")
                     if not install_vcredist(
-                            proton_script, env, log_fn=log, prefix_path=prefix):
+                            proton_script, env, log_fn=log, prefix_path=prefix, wizard=self):
                         raise RuntimeError(self.tr("Visual C++ x64 install failed. See log."))
                 if not is_dep_installed(prefix, dotnet_dep_key("8")):
                     safe_emit(self._deps_status_sig,
                               self.tr("Installing .NET 8 Desktop Runtime…"), "")
                     if not install_dotnet_runtime(
-                            "8", proton_script, env, prefix, log_fn=log,
+                            "8", proton_script, env, prefix, log_fn=log, wizard=self,
                             status_fn=lambda m: safe_emit(
                                 self._deps_status_sig, m, "")):
                         raise RuntimeError(self.tr(".NET 8 install failed. See log."))

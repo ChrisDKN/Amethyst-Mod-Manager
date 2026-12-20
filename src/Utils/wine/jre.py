@@ -14,6 +14,9 @@ from __future__ import annotations
 
 import zipfile
 from pathlib import Path
+from Utils.wine.diagnostics import (
+    dependency_failure, dependency_stage, dependency_verification, report_dependency,
+)
 
 # Liberica Full 8 (Windows x64) - bundles JavaFX. Pinned to a known-good build;
 # BellSoft keeps old builds available indefinitely.
@@ -48,8 +51,10 @@ def _flatten_single_top_dir(dest: Path) -> None:
             pass
 
 
+@report_dependency("java8")
 def install_windows_jre(compat_data: Path, log_fn=lambda _m: None,
-                        url: str = LIBERICA_WIN_JRE_URL) -> Path | None:
+                        url: str = LIBERICA_WIN_JRE_URL, *, game=None,
+                        proton_script=None) -> Path | None:
     """Download + unpack a Windows JRE (with JavaFX) into *compat_data*'s prefix.
 
     Returns the native path to the installed java.exe, or None on failure.
@@ -57,28 +62,35 @@ def install_windows_jre(compat_data: Path, log_fn=lambda _m: None,
     (network + unzip) - call from a worker thread.
     """
     existing = java_exe_in_prefix(compat_data)
+    dependency_stage("preflight", method="archive",
+                     version="8.0.442.7" if url == LIBERICA_WIN_JRE_URL else "8")
     if existing.is_file():
         log_fn(f"Java: already installed at {JAVA_EXE_WIN}.")
         return existing
 
+    dependency_stage("prepare_prefix")
     dest = compat_data / "pfx" / _JAVA_DIR_REL
     dest.mkdir(parents=True, exist_ok=True)
 
     import tempfile
     archive = Path(tempfile.gettempdir()) / "liberica8-win-full.zip"
     log_fn("Java: downloading Liberica Full 8 (Windows, with JavaFX) …")
+    dependency_stage("download")
     try:
         from Utils.ca_bundle import download_file
         download_file(url, archive)
     except Exception as e:
+        dependency_failure("download_failed", e)
         log_fn(f"Java: download failed - {e}")
         return None
 
     log_fn("Java: unpacking into the prefix …")
+    dependency_stage("extract")
     try:
         with zipfile.ZipFile(archive, "r") as zf:
             zf.extractall(dest)
     except Exception as e:
+        dependency_failure("extract_failed", e)
         log_fn(f"Java: unpack failed - {e}")
         return None
     finally:
@@ -88,8 +100,11 @@ def install_windows_jre(compat_data: Path, log_fn=lambda _m: None,
             pass
 
     _flatten_single_top_dir(dest)
+    dependency_stage("verify")
     result = java_exe_in_prefix(compat_data)
+    dependency_verification(result.is_file())
     if not result.is_file():
+        dependency_failure("verification_failed")
         log_fn("Java: install finished but java.exe wasn't found - the archive "
                "layout may have changed.")
         return None

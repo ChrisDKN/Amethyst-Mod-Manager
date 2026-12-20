@@ -2418,7 +2418,7 @@ def prepare_prefix_tools_target(exe_path: Path, proton_name: str, game,
         return None
     env = dict(env, WINEPREFIX=str(prefix))
     log_fn(f"Prefix tools: {script} -> {prefix}")
-    return PrefixToolsTarget(exe_path.name, prefix, script, env)
+    return PrefixToolsTarget(exe_path.name, prefix, script, env, reporting_game=game)
 
 
 def shared_prefix_dir(proton_dir_name: str) -> Path:

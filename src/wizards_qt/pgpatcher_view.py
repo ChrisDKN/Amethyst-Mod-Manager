@@ -221,7 +221,7 @@ class PGPatcherView(WizardViewBase):
                     # steam_id deliberately omitted: the protontricks fallback
                     # installs by app id into the game prefix, not this one.
                     ok = install_d3dcompiler_47("", log_fn=_wlog,
-                                                prefix_path=prefix_path)
+                                                prefix_path=prefix_path, wizard=self)
                     safe_emit(self._d3d_status_sig,
                               self.tr("d3dcompiler_47 installed.") if ok else
                               self.tr("d3dcompiler_47 install failed - continuing "
@@ -240,7 +240,7 @@ class PGPatcherView(WizardViewBase):
                 from Utils.wine.proton import install_dotnet_runtime
                 ok = install_dotnet_runtime(
                     "8", proton_script, env, prefix_path,
-                    log_fn=_wlog,
+                    log_fn=_wlog, wizard=self,
                     status_fn=lambda m: safe_emit(self._net8_status_sig, m, ""))
                 if not ok:
                     raise RuntimeError(self.tr(".NET 8 install failed (see log)."))
