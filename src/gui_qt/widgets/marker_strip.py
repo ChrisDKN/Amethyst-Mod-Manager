@@ -27,10 +27,11 @@ from gui_qt.appearance.theme import bind_theme, qc
 
 
 class MarkerScrollBar(QScrollBar):
-    def __init__(self, view, highlight_role: int, code_map: dict | None = None):
+    def __init__(self, view, highlight_role: int, code_map: dict | None = None,
+                 *, entry_role=None):
         super().__init__(Qt.Vertical, view)
         self._view = view
-        self._role = highlight_role
+        self._mark_roles = {highlight_role, entry_role}
         self._code_roles = code_map if code_map is not None else {
             -1: "CONFLICT_HL_LOSE", 1: "CONFLICT_HL_WIN",
             -3: "REQ_HL_REQUIRED_BY", 3: "REQ_HL_REQUIRES",
@@ -61,17 +62,24 @@ class MarkerScrollBar(QScrollBar):
         """Set the persistent overlay row sets (missing masters / selected
         plugin's masters / broken userlist cycle) and repaint. Pass a set to
         replace, None to leave a given overlay unchanged."""
-        if missing is not None:
-            self._missing_rows = set(missing)
-        if master is not None:
-            self._master_rows = set(master)
-        if cycle is not None:
-            self._cycle_rows = set(cycle)
-        self.update()
+        changed = False
+        for attr, rows in (("_missing_rows", missing), ("_master_rows", master),
+                           ("_cycle_rows", cycle)):
+            if rows is not None:
+                rows = set(rows)
+                if rows != getattr(self, attr):
+                    setattr(self, attr, rows)
+                    changed = True
+        if changed:
+            self.update()
 
     def invalidate_marks(self, *_args) -> None:
         self._marks = None
         self.update()
+
+    def _on_data_changed(self, _first, _last, roles=()) -> None:
+        if not roles or self._mark_roles.intersection(roles):
+            self.invalidate_marks()
 
     def invalidate_geometry(self, *_args) -> None:
         self._offsets = None
@@ -82,13 +90,9 @@ class MarkerScrollBar(QScrollBar):
         self._offsets = None
         self.update()
 
-    def _highlight_marks(self, model, n: int) -> list[tuple[int, int]]:
+    def _highlight_marks(self, model) -> list[tuple[int, int]]:
         if self._marks is None:
-            self._marks = [
-                (r, code)
-                for r in range(n)
-                if (code := model.data(model.index(r, 0), self._role) or 0)
-            ]
+            self._marks = model.highlight_marks()
         return self._marks
 
     def _row_offsets(self, model):
@@ -129,7 +133,7 @@ class MarkerScrollBar(QScrollBar):
         super().paintEvent(event)
 
         native_finished = perf_counter() if tracing else 0.0
-        marks = self._highlight_marks(model, n) if n > 0 else []
+        marks = self._highlight_marks(model) if n > 0 else []
         marks_finished = perf_counter() if tracing else 0.0
         if n > 0 and (marks or self._missing_rows or self._master_rows
                       or self._cycle_rows):
@@ -178,19 +182,20 @@ class MarkerScrollBar(QScrollBar):
 
 
 def install_marker_strip(view, highlight_role: int,
-                         code_map: dict | None = None) -> MarkerScrollBar:
+                         code_map: dict | None = None, *,
+                         entry_role=None) -> MarkerScrollBar:
     """Replace *view*'s vertical scrollbar with a MarkerScrollBar that paints
     conflict ticks. Refreshes on scroll + any highlight-role change. Returns the
     scrollbar (also stored on the view as ``_marker_strip``). Pass *code_map*
     (highlight code → palette role) to override the default modlist tick colours - the
     plugins panel does this because it reuses code 3 for masters, not requires."""
-    sb = MarkerScrollBar(view, highlight_role, code_map)
+    sb = MarkerScrollBar(view, highlight_role, code_map, entry_role=entry_role)
     view.setVerticalScrollBar(sb)
     view._marker_strip = sb
 
     model = view.model()
     if model is not None:
-        model.dataChanged.connect(sb.invalidate_marks)
+        model.dataChanged.connect(sb._on_data_changed)
         for signal in (model.modelReset, model.rowsInserted, model.rowsRemoved,
                        model.rowsMoved, model.layoutChanged):
             signal.connect(sb.invalidate_cache)

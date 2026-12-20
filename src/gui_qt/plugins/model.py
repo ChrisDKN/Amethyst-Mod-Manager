@@ -226,11 +226,23 @@ class PluginModel(ColumnModel, QAbstractTableModel):
     def set_highlights(self, highlights: dict[str, int]) -> None:
         """highlights maps plugin name (lower) → code (3 master / 2 anchor /
         1 higher / -1 lower). Replaces the whole map and repaints."""
-        self._highlights = dict(highlights or {})
-        if self._rows:
-            self.dataChanged.emit(self.index(0, 0),
-                                  self.index(len(self._rows) - 1, COL_GAME_INDEX),
+        highlights = dict(highlights or {})
+        if highlights == self._highlights:
+            return
+        changed = {name for name in self._highlights.keys() | highlights.keys()
+                   if self._highlights.get(name, 0) != highlights.get(name, 0)}
+        self._highlights = highlights
+        rows = [i for i, row in enumerate(self._rows) if row.name.lower() in changed]
+        if rows:
+            self.dataChanged.emit(self.index(min(rows), 0),
+                                  self.index(max(rows), self.columnCount() - 1),
                                   [PHighlightRole])
+
+    def highlight_marks(self) -> list[tuple[int, int]]:
+        if not self._highlights:
+            return []
+        return [(i, code) for i, row in enumerate(self._rows)
+                if (code := self._highlights.get(row.name.lower(), 0))]
 
     def toggle_lock(self, i: int):
         name = self._rows[i].name.lower()

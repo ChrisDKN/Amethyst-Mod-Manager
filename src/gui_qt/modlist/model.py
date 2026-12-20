@@ -132,6 +132,7 @@ class ModListModel(ColumnModel, ModGrouping, QAbstractTableModel):
     # alone loses the user's reorder/toggle silently).
     save_failed = Signal(str)
     groups_changed = Signal()
+    collapse_changed = Signal()
     shared_state_changed = Signal()
     data_batch_finished = Signal()
 
@@ -251,6 +252,7 @@ class ModListModel(ColumnModel, ModGrouping, QAbstractTableModel):
         # _refresh_boundary_counts); empty until it lands.
         self._boundary_counts: dict[str, int] = {}
         self._init_groups()
+        self.groups_changed.connect(self._sep_hl_cache.clear)
         for signal in (self.modelReset, self.rowsInserted, self.rowsRemoved,
                        self.rowsMoved, self.layoutChanged):
             signal.connect(self._invalidate_priority_cache)
@@ -261,7 +263,11 @@ class ModListModel(ColumnModel, ModGrouping, QAbstractTableModel):
         self._group_summary_cache.clear()
         self._invalidate_separator_cache()
 
-    def _invalidate_separator_cache(self, *_args) -> None:
+    def _invalidate_separator_cache(self, _first=None, _last=None, roles=()) -> None:
+        if roles and set(roles) == {HighlightRole}:
+            return
+        if not roles or EntryRole in roles:
+            self._sep_hl_cache.clear()
         self._block_summary_cache.clear()
         self._sep_priority_cache.clear()
 
@@ -764,6 +770,33 @@ class ModListModel(ColumnModel, ModGrouping, QAbstractTableModel):
             return -1
         return 0
 
+    def _highlight_code(self, row: int, e) -> int:
+        if external(e):
+            return 0
+        if e.is_separator or self.display_group_collapsed(e.name):
+            return self._separator_highlight(row, e)
+        if e.name in self._hl_anchor:
+            return 2
+        if e.name in self._hl_requires:
+            return 3
+        if e.name in self._hl_required_by:
+            return -3
+        if e.name in self._hl_higher:
+            return 1
+        if e.name in self._hl_lower:
+            return -1
+        return 0
+
+    def highlight_marks(self) -> list[tuple[int, int]]:
+        names = (self._hl_anchor | self._hl_requires | self._hl_required_by
+                 | self._hl_higher | self._hl_lower)
+        if not names:
+            return []
+        groups = {} if self.flat_sort_active else self._mod_groups
+        return [(row, code) for row, entry in enumerate(self._entries)
+                if (entry.name in names or entry.is_separator or entry.name in groups)
+                and (code := self._highlight_code(row, entry))]
+
     def set_highlights(self, higher=None, lower=None, anchor=None,
                        requires=None, required_by=None) -> None:
         """Update conflict/anchor/requirement highlight sets and repaint the
@@ -799,14 +832,16 @@ class ModListModel(ColumnModel, ModGrouping, QAbstractTableModel):
         # Rows to repaint: mods whose membership flipped + collapsed separators
         # (their tint summarises hidden children; expanded ones never tint -
         # except Overwrite, which is covered by the name check).
+        collapsed_groups = {name for name, group in self._mod_groups.items()
+                            if group.get("collapsed")}
         rows = [i for i, e in enumerate(self._entries)
                 if e.name in changed
                 or (e.is_separator and e.display_name in self._collapsed)
-                or self.is_group_collapsed(e.name)]
+                or e.name in collapsed_groups]
         if not rows:
             return
         self.dataChanged.emit(self.index(min(rows), 0),
-                              self.index(max(rows), COL_PRIORITY),
+                              self.index(max(rows), self.columnCount() - 1),
                               [HighlightRole])
 
     # ---- Qt model interface ----------------------------------------------
@@ -904,6 +939,8 @@ class ModListModel(ColumnModel, ModGrouping, QAbstractTableModel):
 
         if role == EntryRole:
             return e
+        if role == HighlightRole:
+            return self._highlight_code(index.row(), e)
         if external(e):
             if role == Qt.DisplayRole:
                 if col == COL_NAME:
@@ -913,7 +950,7 @@ class ModListModel(ColumnModel, ModGrouping, QAbstractTableModel):
                 return e.values.get(key, '')
             if role == Qt.ToolTipRole:
                 return e.tooltip or self.tr('Read-only entry managed by a plugin.')
-            if role in (FlagsRole, ConflictRole, BsaConflictRole, UuidConflictRole, HighlightRole):
+            if role in (FlagsRole, ConflictRole, BsaConflictRole, UuidConflictRole):
                 return 0
             if role == PriorityRole:
                 return -1
@@ -933,8 +970,6 @@ class ModListModel(ColumnModel, ModGrouping, QAbstractTableModel):
             summary_roles = (FlagsRole, ConflictRole, BsaConflictRole, UuidConflictRole)
             if role in summary_roles:
                 return self.group_summary(e.name)[summary_roles.index(role)]
-            if role == HighlightRole:
-                return self._separator_highlight(index.row(), e)
             if role == ContentRole:
                 return self._group_content(e.name)
         if role == ContentRole:
@@ -953,20 +988,6 @@ class ModListModel(ColumnModel, ModGrouping, QAbstractTableModel):
         if role == UuidConflictRole:
             return (0 if e.is_separator or not e.enabled
                     else self._uuid_conflicts.get(e.name, 0))
-        if role == HighlightRole:
-            if e.is_separator:
-                return self._separator_highlight(index.row(), e)
-            if e.name in self._hl_anchor:
-                return 2
-            if e.name in self._hl_requires:
-                return 3
-            if e.name in self._hl_required_by:
-                return -3
-            if e.name in self._hl_higher:
-                return 1
-            if e.name in self._hl_lower:
-                return -1
-            return 0
         if role == FlagsRole:
             if not e.is_separator:
                 return self._effective_flags(e.name)
@@ -1157,14 +1178,19 @@ class ModListModel(ColumnModel, ModGrouping, QAbstractTableModel):
     def set_separator_state(self, collapsed: set[str], locks: dict[str, bool],
                             colors: dict[str, str] | None = None,
                             deploy_paths: dict[str, dict] | None = None):
-        self._collapsed = set(collapsed or set())
         self._sep_locks = dict(locks or {})
         if colors is not None:
             self._sep_colors = dict(colors)
         if deploy_paths is not None:
             self._sep_deploy = dict(deploy_paths)
-        self._sep_hl_cache.clear()
+        self._set_collapsed(set(collapsed or ()))
         self.shared_state_changed.emit()
+
+    def _set_collapsed(self, collapsed: set[str]) -> None:
+        if collapsed != self._collapsed:
+            self._collapsed = collapsed
+            self._sep_hl_cache.clear()
+            self.collapse_changed.emit()
 
     def is_collapsed(self, sep_name: str) -> bool:
         return sep_name in self._collapsed
@@ -1211,12 +1237,7 @@ class ModListModel(ColumnModel, ModGrouping, QAbstractTableModel):
         e = self._entries[row]
         if not e.is_separator or e.name == DIVIDER_NAME:
             return self._collapsed
-        name = e.display_name
-        if name in self._collapsed:
-            self._collapsed.discard(name)
-        else:
-            self._collapsed.add(name)
-        self._sep_hl_cache.clear()
+        self._set_collapsed(self._collapsed ^ {e.display_name})
         return self._collapsed
 
     def toggle_sep_lock(self, row: int) -> dict[str, bool]:
@@ -1255,10 +1276,8 @@ class ModListModel(ColumnModel, ModGrouping, QAbstractTableModel):
         """Collapse or expand every (non-boundary) separator. Returns the new
         collapsed set so the view can persist it."""
         names = set(self.collapsible_separator_names())
-        if collapsed:
-            self._collapsed |= names
-        else:
-            self._collapsed -= names
+        self._set_collapsed(self._collapsed | names if collapsed
+                            else self._collapsed - names)
         self.set_groups_collapsed(collapsed)
         return self._collapsed
 
