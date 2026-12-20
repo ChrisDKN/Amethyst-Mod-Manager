@@ -129,6 +129,7 @@ class WabbajackView(QWidget):
         self._workers = set()
         self._workers_lock = threading.Lock()
         self._shutting_down = False
+        self._closing = False
         self._shutdown_thread = None
         _VIEWS.add(self)
         self._control = InstallControl()
@@ -166,7 +167,8 @@ class WabbajackView(QWidget):
         self._load_gallery()
 
     def _diagnostic_log(self, message):
-        safe_emit(self._progress, "log", (message,))
+        if not self._closing:
+            safe_emit(self._progress, "log", (message,))
 
     def _diag(self, event, **fields):
         emit(self._diagnostic_log, event, **fields)
@@ -581,26 +583,30 @@ class WabbajackView(QWidget):
         self._stack.addWidget(review)
 
     def _worker(self, kind, work):
-        if self._shutting_down:
+        if self._shutting_down or self._closing:
             return
         token = self._tokens.get(kind, 0) + 1
         self._tokens[kind] = token
+        signal = self._result
         def run():
             started = time.monotonic()
-            self._diag("ui.worker.started", kind=kind, token=token)
             try:
-                result = work()
-                self._diag("ui.worker.completed", kind=kind, token=token,
-                           result_type=type(result).__name__,
-                           elapsed_seconds=round(time.monotonic() - started, 3))
-                if not self._shutting_down:
-                    safe_emit(self._result, kind, (token, result), "")
-            except Exception as exc:
-                emit_exception(self._diagnostic_log, "ui.worker.failed", exc,
-                               kind=kind, token=token,
+                self._diag("ui.worker.started", kind=kind, token=token)
+                try:
+                    result = work()
+                except Exception as exc:
+                    emit_exception(self._diagnostic_log, "ui.worker.failed", exc,
+                                   kind=kind, token=token,
+                                   elapsed_seconds=round(time.monotonic() - started, 3))
+                    result = None
+                    error = str(exc).encode("utf-8", "backslashreplace").decode("utf-8")
+                else:
+                    self._diag("ui.worker.completed", kind=kind, token=token,
+                               result_type=type(result).__name__,
                                elapsed_seconds=round(time.monotonic() - started, 3))
-                if not self._shutting_down:
-                    safe_emit(self._result, kind, (token, None), str(exc))
+                    error = ""
+                if not self._shutting_down and not self._closing and isValid(self):
+                    safe_emit(signal, kind, (token, result), error)
             finally:
                 with self._workers_lock:
                     self._workers.discard(threading.current_thread())
@@ -1850,7 +1856,7 @@ class WabbajackView(QWidget):
             self._overlay.show()
 
     def _received(self, kind, result, error):
-        if self._shutting_down:
+        if self._shutting_down or self._closing:
             return
         token, result = result
         if token != self._tokens.get(kind):
@@ -2071,6 +2077,8 @@ class WabbajackView(QWidget):
                 self._footer_hint.setText(self.tr("Review the error details, then try the operation again."))
 
     def tab_closing(self):
+        self._closing = True
+        self._worker_stop.set()
         self._stop_package_download()
         self._tokens["package"] = self._tokens.get("package", 0) + 1
         self._loading_package = False

@@ -2083,7 +2083,8 @@ def run_collection_install(
         _write_new_profile_modlist(profile_dir, modlist_path, install_order, log)
     elif _is_append_run and update_context is None and not _col_pause.is_set():
         install_order.sort(key=lambda x: x[0])
-        _append_reconcile_modlist(modlist_path, install_order, _append_pre_existing, log)
+        _append_reconcile_modlist(modlist_path, install_order, _append_pre_existing, log,
+                                  staging_path=staging_path)
 
     # Step 3b: bundled folders + binary patches + INI tweaks (before LOOT).
     _amethyst_state = None
@@ -4144,17 +4145,21 @@ def _run_step3b(game, api, profile_dir, staging_path, collection_schema,
 # ---------------------------------------------------------------------------
 # Append reconcile.
 # ---------------------------------------------------------------------------
-def _append_reconcile_modlist(modlist_path, install_order, pre_existing, log):
+def _append_reconcile_modlist(modlist_path, install_order, pre_existing, log, *, staging_path):
     """Place new mods first and restore every existing row's order and state."""
     from Utils.mods.modlist import modlist_lock
     with modlist_lock(modlist_path):
         existing = read_modlist(modlist_path)
         current = {e.name: e for e in existing}
-        original_names = {e.name for e in pre_existing}
+        original = {e.name: e for e in pre_existing}
+        original_names = set(original)
         ordered_new = []
         placed = set()
         for _, folder in sorted(install_order, key=lambda item: item[0]):
             key = folder
+            if key not in current and (Path(staging_path) / folder).is_dir():
+                current[key] = original.get(key) or ModEntry(
+                    name=folder, enabled=True, locked=False)
             if key not in original_names and key not in placed and key in current:
                 ordered_new.append(current[key])
                 placed.add(key)

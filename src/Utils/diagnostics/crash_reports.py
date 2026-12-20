@@ -454,6 +454,17 @@ def _error_context(error: BaseException) -> dict:
         if isinstance(error, json.JSONDecodeError):
             context[prefix + "json_line"] = error.lineno
             context[prefix + "json_column"] = error.colno
+        elif isinstance(error, ModuleNotFoundError):
+            module = error.name
+            if (isinstance(module, str) and len(module) <= 160
+                    and all(_CODE.fullmatch(part) for part in module.split("."))):
+                tb = error.__traceback__
+                while tb is not None:
+                    if any(name == module or name.startswith(module + ".")
+                           for name in tb.tb_frame.f_code.co_names):
+                        context[prefix + "missing_module"] = module
+                        break
+                    tb = tb.tb_next
         elif type(error) is AttributeError:
             tb = error.__traceback__
             while tb is not None and tb.tb_next is not None:
@@ -582,7 +593,7 @@ def _failure_key(tags, context, frames):
     for key in ("operation", "component", "reason", "stage", "step", "status", "plugin_id", "error"):
         if key in tags:
             parts.append(f"{key}:{tags[key]}")
-    for key in ("exception_type", "reason", "signal", "http_status", "directive_kind", "cause_directive_kind",
+    for key in ("exception_type", "reason", "signal", "missing_module", "http_status", "directive_kind", "cause_directive_kind",
                 "cause_exception_type", "cause_error_code",
                 "underlying_cause_exception_type", "underlying_cause_error_code"):
         if key in context:

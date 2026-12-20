@@ -47,6 +47,7 @@ from PySide6.QtWidgets import (
     QLabel, QCheckBox, QComboBox, QSlider, QLineEdit, QPushButton, QGroupBox,
     QApplication, QTabWidget, QAbstractButton, QSizePolicy, QListWidget,
 )
+from shiboken6 import isValid
 
 from gui_qt.appearance.theme import active_palette, close_button, _c, _QT_DEFAULT_THEME
 from gui_qt.widgets.help_marker import tip_text, make_help_marker, help_mark_qss
@@ -54,6 +55,7 @@ from gui_qt.widgets.wheel_guard import no_wheel
 from gui_qt.widgets.flow_layout import FlowLayout, enable_height_for_width
 from gui_qt.dialogs.base import OverlayBase
 from gui_qt.settings.connections import ConnectionsSettingsMixin
+from gui_qt.runtime.safe_emit import safe_emit
 from Utils.ui import config as uc
 
 CROWDIN_URL = "https://crowdin.com/project/amethyst-mod-manager"
@@ -1882,8 +1884,9 @@ class SettingsView(ConnectionsSettingsMixin, OverlayBase):
     # ---- path browse / clear ----------------------------------------------
     def _browse_into(self, edit: QLineEdit, save_fn, title: str):
         from Utils.ui.portal import pick_folder
+        signal = self._folder_picked
         pick_folder(f"Select {title}",
-                    lambda path: self._folder_picked.emit((edit, save_fn, path)),
+                    lambda path: safe_emit(signal, (edit, save_fn, path)),
                     direct_access=save_fn is uc.save_default_staging_path)
 
     def _browse_file_into(self, edit: QLineEdit, save_fn, title: str,
@@ -1891,13 +1894,14 @@ class SettingsView(ConnectionsSettingsMixin, OverlayBase):
         # Reuse the folder-picked signal/slot - the payload shape is identical
         # (edit, save_fn, path); pick_file just returns a file Path.
         from Utils.ui.portal import pick_file
+        signal = self._folder_picked
         pick_file(f"Select {title}",
-                  lambda path: self._folder_picked.emit((edit, save_fn, path)),
+                  lambda path: safe_emit(signal, (edit, save_fn, path)),
                   filters=filters)
 
     def _on_folder_picked(self, payload):
         edit, save_fn, path = payload
-        if path:
+        if path and not self._done and isValid(edit):
             edit.setText(str(path))
             self._safe_save(save_fn, str(path))
 

@@ -18,7 +18,7 @@ from Utils.app_log import safe_print as print  # noqa: A004
 
 from PySide6.QtWidgets import QMenu
 from PySide6.QtGui import QAction
-from PySide6.QtCore import QCoreApplication, QT_TRANSLATE_NOOP, Qt
+from PySide6.QtCore import QCoreApplication, QPersistentModelIndex, QT_TRANSLATE_NOOP, Qt
 
 from gui_qt.dialogs.confirm import ConfirmOverlay
 from gui_qt.i18n import profile_display
@@ -2121,6 +2121,35 @@ def _run_remove(view, game, profile_dir, names, owners) -> list:
         return []
 
 
+def _removal_guard(view, model, rows):
+    game, profile = view.game, view.profile_dir
+    selection = [(QPersistentModelIndex(model.index(row, COL_NAME)),
+                  model.entry(row).name) for row in rows]
+
+    def current():
+        if (view.model() is not model or view.game is not game
+                or view.profile_dir != profile
+                or any(not index.isValid() or model.entry(index.row()).name != name
+                       for index, name in selection)):
+            _notify(view, _mt("The mod list changed. Select the entries again."))
+            return False
+        return True
+
+    return current
+
+
+def _remove_named_rows(model, names, *, separators=False):
+    names = set(names)
+    rows = [row for row in range(model.rowCount())
+            if (entry := model.entry(row)).name in names
+            and entry.is_separator == separators and not entry.is_group_header
+            and not external(entry)]
+    for row in reversed(rows):
+        model.remove_row(row, save=False)
+    if rows:
+        model.save()
+
+
 def _remove(view, model, row):
     """Fully remove a mod: undeploy its files, delete its staging folder, drop
     its index/BSA/plugins entries, then remove the modlist row. (Not just the
@@ -2143,9 +2172,10 @@ def _remove(view, model, row):
                 .format(e.display_name, locked[e.name]))
         return
     owners = _group_owners(view, [e.name])
+    current = _removal_guard(view, model, [row])
 
     def _confirmed(ok):
-        if not ok:
+        if not ok or not current():
             return
         name = e.name
         game = getattr(view, "game", None)
@@ -2153,8 +2183,10 @@ def _remove(view, model, row):
         removed = [name]
         if game is not None and profile_dir is not None:
             removed = _run_remove(view, game, profile_dir, [name], owners)
+        if view.game is not game or view.profile_dir != profile_dir:
+            return
         if removed:
-            model.remove_row(row)
+            _remove_named_rows(model, removed)
         _notify_mods_removed(view)
 
     if owners is not None:
@@ -2201,12 +2233,13 @@ def _remove_separator(view, model, row):
     e = model.entry(row)
     if e is None or not e.is_separator:
         return
+    current = _removal_guard(view, model, [row])
 
     def _confirmed(ok):
-        if not ok:
+        if not ok or not current():
             return
         removed = e.name
-        model.remove_row(row)
+        _remove_named_rows(model, [removed], separators=True)
         cb = getattr(view, "on_separators_removed", None)
         if callable(cb):
             cb([removed])
@@ -2219,22 +2252,17 @@ def _remove_separator(view, model, row):
 def _remove_separators_multi(view, model, sep_rows):
     if not sep_rows:
         return
+    current = _removal_guard(view, model, sep_rows)
+    names = [model.entry(row).name for row in sep_rows
+             if model.entry(row).is_separator]
 
     def _confirmed(ok):
-        if not ok:
+        if not ok or not current():
             return
-        # Remove high→low so earlier removals don't shift later row indices.
-        removed = []
-        for r in sorted(sep_rows, reverse=True):
-            e = model.entry(r)
-            if e is not None and e.is_separator:
-                removed.append(e.name)
-                model.remove_row(r, save=False)
-        if removed:
-            model.save()  # single save for the whole batch
+        _remove_named_rows(model, names, separators=True)
         cb = getattr(view, "on_separators_removed", None)
-        if callable(cb) and removed:
-            cb(removed)
+        if callable(cb) and names:
+            cb(names)
 
     ConfirmOverlay.show_over(view, "Remove separators",
                              f"Remove {len(sep_rows)} separator(s)?",
@@ -2279,20 +2307,19 @@ def _remove_mods_multi(view, model, mod_rows):
             return
     names = [model.entry(r).name for r in rows]
     owners = _group_owners(view, names)
+    current = _removal_guard(view, model, mod_rows)
 
     def _confirmed(ok):
-        if not ok:
+        if not ok or not current():
             return
         game = getattr(view, "game", None)
         profile_dir = getattr(view, "profile_dir", None)
         removed = set(names)
         if game is not None and profile_dir is not None:
             removed = set(_run_remove(view, game, profile_dir, names, owners))
-        gone = [r for r in rows if model.entry(r).name in removed]
-        for r in sorted(gone, reverse=True):
-            model.remove_row(r, save=False)
-        if gone:
-            model.save()  # single save → one filemap rebuild for the batch
+        if view.game is not game or view.profile_dir != profile_dir:
+            return
+        _remove_named_rows(model, removed)
         if headers:
             model.ungroup_mods(headers)
         _notify_mods_removed(view)
@@ -2314,6 +2341,7 @@ def _remove_mods_multi(view, model, mod_rows):
 # runtime via QCoreApplication.translate("ModListMenu", …), which lupdate
 # cannot see through - so each literal is registered here explicitly.
 _TR_MARKERS = (
+    QT_TRANSLATE_NOOP("ModListMenu", "The mod list changed. Select the entries again."),
     QT_TRANSLATE_NOOP("ModListMenu", "Link to source…"),
     QT_TRANSLATE_NOOP("ModListMenu", "Edit source link…"),
     QT_TRANSLATE_NOOP("ModListMenu", "Custom URL"),

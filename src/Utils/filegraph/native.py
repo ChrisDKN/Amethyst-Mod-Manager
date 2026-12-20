@@ -97,7 +97,17 @@ def require_native() -> ModuleType:
 
 
 def pack(value: Any) -> bytes:
-    return msgpack.packb(value, use_bin_type=True)
+    try:
+        return msgpack.packb(value, use_bin_type=True)
+    except UnicodeEncodeError as exc:
+        if isinstance(value, dict) and "mod_name" in value:
+            raise ValueError(
+                f"Filegraph could not index {value['mod_name']!r}: "
+                f"{exc.object!r} contains a name that is not valid UTF-8. "
+                "Rename the affected file or folder, or reinstall the mod, "
+                "then Refresh before deploying."
+            ) from exc
+        raise
 
 
 def unpack(value: bytes | bytearray | memoryview) -> Any:
