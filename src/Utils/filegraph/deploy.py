@@ -58,6 +58,28 @@ def missing_source(plan: DeploymentPlan, *, root_folder_enabled: bool) -> Path |
     return None
 
 
+def validate_destination_paths(plan: DeploymentPlan, *, root_folder_enabled: bool) -> None:
+    targets: dict[str, dict[bytes, DeployEntry]] = {}
+    for entry in plan.entries:
+        if entry.mod_name == ROOT_FOLDER_NAME and not root_folder_enabled:
+            continue
+        targets.setdefault(entry.target, {})[entry.destination_key] = entry
+    for entries_by_path in targets.values():
+        checked_dirs: set[bytes] = set()
+        for key, entry in entries_by_path.items():
+            parent = key.rpartition(b"/")[0]
+            while parent and parent not in checked_dirs:
+                conflicting_file = entries_by_path.get(parent)
+                if conflicting_file is not None:
+                    raise RuntimeError(
+                        f"Deployment path conflict: {conflicting_file.mod_name!r} provides "
+                        f"{conflicting_file.destination!r} as a file, but {entry.mod_name!r} "
+                        f"requires it as a folder for {entry.destination!r}. "
+                        "Hide or remove the conflicting file before deploying.")
+                checked_dirs.add(parent)
+                parent = parent.rpartition(b"/")[0]
+
+
 def begin(profile_session, snapshot_generation: int, link_mode: str) -> ActiveDeployment:
     """Journal and publish a pinned plan for the current deploy thread."""
     if getattr(_local, "deployment", None) is not None:

@@ -1036,7 +1036,7 @@ def _run_deploy_pipeline(
             else LinkMode.HARDLINK
         )
         from Utils.filegraph.deploy import begin as begin_filegraph_deployment
-        from Utils.filegraph.deploy import missing_source
+        from Utils.filegraph.deploy import missing_source, validate_destination_paths
         from Utils.filegraph.models import FileGraphStale
         mark_reporting_stage("plan_deployment")
         if progress_fn is not None:
@@ -1071,6 +1071,7 @@ def _run_deploy_pipeline(
                 filegraph_profile.ensure_reconciled(
                     operation_hint={"kind": "deployment"})
                 filegraph_generation = filegraph_profile.snapshot().generation
+            validate_destination_paths(plan, root_folder_enabled=root_folder_enabled)
             validate_plan = getattr(game, "validate_deployment_plan", None)
             if callable(validate_plan):
                 validate_plan(
