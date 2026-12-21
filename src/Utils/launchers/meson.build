@@ -1,5 +1,6 @@
 py.install_sources(
   '__init__.py',
+  '_selftest.py',
   'bottles.py',
   'bottles_runtime.py',
   'bottles_sandbox.py',
