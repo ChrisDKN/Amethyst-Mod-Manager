@@ -639,6 +639,7 @@ def _host_python(env: "dict | None" = None) -> str:
 def proton_run_command(
     proton_script: "Path", *args: str, env: "dict | None" = None,
     host_cwd: "str | Path | None" = None,
+    readable_files: "tuple[Path, ...]" = (),
 ) -> list[str]:
     """Build the command to invoke ``proton <args>`` for *proton_script*.
 
@@ -770,6 +771,8 @@ def proton_run_command(
         "flatpak", "run",
         "--command=python3",
         "--filesystem=host",
+        # Another Flatpak's private data is excluded from the host grant.
+        *(f"--filesystem={_host_tool_path(path)}:ro" for path in readable_files),
         *overlay_env,
         _STEAM_FLATPAK_ID,
         str(proton_script), *map(str, args),

@@ -134,7 +134,9 @@ class _Installer:
             env["WINEDLLOVERRIDES"] = overrides
         self.started = True
         rc, output = run_prefix_installer(
-            proton_run_command(self.proton, "runinprefix", *map(str, args), env=env, host_cwd=self.prefix),
+            proton_run_command(self.proton, "runinprefix", *map(str, args), env=env,
+                               host_cwd=self.prefix,
+                               readable_files=(args[0],) if isinstance(args[0], Path) else ()),
             env, self.prefix, label=label, log_fn=self.log, timeout=timeout,
             proton_script=self.proton, compat_data=env.get("STEAM_COMPAT_DATA_PATH", self.prefix))
         if not allow_failure:
