@@ -1479,6 +1479,22 @@ def restore_custom_rules(
 
     import stat as _stat
 
+    def _has_original_file(path: Path) -> bool:
+        for root, backup in ((game_root, backup_dir), (prefix_root, prefix_backup_dir)):
+            if root is None:
+                continue
+            try:
+                relative = path.relative_to(root)
+            except ValueError:
+                continue
+            try:
+                return not _stat.S_ISDIR(os.lstat(backup / relative).st_mode)
+            except FileNotFoundError:
+                return False
+            except OSError:
+                return True
+        return True
+
     def _unlink_one(
         item: tuple[str, Path],
     ) -> tuple[str, Path, bool, int, OSError | None]:
@@ -1542,6 +1558,10 @@ def restore_custom_rules(
             _log(f"  Custom rules restore: retry cleared {p}")
         else:
             assert retry_exc is not None
+            # A planned file may have collided with a real directory.
+            if retry_exc.errno == errno.ENOTEMPTY and not _has_original_file(p):
+                _log(f"  Custom rules restore: preserving non-empty directory {p}")
+                continue
             unresolved.append((abs_str, p, retry_exc))
 
     failure_details: list[str] = []
