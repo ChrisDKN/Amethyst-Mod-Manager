@@ -65,6 +65,7 @@ _SYSTEM_CONTEXT = "amethyst_system"
 _COLLECTION_CONTEXT = "amethyst_collection"
 _LAUNCH_CONTEXT = "amethyst_launch"
 _DEPENDENCY_CONTEXT = "amethyst_dependency"
+_WABBAJACK_CONTEXT = "amethyst_wabbajack"
 _PLUGIN_CONTEXT = "amethyst_plugin"
 _ERROR_CONTEXT = "amethyst_error"
 _DEPLOYMENT_CONTEXT = "amethyst_deployment"
@@ -81,6 +82,7 @@ _CONTEXT_FIELDS = {
                           "runner_type", "runner", "runner_version", "runner_source",
                           "verification", "exit_status",
                           "timeout_seconds", "timed_out", "elapsed_ms", "output"),
+    _WABBAJACK_CONTEXT: ("name", "version", "gallery_id", "mode"),
     _DEPLOYMENT_CONTEXT: _GAME_FIELDS,
 }
 _OPERATION_CONTEXT = "amethyst_operation"
@@ -596,8 +598,13 @@ def _origin(frames):
 
 def _failure_key(tags, context, frames):
     parts = ["critical_failure"]
+    archive_failure = (tags.get("operation") == "wabbajack_install"
+                       and tags.get("stage") in {"acquire_archives", "archive_reconstruction"}
+                       and context.get("cause_origin") is not None)
     for key in ("operation", "component", "dependency", "method", "reason",
                 "stage", "step", "status", "plugin_id", "error"):
+        if archive_failure and key in {"reason", "stage"}:
+            continue
         if key in tags:
             parts.append(f"{key}:{tags[key]}")
     for key in ("exception_type", "reason", "signal", "missing_module", "http_status", "directive_kind", "cause_directive_kind",
@@ -616,6 +623,7 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
                    step: str = "", warnings: tuple[str, ...] | None = None,
                    breadcrumbs: tuple[dict, ...] = (), collection: dict | None = None,
                    launch: dict | None = None, dependency: dict | None = None,
+                   wabbajack: dict | None = None,
                    plugin: dict | None = None, game=None,
                    details: dict | None = None) -> None:
     sink = _failure_sink
@@ -663,6 +671,8 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
             for key in ("dependency", "method"):
                 if _CODE.fullmatch(context.get(key, "")):
                     tags[key] = context[key]
+        elif kind is Failure.WABBAJACK_INSTALL and wabbajack:
+            event["contexts"] = {_WABBAJACK_CONTEXT: _operation_context(_WABBAJACK_CONTEXT, wabbajack)}
         elif kind is Failure.PLUGIN_CLOSE and plugin:
             context = {}
             plugin_id = plugin.get("id", "")
