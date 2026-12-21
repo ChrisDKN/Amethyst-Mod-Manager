@@ -880,6 +880,10 @@ Die Ausgabe wird direkt in Ihre Mod-Liste als "{0}"-Mod geschrieben.</translatio
       <translation>Installer Binär fehlt. Starten Sie den Assistenten neu und lassen Sie ihn zuerst installieren.</translation>
     </message>
     <message>
+      <source>The MPI installer could not start. Check the log below. If it reports a missing GLIBC version, install a compatible MPI installer build and retry.</source>
+      <translation>Der MPI-Installer konnte nicht gestartet werden. Überprüfen Sie das Protokoll. Wenn es eine fehlende GLIBC-Version meldet, installieren Sie einen kompatiblen MPI-Installer und versuchen Sie es erneut.</translation>
+    </message>
+    <message>
       <source>Restoring game to vanilla…</source>
       <translation>Restaurieren Spiel zu Vanille..</translation>
     </message>
@@ -1442,6 +1446,14 @@ Built meshes are written to the output mod below, which is added to your mod lis
 Gebaute Meshes werden in den Ausgabe-Mod unten geschrieben, der Ihrer Mod-Liste hinzugefügt wird.</translation>
     </message>
     <message>
+      <source>Launch with the Wayland backend (GDK_BACKEND=wayland)</source>
+      <translation>Starten mit dem Wayland-Backend (GDK_BACKEND=wayland)</translation>
+    </message>
+    <message>
+      <source>When unchecked, the launcher uses your GDK_BACKEND setting or defaults to X11 (XWayland on Wayland desktops). Try this option if the preview gets stuck loading under Wayland.</source>
+      <translation>Wenn diese Option deaktiviert ist, verwendet der Launcher die GDK_BACKEND-Einstellung oder die Standardeinstellung X11 (XWayland auf Wayland-Desktops). Versuchen Sie diese Option, wenn die Vorschau unter Wayland nicht geladen wird.</translation>
+    </message>
+    <message>
       <source>Skip</source>
       <translation>Überspringen</translation>
     </message>
@@ -1923,6 +1935,14 @@ Schließen Sie es, wenn Sie fertig sind, und klicken Sie anschließend auf „Fe
     <message>
       <source>Expected result (optional)</source>
       <translation>Erwartetes Ergebnis (optional)</translation>
+    </message>
+    <message>
+      <source>Do not link an automatic report</source>
+      <translation>Automatische Meldung nicht verknüpfen</translation>
+    </message>
+    <message>
+      <source>Link to a recent error (optional)</source>
+      <translation>Link zu einem kürzlichen Fehler (optional)</translation>
     </message>
     <message>
       <source>Include system information and recent warnings and errors</source>
@@ -6085,6 +6105,10 @@ Präfix: {1}</translation>
   <context>
     <name>DownloadsView</name>
     <message>
+      <source>Game download cache</source>
+      <translation>Spiele-Download-Cache</translation>
+    </message>
+    <message>
       <source>Install</source>
       <translation>Installieren</translation>
     </message>
@@ -6105,6 +6129,14 @@ Präfix: {1}</translation>
       <translation>Entfernen</translation>
     </message>
     <message>
+      <source>Open</source>
+      <translation>Öffnen</translation>
+    </message>
+    <message>
+      <source>Open file location</source>
+      <translation>Dateiverzeichnis öffnen</translation>
+    </message>
+    <message>
       <source>Inspect archive</source>
       <translation>Archiv untersuchen</translation>
     </message>
@@ -6115,6 +6147,10 @@ Präfix: {1}</translation>
     <message>
       <source>{0} archives</source>
       <translation>{0}-Archive</translation>
+    </message>
+    <message>
+      <source>Browse the {0} cache. Installs target {1}.</source>
+      <translation>Durchsuchen Sie den {0} Cache. Installiert das Ziel {1}.</translation>
     </message>
   </context>
   <context>
@@ -6927,6 +6963,10 @@ Die Ausgabe wird direkt in Ihre Mod-Liste als "{0}"-Mod geschrieben.</translatio
     <message>
       <source>Installer binary is missing. Restart the wizard and let it install first.</source>
       <translation>Installer Binär fehlt. Starten Sie den Assistenten neu und lassen Sie ihn zuerst installieren.</translation>
+    </message>
+    <message>
+      <source>The MPI installer could not start. Check the log below. If it reports a missing GLIBC version, install a compatible MPI installer build and retry.</source>
+      <translation>Der MPI-Installer konnte nicht gestartet werden. Überprüfen Sie das Protokoll. Wenn es eine fehlende GLIBC-Version meldet, installieren Sie einen kompatiblen MPI-Installer und versuchen Sie es erneut.</translation>
     </message>
     <message>
       <source>Restoring game to vanilla…</source>
@@ -11559,6 +11599,14 @@ Führen Sie jetzt Quick Update für alle aus?</translation>
       <translation>Mod von {0}… herunterladen</translation>
     </message>
     <message>
+      <source>A Nexus reinstall is already in progress.</source>
+      <translation>Eine Nexus-Neuinstallation ist bereits im Gange.</translation>
+    </message>
+    <message>
+      <source>The game, profile, or Nexus login changed. Retry the reinstall.</source>
+      <translation>Das Spiel, Profil oder Nexus-Login geändert. Erneut die Neuinstallation.</translation>
+    </message>
+    <message>
       <source>Remove game</source>
       <translation>Spiel entfernen</translation>
     </message>
@@ -11593,6 +11641,74 @@ Führen Sie jetzt Quick Update für alle aus?</translation>
     <message>
       <source>Select a configured game with Thunderstore or Hexium support first.</source>
       <translation>Wählen Sie zuerst ein konfiguriertes Spiel mit Thunderstore oder Hexium-Unterstützung.</translation>
+    </message>
+    <message>
+      <source>Close running executables before creating a profile.</source>
+      <translation>Schließen Sie ausführende ausführbare Programme, bevor Sie ein Profil erstellen.</translation>
+    </message>
+    <message>
+      <source>Starting…</source>
+      <translation>Starte…</translation>
+    </message>
+    <message>
+      <source>Could not confirm that {0} stopped.</source>
+      <translation>Konnte nicht bestätigen, dass {0} beendet wurde.</translation>
+    </message>
+    <message>
+      <source>Close the running executables before using this launch route.</source>
+      <translation>Schließen Sie die ausführbaren ausführbaren Dateien, bevor Sie diese Startroute verwenden.</translation>
+    </message>
+    <message>
+      <source>This game is already running.</source>
+      <translation>Dieses Spiel läuft bereits.</translation>
+    </message>
+    <message>
+      <source>Close the running executables before starting this tool.</source>
+      <translation>Schließen Sie die ausführbaren ausführbaren Programme, bevor Sie dieses Tool starten.</translation>
+    </message>
+    <message>
+      <source>Wait for the current launch to finish.</source>
+      <translation>Warten Sie, bis der aktuelle Start beendet ist.</translation>
+    </message>
+    <message>
+      <source>Close the running executables before deploying this executable.</source>
+      <translation type="unfinished">Close the running executables before deploying this executable.</translation>
+    </message>
+    <message>
+      <source>Deploy profile before launching?</source>
+      <translation type="unfinished">Deploy profile before launching?</translation>
+    </message>
+    <message>
+      <source>The selected executable needs the profile's virtual filesystem. Deploy this profile, then launch {0}?</source>
+      <translation type="unfinished">The selected executable needs the profile's virtual filesystem. Deploy this profile, then launch {0}?</translation>
+    </message>
+    <message>
+      <source>Deploy and Launch</source>
+      <translation type="unfinished">Deploy and Launch</translation>
+    </message>
+    <message>
+      <source>NVForever Launcher</source>
+      <translation type="unfinished">NVForever Launcher</translation>
+    </message>
+    <message>
+      <source>NVForever Launcher opened. Close it and use Amethyst’s Play button to launch with your active mods.</source>
+      <translation type="unfinished">NVForever Launcher opened. Close it and use Amethyst’s Play button to launch with your active mods.</translation>
+    </message>
+    <message>
+      <source>Open NVForever Launcher</source>
+      <translation type="unfinished">Open NVForever Launcher</translation>
+    </message>
+    <message>
+      <source>Close the running executables before deploying.</source>
+      <translation type="unfinished">Close the running executables before deploying.</translation>
+    </message>
+    <message>
+      <source>Wait for the executable to start or stop before closing Amethyst.</source>
+      <translation type="unfinished">Wait for the executable to start or stop before closing Amethyst.</translation>
+    </message>
+    <message>
+      <source>Close the running executables before restoring.</source>
+      <translation type="unfinished">Close the running executables before restoring.</translation>
     </message>
     <message>
       <source>Restoring {0}…</source>
@@ -11633,6 +11749,10 @@ Führen Sie jetzt Quick Update für alle aus?</translation>
     <message>
       <source>Quick configure</source>
       <translation>Schnellkonfiguration</translation>
+    </message>
+    <message>
+      <source>Export mod list…</source>
+      <translation type="unfinished">Export mod list…</translation>
     </message>
     <message>
       <source>Export code…</source>
@@ -12129,6 +12249,10 @@ Führen Sie jetzt Quick Update für alle aus?</translation>
       <translation>Installierte Listen</translation>
     </message>
     <message>
+      <source>Close running executables before switching games.</source>
+      <translation type="unfinished">Close running executables before switching games.</translation>
+    </message>
+    <message>
       <source>{0} is running - switch games when it finishes.</source>
       <translation>{0} läuft - Spiele wechseln, wenn es fertig ist.</translation>
     </message>
@@ -12143,6 +12267,10 @@ Führen Sie jetzt Quick Update für alle aus?</translation>
     <message>
       <source>Saved game locations are available.</source>
       <translation>Gespeicherte Spielpositionen sind verfügbar.</translation>
+    </message>
+    <message>
+      <source>Close running executables before switching profiles.</source>
+      <translation type="unfinished">Close running executables before switching profiles.</translation>
     </message>
     <message>
       <source>{0} is running - switch profiles when it finishes.</source>
@@ -12163,6 +12291,14 @@ Führen Sie jetzt Quick Update für alle aus?</translation>
     <message>
       <source>Handler not found in an enabled game repository.</source>
       <translation>Handler nicht in einem aktivierten Spiel-Repository gefunden.</translation>
+    </message>
+    <message>
+      <source>Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.
+
+You can change this under Settings → General → Diagnostics.</source>
+      <translation type="unfinished">Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.
+
+You can change this under Settings → General → Diagnostics.</translation>
     </message>
     <message>
       <source>Select a configured game before opening a provider install link.</source>
@@ -12235,6 +12371,14 @@ Führen Sie jetzt Quick Update für alle aus?</translation>
     <message>
       <source>Log in first: Settings ▸ Connections ▸ Nexus ▸ Login via SSO.</source>
       <translation>Anmelden zuerst: Einstellungen &lt;unk> Verbindungen &lt;unk> Nexus &lt;unk> Login via SSO.</translation>
+    </message>
+    <message>
+      <source>Your Nexus session expired. Log in again in Settings ▸ Connections.</source>
+      <translation type="unfinished">Your Nexus session expired. Log in again in Settings ▸ Connections.</translation>
+    </message>
+    <message>
+      <source>Could not refresh your Nexus session. Try the download again.</source>
+      <translation type="unfinished">Could not refresh your Nexus session. Try the download again.</translation>
     </message>
     <message>
       <source>Finish the current operation before opening a Wabbajack list.</source>
@@ -12729,14 +12873,6 @@ Dieses Spiel von Amethyst entfernen? Nur die gespeicherte Konfiguration wird gel
       <translation>Automatische Diagnoseberichte</translation>
     </message>
     <message>
-      <source>Enable automatic reporting to send crash and critical error reports to Sentry. Selected reports include system information and recent warnings and errors that may contain mod names and paths. Sentry receives your IP address when a report is sent.
-
-Reporting starts after your next restart. You can change this under Settings → General → Diagnostics.</source>
-      <translation>Automatische Berichterstattung aktivieren, um Absturz- und Fehlerberichte an Sentry zu senden. Ausgewählte Berichte enthalten Systeminformationen und aktuelle Warnungen und Fehler, die Mod-Namen und Pfade enthalten können. Sentry erhält deine IP-Adresse, wenn ein Bericht gesendet wird.
-
-Die Berichterstattung startet nach deinem nächsten Neustart. Sie können dies unter Einstellungen → Allgemein → Diagnostik ändern.</translation>
-    </message>
-    <message>
       <source>Enable reporting</source>
       <translation>Meldung aktivieren</translation>
     </message>
@@ -13067,6 +13203,10 @@ Führen Sie den Downgrade-Assistenten aus, um das Spiel auf eine von FOSE unters
       <translation>Konnte den Downgrade-Assistenten nicht öffnen - öffnen Sie ihn über den Tab Tools.</translation>
     </message>
     <message>
+      <source>Redownloading archive…</source>
+      <translation type="unfinished">Redownloading archive…</translation>
+    </message>
+    <message>
       <source>Rolled back {0}</source>
       <translation>Zurückgerollt {0}</translation>
     </message>
@@ -13241,6 +13381,14 @@ Führen Sie den Downgrade-Assistenten aus, um das Spiel auf eine von FOSE unters
     <message>
       <source>LOOT cancelled.</source>
       <translation>LOOT abgebrochen.</translation>
+    </message>
+    <message>
+      <source>LOOT found a cyclic plugin dependency. See the log for details.</source>
+      <translation type="unfinished">LOOT found a cyclic plugin dependency. See the log for details.</translation>
+    </message>
+    <message>
+      <source>Files changed while LOOT was running. Run LOOT again.</source>
+      <translation type="unfinished">Files changed while LOOT was running. Run LOOT again.</translation>
     </message>
     <message>
       <source>Plugin metadata refreshed.</source>
@@ -14358,6 +14506,165 @@ Dies kann nicht rückgängig gemacht werden.</translation>
     </message>
   </context>
   <context>
+    <name>ModListExportOverlay</name>
+    <message>
+      <source>Export mod list</source>
+      <translation type="unfinished">Export mod list</translation>
+    </message>
+    <message>
+      <source>Profile: {0}</source>
+      <translation type="unfinished">Profile: {0}</translation>
+    </message>
+    <message>
+      <source>Format</source>
+      <translation type="unfinished">Format</translation>
+    </message>
+    <message>
+      <source>Plain text (*.txt)</source>
+      <translation type="unfinished">Plain text (*.txt)</translation>
+    </message>
+    <message>
+      <source>Markdown (*.md)</source>
+      <translation type="unfinished">Markdown (*.md)</translation>
+    </message>
+    <message>
+      <source>CSV (*.csv)</source>
+      <translation type="unfinished">CSV (*.csv)</translation>
+    </message>
+    <message>
+      <source>Enabled mods only</source>
+      <translation type="unfinished">Enabled mods only</translation>
+    </message>
+    <message>
+      <source>Mod name</source>
+      <translation type="unfinished">Mod name</translation>
+    </message>
+    <message>
+      <source>Priority</source>
+      <translation type="unfinished">Priority</translation>
+    </message>
+    <message>
+      <source>Enabled state</source>
+      <translation type="unfinished">Enabled state</translation>
+    </message>
+    <message>
+      <source>Description</source>
+      <translation type="unfinished">Description</translation>
+    </message>
+    <message>
+      <source>Author</source>
+      <translation type="unfinished">Author</translation>
+    </message>
+    <message>
+      <source>Version</source>
+      <translation type="unfinished">Version</translation>
+    </message>
+    <message>
+      <source>File size</source>
+      <translation type="unfinished">File size</translation>
+    </message>
+    <message>
+      <source>Source</source>
+      <translation type="unfinished">Source</translation>
+    </message>
+    <message>
+      <source>Nexus mod ID</source>
+      <translation type="unfinished">Nexus mod ID</translation>
+    </message>
+    <message>
+      <source>Nexus file ID</source>
+      <translation type="unfinished">Nexus file ID</translation>
+    </message>
+    <message>
+      <source>mod.io mod ID</source>
+      <translation type="unfinished">mod.io mod ID</translation>
+    </message>
+    <message>
+      <source>mod.io file ID</source>
+      <translation type="unfinished">mod.io file ID</translation>
+    </message>
+    <message>
+      <source>Thunderstore package</source>
+      <translation type="unfinished">Thunderstore package</translation>
+    </message>
+    <message>
+      <source>Hexium package</source>
+      <translation type="unfinished">Hexium package</translation>
+    </message>
+    <message>
+      <source>Source URLs</source>
+      <translation type="unfinished">Source URLs</translation>
+    </message>
+    <message>
+      <source>Fields</source>
+      <translation type="unfinished">Fields</translation>
+    </message>
+    <message>
+      <source>Preview</source>
+      <translation type="unfinished">Preview</translation>
+    </message>
+    <message>
+      <source>Reading mod list…</source>
+      <translation type="unfinished">Reading mod list…</translation>
+    </message>
+    <message>
+      <source>Close</source>
+      <translation type="unfinished">Close</translation>
+    </message>
+    <message>
+      <source>Copy to clipboard</source>
+      <translation type="unfinished">Copy to clipboard</translation>
+    </message>
+    <message>
+      <source>Save…</source>
+      <translation type="unfinished">Save…</translation>
+    </message>
+    <message>
+      <source>Could not read the mod list.</source>
+      <translation type="unfinished">Could not read the mod list.</translation>
+    </message>
+    <message>
+      <source>Enabled</source>
+      <translation type="unfinished">Enabled</translation>
+    </message>
+    <message>
+      <source>Disabled</source>
+      <translation type="unfinished">Disabled</translation>
+    </message>
+    <message>
+      <source>Select at least one field.</source>
+      <translation type="unfinished">Select at least one field.</translation>
+    </message>
+    <message>
+      <source>No mods to export.</source>
+      <translation type="unfinished">No mods to export.</translation>
+    </message>
+    <message>
+      <source>{0} of {1} mods</source>
+      <translation type="unfinished">{0} of {1} mods</translation>
+    </message>
+    <message>
+      <source>Copied to clipboard.</source>
+      <translation type="unfinished">Copied to clipboard.</translation>
+    </message>
+    <message>
+      <source>Saving mod list…</source>
+      <translation type="unfinished">Saving mod list…</translation>
+    </message>
+    <message>
+      <source>Could not save the mod list.</source>
+      <translation type="unfinished">Could not save the mod list.</translation>
+    </message>
+    <message>
+      <source>Could not save the mod list: {0}</source>
+      <translation type="unfinished">Could not save the mod list: {0}</translation>
+    </message>
+    <message>
+      <source>Saved mod list to {0}</source>
+      <translation type="unfinished">Saved mod list to {0}</translation>
+    </message>
+  </context>
+  <context>
     <name>ModListMenu</name>
     <message>
       <source>Abstain from Endorsement</source>
@@ -14512,6 +14819,10 @@ Dies kann nicht rückgängig gemacht werden.</translation>
 {0}</source>
       <translation>Konnte Mod-Notizen nicht speichern:
 {0}</translation>
+    </message>
+    <message>
+      <source>The mod list changed. Select the entries again.</source>
+      <translation type="unfinished">The mod list changed. Select the entries again.</translation>
     </message>
     <message>
       <source>Link to source…</source>
@@ -16602,6 +16913,10 @@ Entpackte Installer-Dateien werden nach der Installation oder beim Schließen de
   <context>
     <name>NexusFooterLabel</name>
     <message>
+      <source>Clearing credentials…</source>
+      <translation type="unfinished">Clearing credentials…</translation>
+    </message>
+    <message>
       <source>{0} @ NexusMods</source>
       <translation>{0} @ NexusMods</translation>
     </message>
@@ -16610,8 +16925,26 @@ Entpackte Installer-Dateien werden nach der Installation oder beim Schließen de
       <translation>NexusMods</translation>
     </message>
     <message>
+      <source>Checking saved login…</source>
+      <translation type="unfinished">Checking saved login…</translation>
+    </message>
+    <message>
+      <source>Logging in…</source>
+      <translation type="unfinished">Logging in…</translation>
+    </message>
+    <message>
+      <source>Waiting for you to approve the login in your browser.
+Closed the tab? Activate this button to open the login page again.</source>
+      <translation type="unfinished">Waiting for you to approve the login in your browser.
+Closed the tab? Activate this button to open the login page again.</translation>
+    </message>
+    <message>
       <source>Not logged in</source>
       <translation>Nicht angemeldet</translation>
+    </message>
+    <message>
+      <source>Log in to Nexus Mods</source>
+      <translation type="unfinished">Log in to Nexus Mods</translation>
     </message>
     <message>
       <source>Nexus API rate limits - no data yet.
@@ -17636,8 +17969,8 @@ Verify the game files in Steam and try again.</source>
       <translation>Diagnoseberichte automatisch senden</translation>
     </message>
     <message>
-      <source>Send crash and critical error reports to Sentry after your next restart. Selected reports include system information and recent warnings and errors that may contain mod names and paths. Sentry receives your IP address when a report is sent.</source>
-      <translation>Senden Sie nach dem nächsten Neustart Absturzberichte und kritische Fehlerberichte an Sentry. Ausgewählte Berichte enthalten Systeminformationen und aktuelle Warnungen und Fehler, die Mod-Namen und Pfade enthalten können. Sentry erhält Ihre IP-Adresse, wenn ein Bericht gesendet wird.</translation>
+      <source>Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.</source>
+      <translation type="unfinished">Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.</translation>
     </message>
     <message>
       <source>Choose Your Theme</source>
@@ -20193,6 +20526,13 @@ hat Probleme - es wird automatisch im nächsten Schritt neu erstellt.</translati
     </message>
   </context>
   <context>
+    <name>QtPluginOverlay</name>
+    <message>
+      <source>The plugin could not close. See the log for details.</source>
+      <translation type="unfinished">The plugin could not close. See the log for details.</translation>
+    </message>
+  </context>
+  <context>
     <name>RePakRestoreView</name>
     <message>
       <source>Repair PAK files - {0}</source>
@@ -22670,10 +23010,6 @@ flatpak remote-add --user amethyst https://chrisdkn.github.io/Amethyst-Mod-Manag
       <translation>Absturz- und Fehlerberichte automatisch senden</translation>
     </message>
     <message>
-      <source>Enable reporting after your next restart. Amethyst sends queued reports to Sentry when it reopens after a crash or critical error. Selected reports include system information and recent warnings and errors that may contain mod names and paths. Sentry receives your IP address when a report is sent.</source>
-      <translation>Reporting nach dem nächsten Neustart aktivieren. Amethyst sendet Warteschlange Berichte an Sentry, wenn es nach einem Absturz oder einem kritischen Fehler wieder geöffnet wird. Ausgewählte Berichte enthalten Systeminformationen und aktuelle Warnungen und Fehler, die Mod-Namen und Pfade enthalten können. Sentry erhält Ihre IP-Adresse, wenn ein Bericht gesendet wird.</translation>
-    </message>
-    <message>
       <source>Nothing to reset</source>
       <translation>Nichts zum Zurücksetzen</translation>
     </message>
@@ -22772,6 +23108,10 @@ flatpak remote-add --user amethyst https://chrisdkn.github.io/Amethyst-Mod-Manag
     <message>
       <source>{0} set: {1}</source>
       <translation>Set {0}: {1}</translation>
+    </message>
+    <message>
+      <source>Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.</source>
+      <translation type="unfinished">Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.</translation>
     </message>
     <message>
       <source>None set</source>
@@ -24074,6 +24414,10 @@ Die Ausgabe wird direkt in Ihre Mod-Liste als "{0}"-Mod geschrieben.</translatio
     <message>
       <source>Installer binary is missing. Restart the wizard and let it install first.</source>
       <translation>Installer Binär fehlt. Starten Sie den Assistenten neu und lassen Sie ihn zuerst installieren.</translation>
+    </message>
+    <message>
+      <source>The MPI installer could not start. Check the log below. If it reports a missing GLIBC version, install a compatible MPI installer build and retry.</source>
+      <translation type="unfinished">The MPI installer could not start. Check the log below. If it reports a missing GLIBC version, install a compatible MPI installer build and retry.</translation>
     </message>
     <message>
       <source>Restoring game to vanilla…</source>
@@ -26536,6 +26880,10 @@ Neueste Version:  {1}</translation>
       <translation>Auflösung</translation>
     </message>
     <message>
+      <source>Could not read installed modlists. Check the storage drive and try again.</source>
+      <translation type="unfinished">Could not read installed modlists. Check the storage drive and try again.</translation>
+    </message>
+    <message>
       <source>No modlists match these filters.
 Try clearing your search or filters.</source>
       <translation>Keine Modlisten stimmen mit diesen Filtern überein.
@@ -26644,6 +26992,12 @@ Versuche deine Suche oder Filter zu löschen.</translation>
     <message>
       <source>Stopping the download. Any partial download will be kept so it can resume later.</source>
       <translation>Stoppen des Downloads. Alle teilweisen Downloads werden so aufbewahrt, dass sie später fortgesetzt werden können.</translation>
+    </message>
+    <message>
+      <source>Could not open the default download folder. Choose another download folder.
+{0}</source>
+      <translation type="unfinished">Could not open the default download folder. Choose another download folder.
+{0}</translation>
     </message>
     <message>
       <source>{0} / {1} ({2}%)</source>
@@ -26776,6 +27130,10 @@ Versuche deine Suche oder Filter zu löschen.</translation>
     <message>
       <source>Check requirements first, then run the developer texture test.</source>
       <translation>Prüfen Sie zuerst die Anforderungen und führen Sie dann den Entwicklertextur-Test aus.</translation>
+    </message>
+    <message>
+      <source>Choose a download folder before checking requirements.</source>
+      <translation type="unfinished">Choose a download folder before checking requirements.</translation>
     </message>
     <message>
       <source>Retry download</source>
@@ -27838,6 +28196,10 @@ Präfix: {1}</translation>
     <message>
       <source>Found: {0}</source>
       <translation>Gefunden unter: {0}</translation>
+    </message>
+    <message>
+      <source>Select the original downloaded archive (such as a ZIP, 7z or RAR file).</source>
+      <translation type="unfinished">Select the original downloaded archive (such as a ZIP, 7z or RAR file).</translation>
     </message>
     <message>
       <source>Selected: {0}</source>
