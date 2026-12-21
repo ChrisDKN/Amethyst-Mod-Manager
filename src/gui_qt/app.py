@@ -14876,6 +14876,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             if not self._wabbajack_shutdown_timer.isActive():
                 self._wabbajack_shutdown_timer.start(100)
             return
+        self._closing_for_shutdown = True
         update_application(phase="shutdown")
         reporting_breadcrumb("application", "close_main_window")
         self._cancel_downloads_nexus_lookup()
@@ -17642,13 +17643,16 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 self._stage_wizard_finish(prepared, selections, None,
                                           clear_archives, prev_name, place)
 
-            def _cancel():
+            def _cancel(destroyed=False):
                 if done["v"]:
                     return
                 done["v"] = True
-                self._tabs.close_tab(tab_key)
-                self._append_log(f"FOMOD install cancelled: {prepared.mod_name}")
                 prepared.cleanup()
+                if getattr(self, "_closing_for_shutdown", False) or not isValid(self) or not isValid(self._tabs):
+                    return
+                if not destroyed:
+                    self._tabs.close_tab(tab_key)
+                self._append_log(f"FOMOD install cancelled: {prepared.mod_name}")
                 self._notify(self.tr("Install cancelled: {0}").format(prepared.mod_name), "info")
 
             _sel_path = None
@@ -17689,24 +17693,28 @@ class MainWindow(QMainWindow, PluginPanelControls):
                                    installed_files=_inst, active_files=_act,
                                    loose_files=_loose)
             # Closing the tab (× / detached-window close) cancels the install.
-            view.destroyed.connect(lambda *_: _cancel())
+            view.destroyed.connect(lambda *_: _cancel(destroyed=True))
             self._tabs.open_tab(view, self.tr("Install: {0}").format(prepared.mod_name),
                                 key=tab_key)
         else:   # BAIN
             tab_key = f"bain_picker_{seq}"
             from gui_qt.installers.bain_picker import BainPickerView
 
-            def _bfinish(result):
+            def _bfinish(result, destroyed=False):
                 if done["v"]:
                     return
                 done["v"] = True
-                self._tabs.close_tab(tab_key)
                 if result is None:
+                    prepared.cleanup()
+                    if getattr(self, "_closing_for_shutdown", False) or not isValid(self) or not isValid(self._tabs):
+                        return
+                    if not destroyed:
+                        self._tabs.close_tab(tab_key)
                     self._append_log(
                         f"BAIN install cancelled: {prepared.mod_name}")
-                    prepared.cleanup()
                     self._notify(self.tr("Install cancelled: {0}").format(prepared.mod_name), "info")
                     return
+                self._tabs.close_tab(tab_key)
                 self._stage_wizard_finish(prepared, None, result,
                                           clear_archives, prev_name, place)
 
@@ -17716,7 +17724,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 readme_text=getattr(prepared, "readme_text", None),
                 saved_selections=getattr(prepared, "saved_bain_selections", None))
             # Closing the tab (× / detached-window close) cancels the install.
-            view.destroyed.connect(lambda *_: _bfinish(None))
+            view.destroyed.connect(lambda *_: _bfinish(None, destroyed=True))
             self._tabs.open_tab(view, self.tr("Install: {0}").format(prepared.mod_name),
                                 key=tab_key)
 
