@@ -11672,43 +11672,43 @@ Ejecutar la actualización rápida en todos ellos ahora?</translation>
     </message>
     <message>
       <source>Close the running executables before deploying this executable.</source>
-      <translation type="unfinished">Close the running executables before deploying this executable.</translation>
+      <translation>Cerrar los ejecutables en ejecución antes de desplegar este ejecutable.</translation>
     </message>
     <message>
       <source>Deploy profile before launching?</source>
-      <translation type="unfinished">Deploy profile before launching?</translation>
+      <translation>¿Desplegar perfil antes de lanzar?</translation>
     </message>
     <message>
       <source>The selected executable needs the profile's virtual filesystem. Deploy this profile, then launch {0}?</source>
-      <translation type="unfinished">The selected executable needs the profile's virtual filesystem. Deploy this profile, then launch {0}?</translation>
+      <translation>El ejecutable seleccionado necesita el sistema de archivos virtual del perfil. ¿Desplegar este perfil y luego ejecutar {0}?</translation>
     </message>
     <message>
       <source>Deploy and Launch</source>
-      <translation type="unfinished">Deploy and Launch</translation>
+      <translation>Desplegar y lanzar</translation>
     </message>
     <message>
       <source>NVForever Launcher</source>
-      <translation type="unfinished">NVForever Launcher</translation>
+      <translation>Lanzador NVForever</translation>
     </message>
     <message>
       <source>NVForever Launcher opened. Close it and use Amethyst’s Play button to launch with your active mods.</source>
-      <translation type="unfinished">NVForever Launcher opened. Close it and use Amethyst’s Play button to launch with your active mods.</translation>
+      <translation>NVForever Launcher abierto. Ciérrelo y usa el botón Reproducir de Amethyst para iniciar con tus mods activos.</translation>
     </message>
     <message>
       <source>Open NVForever Launcher</source>
-      <translation type="unfinished">Open NVForever Launcher</translation>
+      <translation>Abrir lanzador NVForever</translation>
     </message>
     <message>
       <source>Close the running executables before deploying.</source>
-      <translation type="unfinished">Close the running executables before deploying.</translation>
+      <translation>Cerrar los ejecutables en ejecución antes de desplegar.</translation>
     </message>
     <message>
       <source>Wait for the executable to start or stop before closing Amethyst.</source>
-      <translation type="unfinished">Wait for the executable to start or stop before closing Amethyst.</translation>
+      <translation>Espere a que el ejecutable inicie o detenga antes de cerrar Amethyst.</translation>
     </message>
     <message>
       <source>Close the running executables before restoring.</source>
-      <translation type="unfinished">Close the running executables before restoring.</translation>
+      <translation>Cerrar los ejecutables en ejecución antes de restaurar.</translation>
     </message>
     <message>
       <source>Restoring {0}…</source>
@@ -11752,7 +11752,7 @@ Ejecutar la actualización rápida en todos ellos ahora?</translation>
     </message>
     <message>
       <source>Export mod list…</source>
-      <translation type="unfinished">Export mod list…</translation>
+      <translation>Exportar lista de mod…</translation>
     </message>
     <message>
       <source>Export code…</source>
@@ -12250,7 +12250,7 @@ Ejecutar la actualización rápida en todos ellos ahora?</translation>
     </message>
     <message>
       <source>Close running executables before switching games.</source>
-      <translation type="unfinished">Close running executables before switching games.</translation>
+      <translation>Cerrar ejecutables en ejecución antes de cambiar de juego.</translation>
     </message>
     <message>
       <source>{0} is running - switch games when it finishes.</source>
@@ -12270,7 +12270,7 @@ Ejecutar la actualización rápida en todos ellos ahora?</translation>
     </message>
     <message>
       <source>Close running executables before switching profiles.</source>
-      <translation type="unfinished">Close running executables before switching profiles.</translation>
+      <translation>Cerrar ejecutables en ejecución antes de cambiar de perfil.</translation>
     </message>
     <message>
       <source>{0} is running - switch profiles when it finishes.</source>
@@ -12374,11 +12374,11 @@ You can change this under Settings → General → Diagnostics.</translation>
     </message>
     <message>
       <source>Your Nexus session expired. Log in again in Settings ▸ Connections.</source>
-      <translation type="unfinished">Your Nexus session expired. Log in again in Settings ▸ Connections.</translation>
+      <translation>Su sesión Nexus ha caducado. Inicie sesión de nuevo en Configuración de Conexiones.</translation>
     </message>
     <message>
       <source>Could not refresh your Nexus session. Try the download again.</source>
-      <translation type="unfinished">Could not refresh your Nexus session. Try the download again.</translation>
+      <translation>No se pudo actualizar tu sesión Nexus. Prueba la descarga de nuevo.</translation>
     </message>
     <message>
       <source>Finish the current operation before opening a Wabbajack list.</source>
@@ -13204,7 +13204,7 @@ Ejecute el mago de Downgrade para recortar el juego de nuevo a una versión comp
     </message>
     <message>
       <source>Redownloading archive…</source>
-      <translation type="unfinished">Redownloading archive…</translation>
+      <translation>Redoblando archivo…</translation>
     </message>
     <message>
       <source>Rolled back {0}</source>
@@ -13384,11 +13384,11 @@ Ejecute el mago de Downgrade para recortar el juego de nuevo a una versión comp
     </message>
     <message>
       <source>LOOT found a cyclic plugin dependency. See the log for details.</source>
-      <translation type="unfinished">LOOT found a cyclic plugin dependency. See the log for details.</translation>
+      <translation>LOOT encontró una dependencia cíclica del plugin. Vea el registro para más detalles.</translation>
     </message>
     <message>
       <source>Files changed while LOOT was running. Run LOOT again.</source>
-      <translation type="unfinished">Files changed while LOOT was running. Run LOOT again.</translation>
+      <translation>Archivos cambiados mientras LOOT se ejecutaba. Ejecute LOOT de nuevo.</translation>
     </message>
     <message>
       <source>Plugin metadata refreshed.</source>
@@ -14509,159 +14509,159 @@ Esto no se puede deshacer.</translation>
     <name>ModListExportOverlay</name>
     <message>
       <source>Export mod list</source>
-      <translation type="unfinished">Export mod list</translation>
+      <translation>Exportar lista de mod</translation>
     </message>
     <message>
       <source>Profile: {0}</source>
-      <translation type="unfinished">Profile: {0}</translation>
+      <translation>Perfil: {0}</translation>
     </message>
     <message>
       <source>Format</source>
-      <translation type="unfinished">Format</translation>
+      <translation>Formatear</translation>
     </message>
     <message>
       <source>Plain text (*.txt)</source>
-      <translation type="unfinished">Plain text (*.txt)</translation>
+      <translation>Texto simple (*.txt)</translation>
     </message>
     <message>
       <source>Markdown (*.md)</source>
-      <translation type="unfinished">Markdown (*.md)</translation>
+      <translation>Markdown (*.md)</translation>
     </message>
     <message>
       <source>CSV (*.csv)</source>
-      <translation type="unfinished">CSV (*.csv)</translation>
+      <translation>CSV (*.csv)</translation>
     </message>
     <message>
       <source>Enabled mods only</source>
-      <translation type="unfinished">Enabled mods only</translation>
+      <translation>Sólo mods habilitados</translation>
     </message>
     <message>
       <source>Mod name</source>
-      <translation type="unfinished">Mod name</translation>
+      <translation>Mod name</translation>
     </message>
     <message>
       <source>Priority</source>
-      <translation type="unfinished">Priority</translation>
+      <translation>Prioridad</translation>
     </message>
     <message>
       <source>Enabled state</source>
-      <translation type="unfinished">Enabled state</translation>
+      <translation>Estado habilitado</translation>
     </message>
     <message>
       <source>Description</source>
-      <translation type="unfinished">Description</translation>
+      <translation>Descripción</translation>
     </message>
     <message>
       <source>Author</source>
-      <translation type="unfinished">Author</translation>
+      <translation>Autor</translation>
     </message>
     <message>
       <source>Version</source>
-      <translation type="unfinished">Version</translation>
+      <translation>Versión</translation>
     </message>
     <message>
       <source>File size</source>
-      <translation type="unfinished">File size</translation>
+      <translation>Tamaño del archivo</translation>
     </message>
     <message>
       <source>Source</source>
-      <translation type="unfinished">Source</translation>
+      <translation>Fuente</translation>
     </message>
     <message>
       <source>Nexus mod ID</source>
-      <translation type="unfinished">Nexus mod ID</translation>
+      <translation>Nexus mod ID</translation>
     </message>
     <message>
       <source>Nexus file ID</source>
-      <translation type="unfinished">Nexus file ID</translation>
+      <translation>ID de archivo nexo</translation>
     </message>
     <message>
       <source>mod.io mod ID</source>
-      <translation type="unfinished">mod.io mod ID</translation>
+      <translation>mod.io mod ID</translation>
     </message>
     <message>
       <source>mod.io file ID</source>
-      <translation type="unfinished">mod.io file ID</translation>
+      <translation>mod.io file ID</translation>
     </message>
     <message>
       <source>Thunderstore package</source>
-      <translation type="unfinished">Thunderstore package</translation>
+      <translation>Paquete Thunderstore</translation>
     </message>
     <message>
       <source>Hexium package</source>
-      <translation type="unfinished">Hexium package</translation>
+      <translation>Paquete hexium</translation>
     </message>
     <message>
       <source>Source URLs</source>
-      <translation type="unfinished">Source URLs</translation>
+      <translation>URL de origen</translation>
     </message>
     <message>
       <source>Fields</source>
-      <translation type="unfinished">Fields</translation>
+      <translation>Campos</translation>
     </message>
     <message>
       <source>Preview</source>
-      <translation type="unfinished">Preview</translation>
+      <translation>Vista previa</translation>
     </message>
     <message>
       <source>Reading mod list…</source>
-      <translation type="unfinished">Reading mod list…</translation>
+      <translation>Leyendo lista de mod…</translation>
     </message>
     <message>
       <source>Close</source>
-      <translation type="unfinished">Close</translation>
+      <translation>Cerrar</translation>
     </message>
     <message>
       <source>Copy to clipboard</source>
-      <translation type="unfinished">Copy to clipboard</translation>
+      <translation>Copiar al portapapeles</translation>
     </message>
     <message>
       <source>Save…</source>
-      <translation type="unfinished">Save…</translation>
+      <translation>Guardar…</translation>
     </message>
     <message>
       <source>Could not read the mod list.</source>
-      <translation type="unfinished">Could not read the mod list.</translation>
+      <translation>No se pudo leer la lista de mods.</translation>
     </message>
     <message>
       <source>Enabled</source>
-      <translation type="unfinished">Enabled</translation>
+      <translation>Activado</translation>
     </message>
     <message>
       <source>Disabled</source>
-      <translation type="unfinished">Disabled</translation>
+      <translation>Deshabilitado</translation>
     </message>
     <message>
       <source>Select at least one field.</source>
-      <translation type="unfinished">Select at least one field.</translation>
+      <translation>Seleccione al menos un campo.</translation>
     </message>
     <message>
       <source>No mods to export.</source>
-      <translation type="unfinished">No mods to export.</translation>
+      <translation>No hay mods para exportar.</translation>
     </message>
     <message>
       <source>{0} of {1} mods</source>
-      <translation type="unfinished">{0} of {1} mods</translation>
+      <translation>{0} de {1} mods</translation>
     </message>
     <message>
       <source>Copied to clipboard.</source>
-      <translation type="unfinished">Copied to clipboard.</translation>
+      <translation>Copiado al portapapeles.</translation>
     </message>
     <message>
       <source>Saving mod list…</source>
-      <translation type="unfinished">Saving mod list…</translation>
+      <translation>Guardando lista de mod…</translation>
     </message>
     <message>
       <source>Could not save the mod list.</source>
-      <translation type="unfinished">Could not save the mod list.</translation>
+      <translation>No se pudo guardar la lista de mods.</translation>
     </message>
     <message>
       <source>Could not save the mod list: {0}</source>
-      <translation type="unfinished">Could not save the mod list: {0}</translation>
+      <translation>No se pudo guardar la lista de mods: {0}</translation>
     </message>
     <message>
       <source>Saved mod list to {0}</source>
-      <translation type="unfinished">Saved mod list to {0}</translation>
+      <translation>Guardó la lista de mod a {0}</translation>
     </message>
   </context>
   <context>
@@ -14822,7 +14822,7 @@ Esto no se puede deshacer.</translation>
     </message>
     <message>
       <source>The mod list changed. Select the entries again.</source>
-      <translation type="unfinished">The mod list changed. Select the entries again.</translation>
+      <translation>La lista de mods cambió. Seleccione las entradas de nuevo.</translation>
     </message>
     <message>
       <source>Link to source…</source>
@@ -16914,7 +16914,7 @@ Los archivos del instalador extraídos se eliminan después de la instalación o
     <name>NexusFooterLabel</name>
     <message>
       <source>Clearing credentials…</source>
-      <translation type="unfinished">Clearing credentials…</translation>
+      <translation>Limpiando credenciales…</translation>
     </message>
     <message>
       <source>{0} @ NexusMods</source>
@@ -16926,7 +16926,7 @@ Los archivos del instalador extraídos se eliminan después de la instalación o
     </message>
     <message>
       <source>Checking saved login…</source>
-      <translation type="unfinished">Checking saved login…</translation>
+      <translation>Comprobando inicio de sesión guardado…</translation>
     </message>
     <message>
       <source>Logging in…</source>
@@ -16944,7 +16944,7 @@ Closed the tab? Activate this button to open the login page again.</translation>
     </message>
     <message>
       <source>Log in to Nexus Mods</source>
-      <translation type="unfinished">Log in to Nexus Mods</translation>
+      <translation>Iniciar sesión en Nexus Mods</translation>
     </message>
     <message>
       <source>Nexus API rate limits - no data yet.
@@ -17970,7 +17970,7 @@ Verifica los archivos del juego en Steam e inténtalo de nuevo.</translation>
     </message>
     <message>
       <source>Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.</source>
-      <translation type="unfinished">Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.</translation>
+      <translation>El reporte comienza después del siguiente reinicio. Amethyst envía errores críticos a Sentry a medida que ocurren y envía informes de bloqueo y bloqueo cuando vuelve a abrirse. Los informes pueden incluir información del sistema, detalles del juego y del despliegue, IDs y versiones del plugin, recuentos de mods, acciones recientes, acumuladores de códigos, advertencias y errores. Estos pueden contener nombres de mods, rutas y datos de colección Nexus. La señal recibe tu dirección IP.</translation>
     </message>
     <message>
       <source>Choose Your Theme</source>
@@ -20527,7 +20527,7 @@ tiene problemas - se recrea automáticamente en el siguiente paso.</translation>
     <name>QtPluginOverlay</name>
     <message>
       <source>The plugin could not close. See the log for details.</source>
-      <translation type="unfinished">The plugin could not close. See the log for details.</translation>
+      <translation>El plugin no pudo cerrarse. Vea el registro para más detalles.</translation>
     </message>
   </context>
   <context>
@@ -23109,7 +23109,7 @@ flatpak remote-add --user amethyst https://chrisdkn.github.io/Amethyst-Mod-Manag
     </message>
     <message>
       <source>Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.</source>
-      <translation type="unfinished">Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.</translation>
+      <translation>El reporte comienza después del siguiente reinicio. Amethyst envía errores críticos a Sentry a medida que ocurren y envía informes de bloqueo y bloqueo cuando vuelve a abrirse. Los informes pueden incluir información del sistema, detalles del juego y del despliegue, IDs y versiones del plugin, recuentos de mods, acciones recientes, acumuladores de códigos, advertencias y errores. Estos pueden contener nombres de mods, rutas y datos de colección Nexus. La señal recibe tu dirección IP.</translation>
     </message>
     <message>
       <source>None set</source>
@@ -24415,7 +24415,7 @@ La salida está escrita directamente en su lista mod como el mod '{0}'.</transla
     </message>
     <message>
       <source>The MPI installer could not start. Check the log below. If it reports a missing GLIBC version, install a compatible MPI installer build and retry.</source>
-      <translation type="unfinished">The MPI installer could not start. Check the log below. If it reports a missing GLIBC version, install a compatible MPI installer build and retry.</translation>
+      <translation>El instalador MPI no pudo iniciar. Compruebe el registro a continuación. Si informa de una versión GLIBC faltante, instale una versión compatible del instalador MPI y vuelva a intentarlo.</translation>
     </message>
     <message>
       <source>Restoring game to vanilla…</source>
@@ -26879,7 +26879,7 @@ Actual: {0}
     </message>
     <message>
       <source>Could not read installed modlists. Check the storage drive and try again.</source>
-      <translation type="unfinished">Could not read installed modlists. Check the storage drive and try again.</translation>
+      <translation>No se pudo leer las listas de mods instaladas. Compruebe la unidad de almacenamiento e inténtelo de nuevo.</translation>
     </message>
     <message>
       <source>No modlists match these filters.
@@ -26994,7 +26994,7 @@ Intente borrar su búsqueda o filtros.</translation>
     <message>
       <source>Could not open the default download folder. Choose another download folder.
 {0}</source>
-      <translation type="unfinished">Could not open the default download folder. Choose another download folder.
+      <translation>No se pudo abrir la carpeta de descarga predeterminada. Elija otra carpeta de descarga.
 {0}</translation>
     </message>
     <message>
@@ -27131,7 +27131,7 @@ Intente borrar su búsqueda o filtros.</translation>
     </message>
     <message>
       <source>Choose a download folder before checking requirements.</source>
-      <translation type="unfinished">Choose a download folder before checking requirements.</translation>
+      <translation>Elija una carpeta de descarga antes de comprobar los requisitos.</translation>
     </message>
     <message>
       <source>Retry download</source>
@@ -28197,7 +28197,7 @@ Prefijo: {1}</translation>
     </message>
     <message>
       <source>Select the original downloaded archive (such as a ZIP, 7z or RAR file).</source>
-      <translation type="unfinished">Select the original downloaded archive (such as a ZIP, 7z or RAR file).</translation>
+      <translation>Seleccione el archivo descargado original (como un archivo ZIP, 7z o RAR).</translation>
     </message>
     <message>
       <source>Selected: {0}</source>
