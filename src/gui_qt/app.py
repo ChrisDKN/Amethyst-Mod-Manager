@@ -22286,12 +22286,11 @@ class MainWindow(QMainWindow, PluginPanelControls):
             # to a stdout print(), so users never saw why a sort failed.
             try:
                 return sort_plugins(log_fn=reporting_log(lambda m: app_log(f"[loot] {m}")), **kw)
-            except (LootCycleError, LootSourceChangedError) as exc:
+            except (LootCycleError, LootPluginError, LootSourceChangedError) as exc:
                 app_log(f"[loot] {exc}")
                 return exc
             except Exception as exc:
-                if (not refresh and not cancel_event.is_set()
-                        and not isinstance(exc, LootPluginError)):
+                if not refresh and not cancel_event.is_set():
                     from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
                     record_reporting_warning("LOOT sort failed", exc)
                     report_failure(Failure.LOOT_SORT, component=built_in_component(game, "Games"),
@@ -22326,9 +22325,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._notify(self.tr("Plugin state changed while LOOT was running. Run LOOT again."), "info")
             return
         from LOOT.game_view import LootSourceChangedError
-        from LOOT.loot_sorter import LootCycleError
+        from LOOT.loot_sorter import LootCycleError, LootPluginError
         if isinstance(result, LootCycleError):
             self._notify(self.tr("LOOT found a cyclic plugin dependency. See the log for details."), "warning")
+            return
+        if isinstance(result, LootPluginError):
+            self._notify(str(result), "warning")
             return
         if isinstance(result, LootSourceChangedError):
             self._notify(self.tr("Files changed while LOOT was running. Run LOOT again."), "warning")

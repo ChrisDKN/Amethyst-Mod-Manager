@@ -1123,7 +1123,7 @@ def _sort_game(game, plugin_names, sortable, paths, locked_positions=None,
             locked = {name.lower(): index for name, index in (locked_positions or {}).items()}
             for name, index in locked.items():
                 if not 0 <= index < len(plugin_names) or plugin_names[index].lower() != name:
-                    raise RuntimeError("Plugin locks changed before sorting. Run LOOT again.")
+                    raise LootPluginError("Plugin locks changed before sorting. Run LOOT again.")
             pinned = set(locked) | missing_lower
             remaining = iter(name for name in ordered if name.lower() not in pinned)
             sorted_names = [name if name.lower() in pinned else next(remaining)
@@ -1137,7 +1137,7 @@ def _sort_game(game, plugin_names, sortable, paths, locked_positions=None,
                         progress_fn("Checking locked plugin positions...")
                     validated = game.sort_plugins(loaded_order)
                 if [n.lower() for n in validated] != [n.lower() for n in loaded_order]:
-                    raise RuntimeError(
+                    raise LootPluginError(
                         "Locked plugin positions conflict with LOOT's sorting rules. "
                         "Review or unlock these plugins and sort again: "
                         + ", ".join(locked_positions))

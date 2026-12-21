@@ -135,6 +135,10 @@ class LootWorker:
                         from LOOT.loot_sorter import LootCycleError
 
                         raise LootCycleError(response["error"])
+                    if response.get("error_kind") == "plugin":
+                        from LOOT.loot_sorter import LootPluginError
+
+                        raise LootPluginError(response["error"])
                     raise RuntimeError(response["error"])
                 elif "result" in response:
                     return response["result"]
@@ -180,7 +184,7 @@ def _serve(root: Path, parent_pid: int, *, report_progress: bool = False):
     logging.getLogger().setLevel(logging.WARNING)
     import loot
     from LOOT.game_view import condition_directories
-    from LOOT.loot_sorter import LootCycleError, _load_plugins, _sort_game
+    from LOOT.loot_sorter import LootCycleError, LootPluginError, _load_plugins, _sort_game
 
     game = None
     eligibility_games = {}
@@ -266,6 +270,8 @@ def _serve(root: Path, parent_pid: int, *, report_progress: bool = False):
             send({"result": result})
         except LootCycleError as exc:
             send({"error": str(exc), "error_kind": "cycle"})
+        except LootPluginError as exc:
+            send({"error": str(exc), "error_kind": "plugin"})
         except Exception as exc:
             send({"error": f"{type(exc).__name__}: {exc}"})
 
