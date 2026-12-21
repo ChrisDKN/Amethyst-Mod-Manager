@@ -1275,7 +1275,8 @@ def _send_event(client, event, report):
         scope = Scope()
         scope.add_attachment(bytes=data, filename=LOG_FILENAME, content_type="text/plain")
         try:
-            return client.capture_event(event, scope=scope)
+            return client.capture_event({**event, "tags": {**event.get("tags", {}),
+                                                           "diagnostics_attachment": "included"}}, scope=scope)
         except _RejectedReport:
             status = "rejected"
         except _AttachmentLimited:
