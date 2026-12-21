@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 import threading
 import time
@@ -409,6 +410,24 @@ def annotate_signal_error(error, sig, args):
         pass
 
 
+def _path_status(path):
+    try:
+        mode = os.lstat(path).st_mode
+    except OSError as exc:
+        return _error_code(exc)
+    if stat.S_ISDIR(mode):
+        return "directory"
+    if stat.S_ISREG(mode):
+        return "file"
+    if stat.S_ISLNK(mode):
+        try:
+            os.stat(path)
+        except OSError as exc:
+            return "symlink_" + _error_code(exc)
+        return "symlink"
+    return "other"
+
+
 def _error_context(error: BaseException) -> dict:
     context = {"thread": _thread_role()}
     seen = set()
@@ -438,6 +457,10 @@ def _error_context(error: BaseException) -> dict:
                                                ("/tmp/", "temporary"), ("/home/", "home"),
                                                ("/app/", "package"), ("/usr/", "system"))
                      if path.startswith(root)), "other")
+                if isinstance(error.filename2, str):
+                    context[prefix + "source_status"] = _path_status(path)
+                    context[prefix + "destination_status"] = _path_status(error.filename2)
+                    context[prefix + "destination_parent_status"] = _path_status(os.path.dirname(error.filename2) or ".")
         status = getattr(error, "status_code", None)
         if type(status) is int and 100 <= status <= 599:
             context[prefix + "http_status"] = status
@@ -608,6 +631,7 @@ def _failure_key(tags, context, frames):
         if key in tags:
             parts.append(f"{key}:{tags[key]}")
     for key in ("exception_type", "reason", "signal", "missing_module", "http_status", "directive_kind", "cause_directive_kind",
+                "source_status", "destination_status", "destination_parent_status",
                 "cause_exception_type", "cause_error_code",
                 "underlying_cause_exception_type", "underlying_cause_error_code"):
         if key in context:
