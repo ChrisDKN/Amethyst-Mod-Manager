@@ -36,7 +36,7 @@ from Nexus.nexus_meta import (
 from Utils.config_paths import get_requirement_external_tool_mod_ids_path
 from Utils.ca_bundle import resolve_ca_bundle
 from Utils.diagnostics.crash_reports import (
-    mark_reporting_stage, operation_details, reporting_operation, reporting_snapshot,
+    mark_reporting_stage, operation_details, record_reporting_warning, reporting_operation, reporting_snapshot,
 )
 from Utils.mods.metadata import meta_file_lock
 
@@ -795,7 +795,13 @@ def check_requirements_from_gql(
     lookup_incomplete = bool(missing_ids or incomplete_ids)
     operation_details(requested=len(by_mod_id) + len(missing_ids) + len(incomplete_ids),
                       returned=len(by_mod_id) + len(incomplete_ids), missing=len(missing_ids),
-                      incomplete=len(incomplete_ids), endpoint_category="graphql")
+                      incomplete=len(incomplete_ids), endpoint_category="graphql",
+                      game_domain=wanted_domain)
+    if lookup_incomplete:
+        for label, ids in (("missing", missing_ids), ("incomplete", incomplete_ids)):
+            if ids:
+                sample = ", ".join(map(str, sorted(ids)[:10]))
+                record_reporting_warning(f"Nexus requirements warning: {label} mod IDs: {sample}")
     if not by_mod_id:
         if lookup_incomplete:
             from Utils.diagnostics.crash_reports import Failure, report_failure
@@ -817,8 +823,12 @@ def check_requirements_from_gql(
     if lookup_incomplete or file_failed:
         operation_details(failed_file_lookups=len(file_failed))
         from Utils.diagnostics.crash_reports import Failure, report_failure
+        if file_failed:
+            sample = ", ".join(map(str, sorted(file_failed)[:10]))
+            record_reporting_warning(f"Nexus requirements warning: failed file lookup mod IDs: {sample}")
         report_failure(Failure.NEXUS_REQUIREMENTS,
                        reason="mod_lookup_incomplete" if lookup_incomplete else "file_lookup_incomplete",
+                       stage="check_mod_requirements" if lookup_incomplete else "fetch_file_requirements",
                        **reporting_snapshot())
 
     results: list[MissingRequirementInfo] = []
