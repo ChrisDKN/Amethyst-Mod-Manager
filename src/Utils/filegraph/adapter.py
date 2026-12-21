@@ -445,6 +445,7 @@ class GameCandidateAdapter:
         return {
             "engine_revision": ENGINE_REVISION,
             "rules_revision": RULES_REVISION,
+            "ignore_legacy_zip_directory_markers": True,
             "game_id": getattr(game, "game_id", getattr(game, "name", "")),
             **({"handler_routing_revision": game.filegraph_routing_revision}
                if getattr(game, "filegraph_routing_revision", 0) else {}),
@@ -1099,7 +1100,8 @@ class GameCandidateAdapter:
         per_file_roots = self._raw_root_files.get(mod_name, set())
         staged_files = [(raw, self._strip(mod_name, raw.display.replace("\\", "/")))
                         for raw in raw_files
-                        if raw.display.replace("\\", "/").rsplit("/", 1)[-1].lower()
+                        if not (raw.size == 0 and raw.relative.endswith(b"\\"))
+                        and raw.display.replace("\\", "/").rsplit("/", 1)[-1].lower()
                         not in METADATA_NAMES]
         custom_claims = {}
         metadata = (self._vortex_metadata(mod_name)
