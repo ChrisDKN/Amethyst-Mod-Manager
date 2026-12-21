@@ -11672,43 +11672,43 @@ Snelle update uitvoeren op alle van hen nu?</translation>
     </message>
     <message>
       <source>Close the running executables before deploying this executable.</source>
-      <translation type="unfinished">Close the running executables before deploying this executable.</translation>
+      <translation>Sluit de lopende uitvoerbare bestanden voordat u dit uitvoerbaar maakt.</translation>
     </message>
     <message>
       <source>Deploy profile before launching?</source>
-      <translation type="unfinished">Deploy profile before launching?</translation>
+      <translation>Profiel implementeren voor starten?</translation>
     </message>
     <message>
       <source>The selected executable needs the profile's virtual filesystem. Deploy this profile, then launch {0}?</source>
-      <translation type="unfinished">The selected executable needs the profile's virtual filesystem. Deploy this profile, then launch {0}?</translation>
+      <translation>Het geselecteerde uitvoerbare bestand heeft het virtuele bestandssysteem van het profiel nodig. Start dan {0}?</translation>
     </message>
     <message>
       <source>Deploy and Launch</source>
-      <translation type="unfinished">Deploy and Launch</translation>
+      <translation>Implementeren en starten</translation>
     </message>
     <message>
       <source>NVForever Launcher</source>
-      <translation type="unfinished">NVForever Launcher</translation>
+      <translation>NVForever Launcher</translation>
     </message>
     <message>
       <source>NVForever Launcher opened. Close it and use Amethyst’s Play button to launch with your active mods.</source>
-      <translation type="unfinished">NVForever Launcher opened. Close it and use Amethyst’s Play button to launch with your active mods.</translation>
+      <translation>NVForever Launcher heeft geopend. Sluit deze af en gebruik de Afspeelknop van Amethy om te starten met uw actieve mods.</translation>
     </message>
     <message>
       <source>Open NVForever Launcher</source>
-      <translation type="unfinished">Open NVForever Launcher</translation>
+      <translation>Open NVForever Launcher</translation>
     </message>
     <message>
       <source>Close the running executables before deploying.</source>
-      <translation type="unfinished">Close the running executables before deploying.</translation>
+      <translation>Sluit de lopende uitvoerbare bestanden voor de implementatie.</translation>
     </message>
     <message>
       <source>Wait for the executable to start or stop before closing Amethyst.</source>
-      <translation type="unfinished">Wait for the executable to start or stop before closing Amethyst.</translation>
+      <translation>Wacht tot het uitvoerbaar bestand start of stopt voordat u Amethyst sluit.</translation>
     </message>
     <message>
       <source>Close the running executables before restoring.</source>
-      <translation type="unfinished">Close the running executables before restoring.</translation>
+      <translation>Sluit de lopende uitvoerbare bestanden voordat u herstelt.</translation>
     </message>
     <message>
       <source>Restoring {0}…</source>
@@ -11752,7 +11752,7 @@ Snelle update uitvoeren op alle van hen nu?</translation>
     </message>
     <message>
       <source>Export mod list…</source>
-      <translation type="unfinished">Export mod list…</translation>
+      <translation>Exporteer mod lijst…</translation>
     </message>
     <message>
       <source>Export code…</source>
@@ -12250,7 +12250,7 @@ Snelle update uitvoeren op alle van hen nu?</translation>
     </message>
     <message>
       <source>Close running executables before switching games.</source>
-      <translation type="unfinished">Close running executables before switching games.</translation>
+      <translation>Sluit de lopende uitvoerbare bestanden voordat u van spel wisselt.</translation>
     </message>
     <message>
       <source>{0} is running - switch games when it finishes.</source>
@@ -12270,7 +12270,7 @@ Snelle update uitvoeren op alle van hen nu?</translation>
     </message>
     <message>
       <source>Close running executables before switching profiles.</source>
-      <translation type="unfinished">Close running executables before switching profiles.</translation>
+      <translation>Uitvoerbare uitvoerbare bestanden sluiten voordat u schakelt tussen profielen.</translation>
     </message>
     <message>
       <source>{0} is running - switch profiles when it finishes.</source>
@@ -12296,9 +12296,9 @@ Snelle update uitvoeren op alle van hen nu?</translation>
       <source>Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.
 
 You can change this under Settings → General → Diagnostics.</source>
-      <translation type="unfinished">Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.
+      <translation>Rapportage start na uw volgende herstart. Methyst stuurt kritieke fouten naar Sentry wanneer ze gebeuren en stuurt crash en bevriezing rapporten wanneer het heropent. Rapporten kunnen systeeminformatie, spel- en implementatiegegevens, plugin IDs en versies, mod tellen, recente acties, codestacks, waarschuwingen en fouten bevatten. Deze kunnen mod namen, paden en Nexus collectiegegevens bevatten. Sentry ontvangt je IP-adres.
 
-You can change this under Settings → General → Diagnostics.</translation>
+Je kunt dit wijzigen onder Instellingen → Algemeen → Diagnostics.</translation>
     </message>
     <message>
       <source>Select a configured game before opening a provider install link.</source>
@@ -12374,11 +12374,11 @@ You can change this under Settings → General → Diagnostics.</translation>
     </message>
     <message>
       <source>Your Nexus session expired. Log in again in Settings ▸ Connections.</source>
-      <translation type="unfinished">Your Nexus session expired. Log in again in Settings ▸ Connections.</translation>
+      <translation>Uw Nexus sessie is verlopen. Log opnieuw in in bij Instellingen Pal Verbindingen.</translation>
     </message>
     <message>
       <source>Could not refresh your Nexus session. Try the download again.</source>
-      <translation type="unfinished">Could not refresh your Nexus session. Try the download again.</translation>
+      <translation>Ververs je Nexus sessie niet. Probeer het opnieuw te downloaden.</translation>
     </message>
     <message>
       <source>Finish the current operation before opening a Wabbajack list.</source>
@@ -13384,11 +13384,11 @@ Voer de Downgrade wizard om het spel terug te patchen naar een versie die FOSE o
     </message>
     <message>
       <source>LOOT found a cyclic plugin dependency. See the log for details.</source>
-      <translation type="unfinished">LOOT found a cyclic plugin dependency. See the log for details.</translation>
+      <translation>LOOT vond een cyclische plugin afhankelijkheid. Zie het logboek voor details.</translation>
     </message>
     <message>
       <source>Files changed while LOOT was running. Run LOOT again.</source>
-      <translation type="unfinished">Files changed while LOOT was running. Run LOOT again.</translation>
+      <translation>Bestanden gewijzigd terwijl LOOT werd uitgevoerd. Voer LOOT opnieuw uit.</translation>
     </message>
     <message>
       <source>Plugin metadata refreshed.</source>
@@ -14509,111 +14509,111 @@ Dit kan niet ongedaan worden gemaakt.</translation>
     <name>ModListExportOverlay</name>
     <message>
       <source>Export mod list</source>
-      <translation type="unfinished">Export mod list</translation>
+      <translation>Lijst van mod exporteren</translation>
     </message>
     <message>
       <source>Profile: {0}</source>
-      <translation type="unfinished">Profile: {0}</translation>
+      <translation>Profiel: {0}</translation>
     </message>
     <message>
       <source>Format</source>
-      <translation type="unfinished">Format</translation>
+      <translation>Formatteren</translation>
     </message>
     <message>
       <source>Plain text (*.txt)</source>
-      <translation type="unfinished">Plain text (*.txt)</translation>
+      <translation>Platte tekst (*.txt)</translation>
     </message>
     <message>
       <source>Markdown (*.md)</source>
-      <translation type="unfinished">Markdown (*.md)</translation>
+      <translation>Markdown (*.md)</translation>
     </message>
     <message>
       <source>CSV (*.csv)</source>
-      <translation type="unfinished">CSV (*.csv)</translation>
+      <translation>CSV (*.csv)</translation>
     </message>
     <message>
       <source>Enabled mods only</source>
-      <translation type="unfinished">Enabled mods only</translation>
+      <translation>Alleen ingeschakelde mods</translation>
     </message>
     <message>
       <source>Mod name</source>
-      <translation type="unfinished">Mod name</translation>
+      <translation>Mod name</translation>
     </message>
     <message>
       <source>Priority</source>
-      <translation type="unfinished">Priority</translation>
+      <translation>Prioriteit</translation>
     </message>
     <message>
       <source>Enabled state</source>
-      <translation type="unfinished">Enabled state</translation>
+      <translation>Ingeschakeld status</translation>
     </message>
     <message>
       <source>Description</source>
-      <translation type="unfinished">Description</translation>
+      <translation>Beschrijving</translation>
     </message>
     <message>
       <source>Author</source>
-      <translation type="unfinished">Author</translation>
+      <translation>Auteur</translation>
     </message>
     <message>
       <source>Version</source>
-      <translation type="unfinished">Version</translation>
+      <translation>Versie</translation>
     </message>
     <message>
       <source>File size</source>
-      <translation type="unfinished">File size</translation>
+      <translation>Bestands grootte</translation>
     </message>
     <message>
       <source>Source</source>
-      <translation type="unfinished">Source</translation>
+      <translation>Bron</translation>
     </message>
     <message>
       <source>Nexus mod ID</source>
-      <translation type="unfinished">Nexus mod ID</translation>
+      <translation>Nexus mod ID</translation>
     </message>
     <message>
       <source>Nexus file ID</source>
-      <translation type="unfinished">Nexus file ID</translation>
+      <translation>Nexus bestand ID</translation>
     </message>
     <message>
       <source>mod.io mod ID</source>
-      <translation type="unfinished">mod.io mod ID</translation>
+      <translation>mod.io mod ID</translation>
     </message>
     <message>
       <source>mod.io file ID</source>
-      <translation type="unfinished">mod.io file ID</translation>
+      <translation>mod.io file ID</translation>
     </message>
     <message>
       <source>Thunderstore package</source>
-      <translation type="unfinished">Thunderstore package</translation>
+      <translation>Onweerswinkel pakket</translation>
     </message>
     <message>
       <source>Hexium package</source>
-      <translation type="unfinished">Hexium package</translation>
+      <translation>Hexium pakket</translation>
     </message>
     <message>
       <source>Source URLs</source>
-      <translation type="unfinished">Source URLs</translation>
+      <translation>Bron URL's</translation>
     </message>
     <message>
       <source>Fields</source>
-      <translation type="unfinished">Fields</translation>
+      <translation>Velden</translation>
     </message>
     <message>
       <source>Preview</source>
-      <translation type="unfinished">Preview</translation>
+      <translation>Voorvertoning</translation>
     </message>
     <message>
       <source>Reading mod list…</source>
-      <translation type="unfinished">Reading mod list…</translation>
+      <translation>Lezen mod lijst…</translation>
     </message>
     <message>
       <source>Close</source>
-      <translation type="unfinished">Close</translation>
+      <translation>Afsluiten</translation>
     </message>
     <message>
       <source>Copy to clipboard</source>
-      <translation type="unfinished">Copy to clipboard</translation>
+      <translation>Kopiëren naar klembord</translation>
     </message>
     <message>
       <source>Save…</source>
@@ -14621,31 +14621,31 @@ Dit kan niet ongedaan worden gemaakt.</translation>
     </message>
     <message>
       <source>Could not read the mod list.</source>
-      <translation type="unfinished">Could not read the mod list.</translation>
+      <translation>Kan de mod lijst niet lezen.</translation>
     </message>
     <message>
       <source>Enabled</source>
-      <translation type="unfinished">Enabled</translation>
+      <translation>Ingeschakeld</translation>
     </message>
     <message>
       <source>Disabled</source>
-      <translation type="unfinished">Disabled</translation>
+      <translation>Uitgeschakeld</translation>
     </message>
     <message>
       <source>Select at least one field.</source>
-      <translation type="unfinished">Select at least one field.</translation>
+      <translation>Selecteer ten minste één veld.</translation>
     </message>
     <message>
       <source>No mods to export.</source>
-      <translation type="unfinished">No mods to export.</translation>
+      <translation>Geen mods om te exporteren.</translation>
     </message>
     <message>
       <source>{0} of {1} mods</source>
-      <translation type="unfinished">{0} of {1} mods</translation>
+      <translation>{0} van {1} mods</translation>
     </message>
     <message>
       <source>Copied to clipboard.</source>
-      <translation type="unfinished">Copied to clipboard.</translation>
+      <translation>Gekopieerd naar klembord.</translation>
     </message>
     <message>
       <source>Saving mod list…</source>
@@ -14653,15 +14653,15 @@ Dit kan niet ongedaan worden gemaakt.</translation>
     </message>
     <message>
       <source>Could not save the mod list.</source>
-      <translation type="unfinished">Could not save the mod list.</translation>
+      <translation>Kan de mod lijst niet opslaan.</translation>
     </message>
     <message>
       <source>Could not save the mod list: {0}</source>
-      <translation type="unfinished">Could not save the mod list: {0}</translation>
+      <translation>Kan de mod lijst niet opslaan: {0}</translation>
     </message>
     <message>
       <source>Saved mod list to {0}</source>
-      <translation type="unfinished">Saved mod list to {0}</translation>
+      <translation>Lijst met mod opgeslagen naar {0}</translation>
     </message>
   </context>
   <context>
@@ -14822,7 +14822,7 @@ Dit kan niet ongedaan worden gemaakt.</translation>
     </message>
     <message>
       <source>The mod list changed. Select the entries again.</source>
-      <translation type="unfinished">The mod list changed. Select the entries again.</translation>
+      <translation>De mod lijst is veranderd. Selecteer de items opnieuw.</translation>
     </message>
     <message>
       <source>Link to source…</source>
@@ -16926,7 +16926,7 @@ Uitgepakt installatiebestanden worden verwijderd na de installatie of wanneer u 
     </message>
     <message>
       <source>Checking saved login…</source>
-      <translation type="unfinished">Checking saved login…</translation>
+      <translation>Controleren opgeslagen login…</translation>
     </message>
     <message>
       <source>Logging in…</source>
@@ -16944,7 +16944,7 @@ Closed the tab? Activate this button to open the login page again.</translation>
     </message>
     <message>
       <source>Log in to Nexus Mods</source>
-      <translation type="unfinished">Log in to Nexus Mods</translation>
+      <translation>Log in op Nexus Mods</translation>
     </message>
     <message>
       <source>Nexus API rate limits - no data yet.
@@ -17970,7 +17970,7 @@ Controleer de spelbestanden in Steam en probeer het opnieuw.</translation>
     </message>
     <message>
       <source>Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.</source>
-      <translation type="unfinished">Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.</translation>
+      <translation>Rapportage start na uw volgende herstart. Methyst stuurt kritieke fouten naar Sentry wanneer ze gebeuren en stuurt crash en bevriezing rapporten wanneer het heropent. Rapporten kunnen systeeminformatie, spel- en implementatiegegevens, plugin IDs en versies, mod tellen, recente acties, codestacks, waarschuwingen en fouten bevatten. Deze kunnen mod namen, paden en Nexus collectiegegevens bevatten. Sentry ontvangt je IP-adres.</translation>
     </message>
     <message>
       <source>Choose Your Theme</source>
@@ -20529,7 +20529,7 @@ heeft problemen - het wordt automatisch nagemaakt bij de volgende stap.</transla
     <name>QtPluginOverlay</name>
     <message>
       <source>The plugin could not close. See the log for details.</source>
-      <translation type="unfinished">The plugin could not close. See the log for details.</translation>
+      <translation>De plugin kon niet worden gesloten. Zie het logboek voor meer informatie.</translation>
     </message>
   </context>
   <context>
@@ -23111,7 +23111,7 @@ flatpak remote-add --user amethist https://chrisdkn.github.io/Amethyst-Mod-Manag
     </message>
     <message>
       <source>Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.</source>
-      <translation type="unfinished">Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.</translation>
+      <translation>Rapportage start na uw volgende herstart. Methyst stuurt kritieke fouten naar Sentry wanneer ze gebeuren en stuurt crash en bevriezing rapporten wanneer het heropent. Rapporten kunnen systeeminformatie, spel- en implementatiegegevens, plugin IDs en versies, mod tellen, recente acties, codestacks, waarschuwingen en fouten bevatten. Deze kunnen mod namen, paden en Nexus collectiegegevens bevatten. Sentry ontvangt je IP-adres.</translation>
     </message>
     <message>
       <source>None set</source>
@@ -24417,7 +24417,7 @@ Output wordt direct in uw mod lijst geschreven als de '{0}' mod.</translation>
     </message>
     <message>
       <source>The MPI installer could not start. Check the log below. If it reports a missing GLIBC version, install a compatible MPI installer build and retry.</source>
-      <translation type="unfinished">The MPI installer could not start. Check the log below. If it reports a missing GLIBC version, install a compatible MPI installer build and retry.</translation>
+      <translation>De MPI-installatie kon niet worden gestart. Controleer het log hieronder. Als er een ontbrekende GLIBC-versie wordt gemeld, installeer dan een compatibele MPI-installatieversie en probeer het opnieuw.</translation>
     </message>
     <message>
       <source>Restoring game to vanilla…</source>
@@ -26881,7 +26881,7 @@ Nieuwste versie:  {1}</translation>
     </message>
     <message>
       <source>Could not read installed modlists. Check the storage drive and try again.</source>
-      <translation type="unfinished">Could not read installed modlists. Check the storage drive and try again.</translation>
+      <translation>Geïnstalleerde modlijsten kunnen niet worden gelezen. Controleer de opslagschijf en probeer het opnieuw.</translation>
     </message>
     <message>
       <source>No modlists match these filters.
@@ -26996,7 +26996,7 @@ Probeer uw zoekopdracht of filters leeg te maken.</translation>
     <message>
       <source>Could not open the default download folder. Choose another download folder.
 {0}</source>
-      <translation type="unfinished">Could not open the default download folder. Choose another download folder.
+      <translation>De standaard downloadmap kan niet worden geopend. Kies een andere downloadmap.
 {0}</translation>
     </message>
     <message>
@@ -27133,7 +27133,7 @@ Probeer uw zoekopdracht of filters leeg te maken.</translation>
     </message>
     <message>
       <source>Choose a download folder before checking requirements.</source>
-      <translation type="unfinished">Choose a download folder before checking requirements.</translation>
+      <translation>Kies een downloadmap voor het controleren van vereisten.</translation>
     </message>
     <message>
       <source>Retry download</source>
@@ -28199,7 +28199,7 @@ Voorvoegsel: {1}</translation>
     </message>
     <message>
       <source>Select the original downloaded archive (such as a ZIP, 7z or RAR file).</source>
-      <translation type="unfinished">Select the original downloaded archive (such as a ZIP, 7z or RAR file).</translation>
+      <translation>Selecteer het originele gedownloade archief (zoals een ZIP, 7z of RAR bestand).</translation>
     </message>
     <message>
       <source>Selected: {0}</source>

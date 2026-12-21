@@ -11671,43 +11671,43 @@ Spustit rychlou aktualizaci na všechny z nich teď?</translation>
     </message>
     <message>
       <source>Close the running executables before deploying this executable.</source>
-      <translation type="unfinished">Close the running executables before deploying this executable.</translation>
+      <translation>Zavřete spuštěné spustitelné soubory před nasazením tohoto spustitelného souboru.</translation>
     </message>
     <message>
       <source>Deploy profile before launching?</source>
-      <translation type="unfinished">Deploy profile before launching?</translation>
+      <translation>Před spuštěním nasadit profil?</translation>
     </message>
     <message>
       <source>The selected executable needs the profile's virtual filesystem. Deploy this profile, then launch {0}?</source>
-      <translation type="unfinished">The selected executable needs the profile's virtual filesystem. Deploy this profile, then launch {0}?</translation>
+      <translation>Vybraný spustitelný soubor potřebuje virtuální souborový systém profilu. Nasadit tento profil, poté spusťte {0}?</translation>
     </message>
     <message>
       <source>Deploy and Launch</source>
-      <translation type="unfinished">Deploy and Launch</translation>
+      <translation>Nasadit a spustit</translation>
     </message>
     <message>
       <source>NVForever Launcher</source>
-      <translation type="unfinished">NVForever Launcher</translation>
+      <translation>NVForever Launcher</translation>
     </message>
     <message>
       <source>NVForever Launcher opened. Close it and use Amethyst’s Play button to launch with your active mods.</source>
-      <translation type="unfinished">NVForever Launcher opened. Close it and use Amethyst’s Play button to launch with your active mods.</translation>
+      <translation>NVForever Launcher byl otevřen. Zavřete jej a použijte Amethystovo tlačítko Play pro spuštění s vašimi aktivními mody.</translation>
     </message>
     <message>
       <source>Open NVForever Launcher</source>
-      <translation type="unfinished">Open NVForever Launcher</translation>
+      <translation>Otevřít NVForever Launcher</translation>
     </message>
     <message>
       <source>Close the running executables before deploying.</source>
-      <translation type="unfinished">Close the running executables before deploying.</translation>
+      <translation>Zavřete spuštěné spustitelné soubory před nasazením.</translation>
     </message>
     <message>
       <source>Wait for the executable to start or stop before closing Amethyst.</source>
-      <translation type="unfinished">Wait for the executable to start or stop before closing Amethyst.</translation>
+      <translation>Počkejte na spuštění nebo zastavení spustitelného souboru, než ukončíte Amethyst.</translation>
     </message>
     <message>
       <source>Close the running executables before restoring.</source>
-      <translation type="unfinished">Close the running executables before restoring.</translation>
+      <translation>Před obnovením zavřete spuštěné spustitelné soubory.</translation>
     </message>
     <message>
       <source>Restoring {0}…</source>
@@ -11751,7 +11751,7 @@ Spustit rychlou aktualizaci na všechny z nich teď?</translation>
     </message>
     <message>
       <source>Export mod list…</source>
-      <translation type="unfinished">Export mod list…</translation>
+      <translation>Exportovat seznam modů…</translation>
     </message>
     <message>
       <source>Export code…</source>
@@ -12249,7 +12249,7 @@ Spustit rychlou aktualizaci na všechny z nich teď?</translation>
     </message>
     <message>
       <source>Close running executables before switching games.</source>
-      <translation type="unfinished">Close running executables before switching games.</translation>
+      <translation>Zavřít spustitelné soubory před přepínáním her.</translation>
     </message>
     <message>
       <source>{0} is running - switch games when it finishes.</source>
@@ -12269,7 +12269,7 @@ Spustit rychlou aktualizaci na všechny z nich teď?</translation>
     </message>
     <message>
       <source>Close running executables before switching profiles.</source>
-      <translation type="unfinished">Close running executables before switching profiles.</translation>
+      <translation>Zavřít spustitelné soubory před přepínáním profilů.</translation>
     </message>
     <message>
       <source>{0} is running - switch profiles when it finishes.</source>
@@ -12295,9 +12295,9 @@ Spustit rychlou aktualizaci na všechny z nich teď?</translation>
       <source>Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.
 
 You can change this under Settings → General → Diagnostics.</source>
-      <translation type="unfinished">Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.
+      <translation>Hlášení začíná po vašem dalším restartu. Amethyst posílá do Sentry kritické chyby, jak se to děje, a odešle hlášení o pádech a zmrazení při opětovném otevření. Reporty mohou zahrnovat systémové informace, detaily hry a nasazení, ID a verze pluginu, počítání módů, nedávné akce, programové skladby, varování a chyby. Ty mohou obsahovat jména modů, cesty a údaje o sbírce Nexus. Zadání obdrží vaši IP adresu.
 
-You can change this under Settings → General → Diagnostics.</translation>
+Můžete to změnit v Nastavení → Obecné → Diagnostiky.</translation>
     </message>
     <message>
       <source>Select a configured game before opening a provider install link.</source>
@@ -12373,11 +12373,11 @@ You can change this under Settings → General → Diagnostics.</translation>
     </message>
     <message>
       <source>Your Nexus session expired. Log in again in Settings ▸ Connections.</source>
-      <translation type="unfinished">Your Nexus session expired. Log in again in Settings ▸ Connections.</translation>
+      <translation>Vaše Nexus relace vypršela. Přihlaste se znovu v nastavení &lt;unk> Připojení.</translation>
     </message>
     <message>
       <source>Could not refresh your Nexus session. Try the download again.</source>
-      <translation type="unfinished">Could not refresh your Nexus session. Try the download again.</translation>
+      <translation>Nelze aktualizovat vaši Nexus relaci. Zkuste stáhnout znovu.</translation>
     </message>
     <message>
       <source>Finish the current operation before opening a Wabbajack list.</source>
@@ -13203,7 +13203,7 @@ Spustit průvodce Downgrade pro opravu hry zpět na verzi FOSE podporu. Váš se
     </message>
     <message>
       <source>Redownloading archive…</source>
-      <translation type="unfinished">Redownloading archive…</translation>
+      <translation>Znovu stáhnout archiv…</translation>
     </message>
     <message>
       <source>Rolled back {0}</source>
@@ -13383,11 +13383,11 @@ Spustit průvodce Downgrade pro opravu hry zpět na verzi FOSE podporu. Váš se
     </message>
     <message>
       <source>LOOT found a cyclic plugin dependency. See the log for details.</source>
-      <translation type="unfinished">LOOT found a cyclic plugin dependency. See the log for details.</translation>
+      <translation>LOOT našel cyklický modul závislosti. Podrobnosti naleznete v logu.</translation>
     </message>
     <message>
       <source>Files changed while LOOT was running. Run LOOT again.</source>
-      <translation type="unfinished">Files changed while LOOT was running. Run LOOT again.</translation>
+      <translation>Během provozu LOOT se změnily soubory. Spusťte LOOT znovu.</translation>
     </message>
     <message>
       <source>Plugin metadata refreshed.</source>
@@ -14508,159 +14508,159 @@ Tuto akci nelze vrátit zpět.</translation>
     <name>ModListExportOverlay</name>
     <message>
       <source>Export mod list</source>
-      <translation type="unfinished">Export mod list</translation>
+      <translation>Exportovat seznam módů</translation>
     </message>
     <message>
       <source>Profile: {0}</source>
-      <translation type="unfinished">Profile: {0}</translation>
+      <translation>Profil: {0}</translation>
     </message>
     <message>
       <source>Format</source>
-      <translation type="unfinished">Format</translation>
+      <translation>Formát</translation>
     </message>
     <message>
       <source>Plain text (*.txt)</source>
-      <translation type="unfinished">Plain text (*.txt)</translation>
+      <translation>Prostý text (*.txt)</translation>
     </message>
     <message>
       <source>Markdown (*.md)</source>
-      <translation type="unfinished">Markdown (*.md)</translation>
+      <translation>Markdown (*.md)</translation>
     </message>
     <message>
       <source>CSV (*.csv)</source>
-      <translation type="unfinished">CSV (*.csv)</translation>
+      <translation>CSV (*.csv)</translation>
     </message>
     <message>
       <source>Enabled mods only</source>
-      <translation type="unfinished">Enabled mods only</translation>
+      <translation>Pouze povolené mody</translation>
     </message>
     <message>
       <source>Mod name</source>
-      <translation type="unfinished">Mod name</translation>
+      <translation>Mod name</translation>
     </message>
     <message>
       <source>Priority</source>
-      <translation type="unfinished">Priority</translation>
+      <translation>Priorita</translation>
     </message>
     <message>
       <source>Enabled state</source>
-      <translation type="unfinished">Enabled state</translation>
+      <translation>Zapnutý stav</translation>
     </message>
     <message>
       <source>Description</source>
-      <translation type="unfinished">Description</translation>
+      <translation>L 343, 22.12.2009, s. 1).</translation>
     </message>
     <message>
       <source>Author</source>
-      <translation type="unfinished">Author</translation>
+      <translation>Autor</translation>
     </message>
     <message>
       <source>Version</source>
-      <translation type="unfinished">Version</translation>
+      <translation>Verze</translation>
     </message>
     <message>
       <source>File size</source>
-      <translation type="unfinished">File size</translation>
+      <translation>Velikost souboru</translation>
     </message>
     <message>
       <source>Source</source>
-      <translation type="unfinished">Source</translation>
+      <translation>Zdroj</translation>
     </message>
     <message>
       <source>Nexus mod ID</source>
-      <translation type="unfinished">Nexus mod ID</translation>
+      <translation>Nexus mod ID</translation>
     </message>
     <message>
       <source>Nexus file ID</source>
-      <translation type="unfinished">Nexus file ID</translation>
+      <translation>ID Nexus souboru</translation>
     </message>
     <message>
       <source>mod.io mod ID</source>
-      <translation type="unfinished">mod.io mod ID</translation>
+      <translation>mod.io mod ID</translation>
     </message>
     <message>
       <source>mod.io file ID</source>
-      <translation type="unfinished">mod.io file ID</translation>
+      <translation>mod.io file ID</translation>
     </message>
     <message>
       <source>Thunderstore package</source>
-      <translation type="unfinished">Thunderstore package</translation>
+      <translation>Balíček Thunderstore</translation>
     </message>
     <message>
       <source>Hexium package</source>
-      <translation type="unfinished">Hexium package</translation>
+      <translation>Balení obsahující hexan</translation>
     </message>
     <message>
       <source>Source URLs</source>
-      <translation type="unfinished">Source URLs</translation>
+      <translation>Zdrojové URL</translation>
     </message>
     <message>
       <source>Fields</source>
-      <translation type="unfinished">Fields</translation>
+      <translation>Pole</translation>
     </message>
     <message>
       <source>Preview</source>
-      <translation type="unfinished">Preview</translation>
+      <translation>Náhled</translation>
     </message>
     <message>
       <source>Reading mod list…</source>
-      <translation type="unfinished">Reading mod list…</translation>
+      <translation>Čtení seznamu modů…</translation>
     </message>
     <message>
       <source>Close</source>
-      <translation type="unfinished">Close</translation>
+      <translation>Zavřít</translation>
     </message>
     <message>
       <source>Copy to clipboard</source>
-      <translation type="unfinished">Copy to clipboard</translation>
+      <translation>Kopírovat do schránky</translation>
     </message>
     <message>
       <source>Save…</source>
-      <translation type="unfinished">Save…</translation>
+      <translation>Uložit…</translation>
     </message>
     <message>
       <source>Could not read the mod list.</source>
-      <translation type="unfinished">Could not read the mod list.</translation>
+      <translation>Nelze přečíst seznam modifikací.</translation>
     </message>
     <message>
       <source>Enabled</source>
-      <translation type="unfinished">Enabled</translation>
+      <translation>Povoleno</translation>
     </message>
     <message>
       <source>Disabled</source>
-      <translation type="unfinished">Disabled</translation>
+      <translation>Zakázáno</translation>
     </message>
     <message>
       <source>Select at least one field.</source>
-      <translation type="unfinished">Select at least one field.</translation>
+      <translation>Vyberte alespoň jedno pole.</translation>
     </message>
     <message>
       <source>No mods to export.</source>
-      <translation type="unfinished">No mods to export.</translation>
+      <translation>Žádné mody k exportu.</translation>
     </message>
     <message>
       <source>{0} of {1} mods</source>
-      <translation type="unfinished">{0} of {1} mods</translation>
+      <translation>{0} z {1} modů</translation>
     </message>
     <message>
       <source>Copied to clipboard.</source>
-      <translation type="unfinished">Copied to clipboard.</translation>
+      <translation>Zkopírováno do schránky.</translation>
     </message>
     <message>
       <source>Saving mod list…</source>
-      <translation type="unfinished">Saving mod list…</translation>
+      <translation>Ukládání seznamu modů…</translation>
     </message>
     <message>
       <source>Could not save the mod list.</source>
-      <translation type="unfinished">Could not save the mod list.</translation>
+      <translation>Seznam modifikací nelze uložit.</translation>
     </message>
     <message>
       <source>Could not save the mod list: {0}</source>
-      <translation type="unfinished">Could not save the mod list: {0}</translation>
+      <translation>Seznam modů nelze uložit: {0}</translation>
     </message>
     <message>
       <source>Saved mod list to {0}</source>
-      <translation type="unfinished">Saved mod list to {0}</translation>
+      <translation>Uložen seznam modů do {0}</translation>
     </message>
   </context>
   <context>
@@ -14821,7 +14821,7 @@ Tuto akci nelze vrátit zpět.</translation>
     </message>
     <message>
       <source>The mod list changed. Select the entries again.</source>
-      <translation type="unfinished">The mod list changed. Select the entries again.</translation>
+      <translation>Seznam modifikací byl změněn. Vyberte položky znovu.</translation>
     </message>
     <message>
       <source>Link to source…</source>
@@ -16913,7 +16913,7 @@ Extrahované instalační soubory jsou po instalaci odstraněny nebo při zavře
     <name>NexusFooterLabel</name>
     <message>
       <source>Clearing credentials…</source>
-      <translation type="unfinished">Clearing credentials…</translation>
+      <translation>Vymazání pověření…</translation>
     </message>
     <message>
       <source>{0} @ NexusMods</source>
@@ -16925,17 +16925,17 @@ Extrahované instalační soubory jsou po instalaci odstraněny nebo při zavře
     </message>
     <message>
       <source>Checking saved login…</source>
-      <translation type="unfinished">Checking saved login…</translation>
+      <translation>Kontrola uloženého přihlášení…</translation>
     </message>
     <message>
       <source>Logging in…</source>
-      <translation type="unfinished">Logging in…</translation>
+      <translation>Přihlašování…</translation>
     </message>
     <message>
       <source>Waiting for you to approve the login in your browser.
 Closed the tab? Activate this button to open the login page again.</source>
-      <translation type="unfinished">Waiting for you to approve the login in your browser.
-Closed the tab? Activate this button to open the login page again.</translation>
+      <translation>Čeká se na schválení přihlášení ve vašem prohlížeči.
+Zavřel záložku? Aktivujte toto tlačítko pro opětovné otevření přihlašovací stránky.</translation>
     </message>
     <message>
       <source>Not logged in</source>
@@ -16943,7 +16943,7 @@ Closed the tab? Activate this button to open the login page again.</translation>
     </message>
     <message>
       <source>Log in to Nexus Mods</source>
-      <translation type="unfinished">Log in to Nexus Mods</translation>
+      <translation>Přihlásit se k Nexus Mods</translation>
     </message>
     <message>
       <source>Nexus API rate limits - no data yet.
@@ -17969,7 +17969,7 @@ Ověřte herní soubory ve Steamu a zkuste to znovu.</translation>
     </message>
     <message>
       <source>Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.</source>
-      <translation type="unfinished">Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.</translation>
+      <translation>Hlášení začíná po vašem dalším restartu. Amethyst posílá do Sentry kritické chyby, jak se to děje, a odešle hlášení o pádech a zmrazení při opětovném otevření. Reporty mohou zahrnovat systémové informace, detaily hry a nasazení, ID a verze pluginu, počítání módů, nedávné akce, programové skladby, varování a chyby. Ty mohou obsahovat jména modů, cesty a údaje o sbírce Nexus. Zadání obdrží vaši IP adresu.</translation>
     </message>
     <message>
       <source>Choose Your Theme</source>
@@ -20528,7 +20528,7 @@ má problémy - na dalším kroku je automaticky obnoven.</translation>
     <name>QtPluginOverlay</name>
     <message>
       <source>The plugin could not close. See the log for details.</source>
-      <translation type="unfinished">The plugin could not close. See the log for details.</translation>
+      <translation>Plugin nemohl být uzavřen. Více informací naleznete v logu.</translation>
     </message>
   </context>
   <context>
@@ -23110,7 +23110,7 @@ ametyst.flatpakrepo</translation>
     </message>
     <message>
       <source>Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.</source>
-      <translation type="unfinished">Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.</translation>
+      <translation>Hlášení začíná po vašem dalším restartu. Amethyst posílá do Sentry kritické chyby, jak se to děje, a odešle hlášení o pádech a zmrazení při opětovném otevření. Reporty mohou zahrnovat systémové informace, detaily hry a nasazení, ID a verze pluginu, počítání módů, nedávné akce, programové skladby, varování a chyby. Ty mohou obsahovat jména modů, cesty a údaje o sbírce Nexus. Zadání obdrží vaši IP adresu.</translation>
     </message>
     <message>
       <source>None set</source>
@@ -24416,7 +24416,7 @@ Výstup je zapsán přímo do vašeho seznamu mod jako '{0}' mod.</translation>
     </message>
     <message>
       <source>The MPI installer could not start. Check the log below. If it reports a missing GLIBC version, install a compatible MPI installer build and retry.</source>
-      <translation type="unfinished">The MPI installer could not start. Check the log below. If it reports a missing GLIBC version, install a compatible MPI installer build and retry.</translation>
+      <translation>Instalátor MPI nemohl spustit. Zkontrolujte log níže. Pokud nahlásí chybějící verzi GLIBC, nainstalujte kompatibilní verzi MPI instalačního systému a zkuste to znovu.</translation>
     </message>
     <message>
       <source>Restoring game to vanilla…</source>
@@ -26880,7 +26880,7 @@ Nejnovější verze:  {1}</translation>
     </message>
     <message>
       <source>Could not read installed modlists. Check the storage drive and try again.</source>
-      <translation type="unfinished">Could not read installed modlists. Check the storage drive and try again.</translation>
+      <translation>Nelze načíst nainstalované modlisty. Zkontrolujte úložiště a zkuste to znovu.</translation>
     </message>
     <message>
       <source>No modlists match these filters.
@@ -26995,7 +26995,7 @@ Zkuste vymazat vyhledávání nebo filtry.</translation>
     <message>
       <source>Could not open the default download folder. Choose another download folder.
 {0}</source>
-      <translation type="unfinished">Could not open the default download folder. Choose another download folder.
+      <translation>Nelze otevřít výchozí složku pro stahování. Vyberte jinou složku pro stahování.
 {0}</translation>
     </message>
     <message>
@@ -27132,7 +27132,7 @@ Zkuste vymazat vyhledávání nebo filtry.</translation>
     </message>
     <message>
       <source>Choose a download folder before checking requirements.</source>
-      <translation type="unfinished">Choose a download folder before checking requirements.</translation>
+      <translation>Vyberte složku pro stažení před kontrolou požadavků.</translation>
     </message>
     <message>
       <source>Retry download</source>
@@ -28198,7 +28198,7 @@ Prefix: {1}</source>
     </message>
     <message>
       <source>Select the original downloaded archive (such as a ZIP, 7z or RAR file).</source>
-      <translation type="unfinished">Select the original downloaded archive (such as a ZIP, 7z or RAR file).</translation>
+      <translation>Vyberte původní stažený archiv (například ZIP, 7z nebo RAR soubor).</translation>
     </message>
     <message>
       <source>Selected: {0}</source>
