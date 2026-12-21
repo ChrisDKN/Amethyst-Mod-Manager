@@ -10,7 +10,9 @@ use crate::schema::{initialise, read_u64_meta, write_u64_meta};
 use fs2::FileExt;
 use parking_lot::{Mutex, RwLock};
 use rusqlite::types::Value;
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params, params_from_iter};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, TransactionBehavior, params, params_from_iter,
+};
 use serde::ser::SerializeSeq;
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -1187,6 +1189,27 @@ impl LibraryCore {
             mod_count,
             candidate_count,
         })
+    }
+
+    pub fn try_ready_generation(&self) -> Option<u64> {
+        let identity = self.catalog_path_identity.try_lock()?;
+        if catalog_path_identity(&self.database_path).ok()? != *identity {
+            return None;
+        }
+        let connection =
+            Connection::open_with_flags(&self.database_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .ok()?;
+        connection.busy_timeout(std::time::Duration::ZERO).ok()?;
+        let ready: Vec<u8> = connection
+            .query_row("SELECT value FROM meta WHERE key='ready'", [], |row| {
+                row.get(0)
+            })
+            .ok()?;
+        if ready.first().copied() != Some(1) {
+            return None;
+        }
+        let generation = read_u64_meta(&connection, "inventory_generation").ok()?;
+        (catalog_path_identity(&self.database_path).ok()? == *identity).then_some(generation)
     }
 
     pub fn mod_names(&self) -> Result<Vec<String>> {

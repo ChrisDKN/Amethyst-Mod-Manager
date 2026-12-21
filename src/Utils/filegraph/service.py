@@ -1154,16 +1154,15 @@ class LibrarySession:
         if not self._refresh_lock.acquire(blocking=False):
             return None
         try:
-            status = self.status()
-            if not status.ready:
+            generation = getattr(self._native, "try_ready_generation", None)
+            if generation is None or (inventory_generation := generation()) is None:
                 return None
             key = str(Path(profile_dir).resolve(strict=False))
             with self._profiles_lock:
                 profile = self._profiles.get(key)
             if profile is None:
                 return None
-            return profile._try_inventory_snapshot(
-                status.inventory_generation)
+            return profile._try_inventory_snapshot(inventory_generation)
         finally:
             self._refresh_lock.release()
 

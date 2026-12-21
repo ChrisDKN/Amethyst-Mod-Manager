@@ -102,6 +102,11 @@ impl LibrarySession {
         encoded_py(py, &status)
     }
 
+    fn try_ready_generation(&self, py: Python<'_>) -> Option<u64> {
+        let core = self.core.clone();
+        py.detach(move || core.try_ready_generation())
+    }
+
     fn mod_names(&self, py: Python<'_>) -> PyResult<Vec<String>> {
         let core = self.core.clone();
         py.detach(move || core.mod_names()).map_err(PyErr::from)
