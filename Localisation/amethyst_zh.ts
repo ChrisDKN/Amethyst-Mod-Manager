@@ -881,7 +881,7 @@ Output is written directly into your mod list as the '{0}' mod.</source>
     </message>
     <message>
       <source>The MPI installer could not start. Check the log below. If it reports a missing GLIBC version, install a compatible MPI installer build and retry.</source>
-      <translation type="unfinished">The MPI installer could not start. Check the log below. If it reports a missing GLIBC version, install a compatible MPI installer build and retry.</translation>
+      <translation>MPI 安装程序无法启动。请检查下面的日志。如果它报告丢失的 GLIBC 版本，请安装兼容的 MPI 安装程序构建并重试。</translation>
     </message>
     <message>
       <source>Restoring game to vanilla…</source>
@@ -1447,11 +1447,11 @@ Built meshes are written to the output mod below, which is added to your mod lis
     </message>
     <message>
       <source>Launch with the Wayland backend (GDK_BACKEND=wayland)</source>
-      <translation type="unfinished">Launch with the Wayland backend (GDK_BACKEND=wayland)</translation>
+      <translation>使用 Wayland 后端启动 (GDK_BACKEND=wayland)</translation>
     </message>
     <message>
       <source>When unchecked, the launcher uses your GDK_BACKEND setting or defaults to X11 (XWayland on Wayland desktops). Try this option if the preview gets stuck loading under Wayland.</source>
-      <translation type="unfinished">When unchecked, the launcher uses your GDK_BACKEND setting or defaults to X11 (XWayland on Wayland desktops). Try this option if the preview gets stuck loading under Wayland.</translation>
+      <translation>当取消选中时，启动器使用您的 GDK_BACKEND 设置或默认为X11 (XWayland on Wayland desktops)。 如果预览被卡住在Wayland中，请尝试此选项。</translation>
     </message>
     <message>
       <source>Skip</source>
@@ -1938,11 +1938,11 @@ Close it when you are done, then click Done.</source>
     </message>
     <message>
       <source>Do not link an automatic report</source>
-      <translation type="unfinished">Do not link an automatic report</translation>
+      <translation>不要链接自动报告</translation>
     </message>
     <message>
       <source>Link to a recent error (optional)</source>
-      <translation type="unfinished">Link to a recent error (optional)</translation>
+      <translation>链接到最近的一个错误(可选)</translation>
     </message>
     <message>
       <source>Include system information and recent warnings and errors</source>
@@ -6102,7 +6102,7 @@ Prefix：{1}</translation>
     <name>DownloadsView</name>
     <message>
       <source>Game download cache</source>
-      <translation type="unfinished">Game download cache</translation>
+      <translation>游戏下载缓存</translation>
     </message>
     <message>
       <source>Install</source>
@@ -6126,11 +6126,11 @@ Prefix：{1}</translation>
     </message>
     <message>
       <source>Open</source>
-      <translation type="unfinished">Open</translation>
+      <translation>打开</translation>
     </message>
     <message>
       <source>Open file location</source>
-      <translation type="unfinished">Open file location</translation>
+      <translation>打开文件位置</translation>
     </message>
     <message>
       <source>Inspect archive</source>
@@ -6146,7 +6146,7 @@ Prefix：{1}</translation>
     </message>
     <message>
       <source>Browse the {0} cache. Installs target {1}.</source>
-      <translation type="unfinished">Browse the {0} cache. Installs target {1}.</translation>
+      <translation>浏览 {0} 缓存。安装目标 {1}.</translation>
     </message>
   </context>
   <context>
@@ -6962,7 +6962,7 @@ Output is written directly into your mod list as the '{0}' mod.</source>
     </message>
     <message>
       <source>The MPI installer could not start. Check the log below. If it reports a missing GLIBC version, install a compatible MPI installer build and retry.</source>
-      <translation type="unfinished">The MPI installer could not start. Check the log below. If it reports a missing GLIBC version, install a compatible MPI installer build and retry.</translation>
+      <translation>MPI 安装程序无法启动。请检查下面的日志。如果它报告丢失的 GLIBC 版本，请安装兼容的 MPI 安装程序构建并重试。</translation>
     </message>
     <message>
       <source>Restoring game to vanilla…</source>
@@ -11596,11 +11596,11 @@ Run Quick Update on all of them now?</source>
     </message>
     <message>
       <source>A Nexus reinstall is already in progress.</source>
-      <translation type="unfinished">A Nexus reinstall is already in progress.</translation>
+      <translation>Nexus 正在重新安装。</translation>
     </message>
     <message>
       <source>The game, profile, or Nexus login changed. Retry the reinstall.</source>
-      <translation type="unfinished">The game, profile, or Nexus login changed. Retry the reinstall.</translation>
+      <translation>游戏、 个人资料或 Nexus 登录已更改。请重试重新安装。</translation>
     </message>
     <message>
       <source>Remove game</source>
@@ -11640,7 +11640,7 @@ Run Quick Update on all of them now?</source>
     </message>
     <message>
       <source>Close running executables before creating a profile.</source>
-      <translation type="unfinished">Close running executables before creating a profile.</translation>
+      <translation>在创建配置文件之前关闭运行中的可执行文件。</translation>
     </message>
     <message>
       <source>Starting…</source>
@@ -11648,63 +11648,63 @@ Run Quick Update on all of them now?</source>
     </message>
     <message>
       <source>Could not confirm that {0} stopped.</source>
-      <translation type="unfinished">Could not confirm that {0} stopped.</translation>
+      <translation>无法确认 {0} 已停止。</translation>
     </message>
     <message>
       <source>Close the running executables before using this launch route.</source>
-      <translation type="unfinished">Close the running executables before using this launch route.</translation>
+      <translation>在使用此启动路由之前关闭运行中的可执行文件。</translation>
     </message>
     <message>
       <source>This game is already running.</source>
-      <translation type="unfinished">This game is already running.</translation>
+      <translation>这个游戏已经在运行。</translation>
     </message>
     <message>
       <source>Close the running executables before starting this tool.</source>
-      <translation type="unfinished">Close the running executables before starting this tool.</translation>
+      <translation>在启动此工具前关闭运行中的可执行文件。</translation>
     </message>
     <message>
       <source>Wait for the current launch to finish.</source>
-      <translation type="unfinished">Wait for the current launch to finish.</translation>
+      <translation>等待当前启动完成。</translation>
     </message>
     <message>
       <source>Close the running executables before deploying this executable.</source>
-      <translation type="unfinished">Close the running executables before deploying this executable.</translation>
+      <translation>在部署此可执行文件之前关闭运行中的可执行文件。</translation>
     </message>
     <message>
       <source>Deploy profile before launching?</source>
-      <translation type="unfinished">Deploy profile before launching?</translation>
+      <translation>在启动前部署配置文件吗？</translation>
     </message>
     <message>
       <source>The selected executable needs the profile's virtual filesystem. Deploy this profile, then launch {0}?</source>
-      <translation type="unfinished">The selected executable needs the profile's virtual filesystem. Deploy this profile, then launch {0}?</translation>
+      <translation>所选可执行文件需要配置文件的虚拟文件系统。部署此配置文件，然后启动 {0} 吗？</translation>
     </message>
     <message>
       <source>Deploy and Launch</source>
-      <translation type="unfinished">Deploy and Launch</translation>
+      <translation>部署和启动</translation>
     </message>
     <message>
       <source>NVForever Launcher</source>
-      <translation type="unfinished">NVForever Launcher</translation>
+      <translation>NVForever 启动器</translation>
     </message>
     <message>
       <source>NVForever Launcher opened. Close it and use Amethyst’s Play button to launch with your active mods.</source>
-      <translation type="unfinished">NVForever Launcher opened. Close it and use Amethyst’s Play button to launch with your active mods.</translation>
+      <translation>NVForever Launcher 已打开。关闭它并使用 Amethysts Play 按钮来使用您的活动模组启动。</translation>
     </message>
     <message>
       <source>Open NVForever Launcher</source>
-      <translation type="unfinished">Open NVForever Launcher</translation>
+      <translation>打开 NVForever 启动器</translation>
     </message>
     <message>
       <source>Close the running executables before deploying.</source>
-      <translation type="unfinished">Close the running executables before deploying.</translation>
+      <translation>在部署前关闭运行的可执行文件。</translation>
     </message>
     <message>
       <source>Wait for the executable to start or stop before closing Amethyst.</source>
-      <translation type="unfinished">Wait for the executable to start or stop before closing Amethyst.</translation>
+      <translation>等待可执行文件在关闭Amethystor之前开始或停止。</translation>
     </message>
     <message>
       <source>Close the running executables before restoring.</source>
-      <translation type="unfinished">Close the running executables before restoring.</translation>
+      <translation>恢复前关闭运行的可执行文件。</translation>
     </message>
     <message>
       <source>Restoring {0}…</source>
@@ -11748,7 +11748,7 @@ Run Quick Update on all of them now?</source>
     </message>
     <message>
       <source>Export mod list…</source>
-      <translation type="unfinished">Export mod list…</translation>
+      <translation>导出模组列表…</translation>
     </message>
     <message>
       <source>Export code…</source>
@@ -12246,7 +12246,7 @@ Run Quick Update on all of them now?</source>
     </message>
     <message>
       <source>Close running executables before switching games.</source>
-      <translation type="unfinished">Close running executables before switching games.</translation>
+      <translation>在切换游戏前关闭运行中的可执行文件。</translation>
     </message>
     <message>
       <source>{0} is running - switch games when it finishes.</source>
@@ -12266,7 +12266,7 @@ Run Quick Update on all of them now?</source>
     </message>
     <message>
       <source>Close running executables before switching profiles.</source>
-      <translation type="unfinished">Close running executables before switching profiles.</translation>
+      <translation>切换配置文件之前关闭运行中的可执行文件。</translation>
     </message>
     <message>
       <source>{0} is running - switch profiles when it finishes.</source>
@@ -12292,9 +12292,9 @@ Run Quick Update on all of them now?</source>
       <source>Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.
 
 You can change this under Settings → General → Diagnostics.</source>
-      <translation type="unfinished">Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.
+      <translation>报告在您下次重启后开始。Amethyst向Sentry发送严重错误，并在重新打开时发送崩溃和冻结报告。 报告可以包括系统信息、游戏和部署细节、插件ID和版本、模组计数、最近的动作、代码堆栈、警告和错误。 这些可能包含模组名称、 路径和 Nexus 收藏详细信息。Sentry 接收您的 IP 地址。
 
-You can change this under Settings → General → Diagnostics.</translation>
+您可以在“设置 -> 常规诊断”下更改此项。</translation>
     </message>
     <message>
       <source>Select a configured game before opening a provider install link.</source>
@@ -12370,11 +12370,11 @@ You can change this under Settings → General → Diagnostics.</translation>
     </message>
     <message>
       <source>Your Nexus session expired. Log in again in Settings ▸ Connections.</source>
-      <translation type="unfinished">Your Nexus session expired. Log in again in Settings ▸ Connections.</translation>
+      <translation>您的 Nexus 会话已过期。请在设置连接中重新登录。</translation>
     </message>
     <message>
       <source>Could not refresh your Nexus session. Try the download again.</source>
-      <translation type="unfinished">Could not refresh your Nexus session. Try the download again.</translation>
+      <translation>无法刷新您的 Nexus 会话。请再试一次。</translation>
     </message>
     <message>
       <source>Finish the current operation before opening a Wabbajack list.</source>
@@ -13380,11 +13380,11 @@ Run the Downgrade wizard to patch the game back to a version FOSE supports. Your
     </message>
     <message>
       <source>LOOT found a cyclic plugin dependency. See the log for details.</source>
-      <translation type="unfinished">LOOT found a cyclic plugin dependency. See the log for details.</translation>
+      <translation>LOOT 找到了循环插件依赖关系。详情请查看日志。</translation>
     </message>
     <message>
       <source>Files changed while LOOT was running. Run LOOT again.</source>
-      <translation type="unfinished">Files changed while LOOT was running. Run LOOT again.</translation>
+      <translation>LOOT 运行时文件已更改。重新运行LOOT</translation>
     </message>
     <message>
       <source>Plugin metadata refreshed.</source>
@@ -14505,135 +14505,135 @@ This cannot be undone.</source>
     <name>ModListExportOverlay</name>
     <message>
       <source>Export mod list</source>
-      <translation type="unfinished">Export mod list</translation>
+      <translation>导出模组列表</translation>
     </message>
     <message>
       <source>Profile: {0}</source>
-      <translation type="unfinished">Profile: {0}</translation>
+      <translation>配置文件： {0}</translation>
     </message>
     <message>
       <source>Format</source>
-      <translation type="unfinished">Format</translation>
+      <translation>格式</translation>
     </message>
     <message>
       <source>Plain text (*.txt)</source>
-      <translation type="unfinished">Plain text (*.txt)</translation>
+      <translation>纯文本 (*.txt)</translation>
     </message>
     <message>
       <source>Markdown (*.md)</source>
-      <translation type="unfinished">Markdown (*.md)</translation>
+      <translation>Markdown (*.md)</translation>
     </message>
     <message>
       <source>CSV (*.csv)</source>
-      <translation type="unfinished">CSV (*.csv)</translation>
+      <translation>CSV (*.csv)</translation>
     </message>
     <message>
       <source>Enabled mods only</source>
-      <translation type="unfinished">Enabled mods only</translation>
+      <translation>仅启用模组</translation>
     </message>
     <message>
       <source>Mod name</source>
-      <translation type="unfinished">Mod name</translation>
+      <translation>Mod name</translation>
     </message>
     <message>
       <source>Priority</source>
-      <translation type="unfinished">Priority</translation>
+      <translation>优先权</translation>
     </message>
     <message>
       <source>Enabled state</source>
-      <translation type="unfinished">Enabled state</translation>
+      <translation>启用状态</translation>
     </message>
     <message>
       <source>Description</source>
-      <translation type="unfinished">Description</translation>
+      <translation>描述</translation>
     </message>
     <message>
       <source>Author</source>
-      <translation type="unfinished">Author</translation>
+      <translation>作者</translation>
     </message>
     <message>
       <source>Version</source>
-      <translation type="unfinished">Version</translation>
+      <translation>版本</translation>
     </message>
     <message>
       <source>File size</source>
-      <translation type="unfinished">File size</translation>
+      <translation>文件大小</translation>
     </message>
     <message>
       <source>Source</source>
-      <translation type="unfinished">Source</translation>
+      <translation>来源</translation>
     </message>
     <message>
       <source>Nexus mod ID</source>
-      <translation type="unfinished">Nexus mod ID</translation>
+      <translation>Nexus mod ID</translation>
     </message>
     <message>
       <source>Nexus file ID</source>
-      <translation type="unfinished">Nexus file ID</translation>
+      <translation>Nexus 文件 ID</translation>
     </message>
     <message>
       <source>mod.io mod ID</source>
-      <translation type="unfinished">mod.io mod ID</translation>
+      <translation>mod.io mod ID</translation>
     </message>
     <message>
       <source>mod.io file ID</source>
-      <translation type="unfinished">mod.io file ID</translation>
+      <translation>mod.io file ID</translation>
     </message>
     <message>
       <source>Thunderstore package</source>
-      <translation type="unfinished">Thunderstore package</translation>
+      <translation>雷暴包</translation>
     </message>
     <message>
       <source>Hexium package</source>
-      <translation type="unfinished">Hexium package</translation>
+      <translation>Hexium package</translation>
     </message>
     <message>
       <source>Source URLs</source>
-      <translation type="unfinished">Source URLs</translation>
+      <translation>源 URL</translation>
     </message>
     <message>
       <source>Fields</source>
-      <translation type="unfinished">Fields</translation>
+      <translation>字段</translation>
     </message>
     <message>
       <source>Preview</source>
-      <translation type="unfinished">Preview</translation>
+      <translation>预览</translation>
     </message>
     <message>
       <source>Reading mod list…</source>
-      <translation type="unfinished">Reading mod list…</translation>
+      <translation>正在读取模组列表…</translation>
     </message>
     <message>
       <source>Close</source>
-      <translation type="unfinished">Close</translation>
+      <translation>关闭</translation>
     </message>
     <message>
       <source>Copy to clipboard</source>
-      <translation type="unfinished">Copy to clipboard</translation>
+      <translation>复制到剪贴板</translation>
     </message>
     <message>
       <source>Save…</source>
-      <translation type="unfinished">Save…</translation>
+      <translation>保存…</translation>
     </message>
     <message>
       <source>Could not read the mod list.</source>
-      <translation type="unfinished">Could not read the mod list.</translation>
+      <translation>无法读取模组列表。</translation>
     </message>
     <message>
       <source>Enabled</source>
-      <translation type="unfinished">Enabled</translation>
+      <translation>已启用</translation>
     </message>
     <message>
       <source>Disabled</source>
-      <translation type="unfinished">Disabled</translation>
+      <translation>已禁用</translation>
     </message>
     <message>
       <source>Select at least one field.</source>
-      <translation type="unfinished">Select at least one field.</translation>
+      <translation>至少选择一个字段。</translation>
     </message>
     <message>
       <source>No mods to export.</source>
-      <translation type="unfinished">No mods to export.</translation>
+      <translation>没有要导出的模组。</translation>
     </message>
     <message>
       <source>{0} of {1} mods</source>
@@ -14641,23 +14641,23 @@ This cannot be undone.</source>
     </message>
     <message>
       <source>Copied to clipboard.</source>
-      <translation type="unfinished">Copied to clipboard.</translation>
+      <translation>已复制到剪贴板。</translation>
     </message>
     <message>
       <source>Saving mod list…</source>
-      <translation type="unfinished">Saving mod list…</translation>
+      <translation>保存模组列表…</translation>
     </message>
     <message>
       <source>Could not save the mod list.</source>
-      <translation type="unfinished">Could not save the mod list.</translation>
+      <translation>无法保存模组列表。</translation>
     </message>
     <message>
       <source>Could not save the mod list: {0}</source>
-      <translation type="unfinished">Could not save the mod list: {0}</translation>
+      <translation>无法保存模组列表： {0}</translation>
     </message>
     <message>
       <source>Saved mod list to {0}</source>
-      <translation type="unfinished">Saved mod list to {0}</translation>
+      <translation>已保存的模组列表到 {0}</translation>
     </message>
   </context>
   <context>
@@ -14818,7 +14818,7 @@ This cannot be undone.</source>
     </message>
     <message>
       <source>The mod list changed. Select the entries again.</source>
-      <translation type="unfinished">The mod list changed. Select the entries again.</translation>
+      <translation>模组列表已更改。再次选择条目。</translation>
     </message>
     <message>
       <source>Link to source…</source>
@@ -16924,17 +16924,17 @@ Extracted installer files are removed after installation or when you close this 
     </message>
     <message>
       <source>Checking saved login…</source>
-      <translation type="unfinished">Checking saved login…</translation>
+      <translation>正在检查保存的登录…</translation>
     </message>
     <message>
       <source>Logging in…</source>
-      <translation type="unfinished">Logging in…</translation>
+      <translation>正在登录…</translation>
     </message>
     <message>
       <source>Waiting for you to approve the login in your browser.
 Closed the tab? Activate this button to open the login page again.</source>
-      <translation type="unfinished">Waiting for you to approve the login in your browser.
-Closed the tab? Activate this button to open the login page again.</translation>
+      <translation>正在等待您的浏览器批准登录。
+关闭标签？激活此按钮再次打开登录页面。</translation>
     </message>
     <message>
       <source>Not logged in</source>
@@ -16942,7 +16942,7 @@ Closed the tab? Activate this button to open the login page again.</translation>
     </message>
     <message>
       <source>Log in to Nexus Mods</source>
-      <translation type="unfinished">Log in to Nexus Mods</translation>
+      <translation>登录到 Nexus Mods</translation>
     </message>
     <message>
       <source>Nexus API rate limits - no data yet.
@@ -17968,7 +17968,7 @@ Verify the game files in Steam and try again.</source>
     </message>
     <message>
       <source>Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.</source>
-      <translation type="unfinished">Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.</translation>
+      <translation>报告在您下次重启后开始。Amethyst向Sentry发送严重错误，并在重新打开时发送崩溃和冻结报告。 报告可以包括系统信息、游戏和部署细节、插件ID和版本、模组计数、最近的动作、代码堆栈、警告和错误。 这些可能包含模组名称、 路径和 Nexus 收藏详细信息。Sentry 接收您的 IP 地址。</translation>
     </message>
     <message>
       <source>Choose Your Theme</source>
@@ -20527,7 +20527,7 @@ has issues - it is recreated automatically on the next step.</source>
     <name>QtPluginOverlay</name>
     <message>
       <source>The plugin could not close. See the log for details.</source>
-      <translation type="unfinished">The plugin could not close. See the log for details.</translation>
+      <translation>插件无法关闭。详情请查看日志。</translation>
     </message>
   </context>
   <context>
@@ -23107,7 +23107,7 @@ flatpak remote-add --user amethyst https://chrisdkn.github.io/Amethyst-Mod-Manag
     </message>
     <message>
       <source>Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.</source>
-      <translation type="unfinished">Reporting starts after your next restart. Amethyst sends critical errors to Sentry as they happen and sends crash and freeze reports when it reopens. Reports can include system information, game and deployment details, plugin IDs and versions, mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, paths and Nexus collection details. Sentry receives your IP address.</translation>
+      <translation>报告在您下次重启后开始。Amethyst向Sentry发送严重错误，并在重新打开时发送崩溃和冻结报告。 报告可以包括系统信息、游戏和部署细节、插件ID和版本、模组计数、最近的动作、代码堆栈、警告和错误。 这些可能包含模组名称、 路径和 Nexus 收藏详细信息。Sentry 接收您的 IP 地址。</translation>
     </message>
     <message>
       <source>None set</source>
@@ -24414,7 +24414,7 @@ Output is written directly into your mod list as the '{0}' mod.</source>
     </message>
     <message>
       <source>The MPI installer could not start. Check the log below. If it reports a missing GLIBC version, install a compatible MPI installer build and retry.</source>
-      <translation type="unfinished">The MPI installer could not start. Check the log below. If it reports a missing GLIBC version, install a compatible MPI installer build and retry.</translation>
+      <translation>MPI 安装程序无法启动。请检查下面的日志。如果它报告丢失的 GLIBC 版本，请安装兼容的 MPI 安装程序构建并重试。</translation>
     </message>
     <message>
       <source>Restoring game to vanilla…</source>
@@ -26874,7 +26874,7 @@ Latest:  {1}</source>
     </message>
     <message>
       <source>Could not read installed modlists. Check the storage drive and try again.</source>
-      <translation type="unfinished">Could not read installed modlists. Check the storage drive and try again.</translation>
+      <translation>无法读取已安装的模组列表。请检查存储驱动器并重试。</translation>
     </message>
     <message>
       <source>No modlists match these filters.
@@ -26989,7 +26989,7 @@ Try clearing your search or filters.</source>
     <message>
       <source>Could not open the default download folder. Choose another download folder.
 {0}</source>
-      <translation type="unfinished">Could not open the default download folder. Choose another download folder.
+      <translation>无法打开默认下载文件夹。选择另一个下载文件夹。
 {0}</translation>
     </message>
     <message>
@@ -27126,7 +27126,7 @@ Try clearing your search or filters.</source>
     </message>
     <message>
       <source>Choose a download folder before checking requirements.</source>
-      <translation type="unfinished">Choose a download folder before checking requirements.</translation>
+      <translation>在检查要求之前选择一个下载文件夹。</translation>
     </message>
     <message>
       <source>Retry download</source>
@@ -28192,7 +28192,7 @@ Prefix：{1}</translation>
     </message>
     <message>
       <source>Select the original downloaded archive (such as a ZIP, 7z or RAR file).</source>
-      <translation type="unfinished">Select the original downloaded archive (such as a ZIP, 7z or RAR file).</translation>
+      <translation>选择下载的原始存档(例如ZIP, 7z 或 RAR 文件)。</translation>
     </message>
     <message>
       <source>Selected: {0}</source>
