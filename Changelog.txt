@@ -3,6 +3,12 @@
 - Added a keyboard-accessible Nexus Mods sign-in shortcut to the footer. Activate it again while waiting for browser approval to reopen the sign-in page. (#915)
 - Added a Wayland launch option to the native Linux BodySlide and Outfit Studio wizards. Each tool remembers its own setting. (#900)
 - Added Open and Open file location to the Downloads right-click menu. You can open an archive in your default app or open its containing folder. (#901)
+- Added the ability to browse other games' download caches in the downloads tab
+- Added mod list exports in TXT, Markdown and CSV formats with selectable fields and provider metadata.
+- Added support for running multiple executables from the same physically deployed profile, with individual Stop controls.
+- Added an option to open the NVForever Launcher from the Play menu, with display settings synchronized with Amethyst.
+## Changes
+- Updated MAKO Renderer to 5.8.0.
 ## Bug Fixes
 - Fixed Move Selected and Remove Selected in the Downloads view.
 - Fixed a crash when the Filegraph conflict refresh returns an empty result.
@@ -23,6 +29,7 @@
 - Fixed Sentry reporting temporary Filegraph lock contention as an application error.
 - Fixed an error that prevented downloaded Hexium packages from installing.
 - Fixed Restore sending edited mod files to overwrite when the mod folder is reached through a symlink
+- Fixed deployment and Restore for The Sims when the Mods folder has been relocated using a symlink.
 - Fixed Restore removing or overwriting files from game updates installed while Root Folder mods were deployed.
 - Fixed deployment conflicts when vanilla files in folders with different capitalization map to the same destination.
 - Fixed Collection updates starting while the collection profile or a group containing it was deployed.
@@ -40,6 +47,16 @@
 - Fixed potential crashes when background tasks wrote to the log or finished during shutdown.
 - Fixed unbounded memory usage from cached icons during long sessions. (#903)
 - Fixed generic Play failures being sent to Sentry. Details are now kept in the local log.
+- Fixed startup game handler updates temporarily preventing deployment, Restore and game launches.
+- Fixed ZIP archive extraction failing on empty root directory entries.
+- Fixed manual Collection installation failing when the mod download plan was updated.
+- Fixed mods sometimes missing from the mod list after appending a Collection to an existing profile.
+- Fixed mod and separator removal potentially affecting the wrong entries if the mod list changed during confirmation or removal.
+- Fixed errors when file or folder pickers completed after Settings or Game Configuration had closed.
+- Fixed Wabbajack background tasks continuing to update a closed tab.
+- Fixed Wabbajack failing when the default download folder was inaccessible. You can now choose another folder.
+- Fixed Filegraph giving a generic encoding error when a mod contains filenames that are not valid UTF-8. The error now identifies the affected mod and filename.
+- Fixed deployment failures caused by stale Filegraph plans after mod files were changed outside Amethyst. Amethyst now refreshes the mod list and rebuilds the plan if a deployment source is missing.
 
 ---
 
