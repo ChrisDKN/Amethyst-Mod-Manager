@@ -264,6 +264,7 @@ test -x "$APPDIR/bin/vgmstream-cli" || {
 # built-in /usr → "$APPDIR" rewrite only fires for dotnet scripts, so plain
 # shell wrappers need this manual step.
 sed -i -e 's|/usr/share|"$APPDIR"/share|g' "$APPDIR/bin/mod-manager"
+cmp "$PROJECT_DIR/version.py" "$APPDIR/share/amethyst-mod-manager/version.py"
 
 # Strip __pycache__ from our app tree. The PKGBUILD's package() cleans these,
 # but Arch's python ALPM hook re-generates .pyc files on `pacman -U`; quick-

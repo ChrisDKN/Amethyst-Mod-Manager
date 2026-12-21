@@ -213,11 +213,6 @@ jobs:
     container: ghcr.io/pkgforge-dev/archlinux:latest
     continue-on-error: ${{ matrix.arch == 'aarch64' }} # Continues other builds even when aarch build failes. Remove when aarch64 build works reliable
     steps:
-      - uses: actions/checkout@v4
-        id: source
-        with:
-          ref: ${{ inputs.source_ref || github.ref }}
-
       # anylinux-setup-action downloads three helper scripts from
       # raw.githubusercontent.com using `wget --retry-connrefused`, which does
       # NOT retry on HTTP errors - a transient 429 (Too Many Requests) from
@@ -323,6 +318,10 @@ jobs:
               xorg-server-xvfb \
               zsync
 
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.ref }}
+
       - name: Install debloated packages
         run: |
           # icu-mini: ICU is qt6-base's largest dependency; libxml2-mini:
@@ -381,7 +380,8 @@ jobs:
 
       - name: Build AppImage
         run: |
-          echo "__commit__ = '${{ steps.source.outputs.commit }}'" >> src/version.py
+          revision=$(git rev-parse --verify HEAD)
+          printf "\n__commit__ = '%s'\n" "$revision" >> src/version.py
           bash src/appimage/make-appimage.sh
 
       - name: Disk space after build
@@ -465,7 +465,9 @@ jobs:
           path: src/
 
       - name: Record source revision
-        run: echo "__commit__ = '${{ steps.source.outputs.commit }}'" >> src/version.py
+        run: |
+          revision=$(git rev-parse --verify HEAD)
+          printf "\n__commit__ = '%s'\n" "$revision" >> src/version.py
 
       # Sign the export commits at BUILD time (the action passes --gpg-sign to
       # flatpak-builder). Without this the bundle's commit is unsigned, and a
