@@ -238,9 +238,16 @@ def rebuild_archive(target: Path, root: Path, state: dict, files: list,
         verification_started = time.monotonic()
         build_seconds = verification_started - started
         from .archive_io import verify_archive
-        verify_archive(Path(out.name), root, files, stop,
-            (lambda cur, total: progress(total + cur, total * 2)) if progress else None,
-            expected_hashes=expected_hashes, memory_budget=memory_budget)
+        try:
+            verify_archive(Path(out.name), root, files, stop,
+                (lambda cur, total: progress(total + cur, total * 2)) if progress else None,
+                expected_hashes=expected_hashes, memory_budget=memory_budget)
+        except WabbajackError as exc:
+            exc.archive_kind = kind
+            exc.archive_version = state.get("Version", state.get("VersionNumber"))
+            exc.archive_flags = state.get("ArchiveFlags")
+            exc.archive_file_flags = state.get("FileFlags")
+            raise
         for name, (path, stamp) in sources.items():
             _check(stop)
             if _stamp(path) != stamp:

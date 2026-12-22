@@ -448,7 +448,11 @@ def _error_context(error: BaseException) -> dict:
             if stack:
                 context[prefix + "stack"] = "\n".join(map(_format_frame, stack[-8:]))
                 context[prefix + "origin"] = _origin(stack)
-        for key in ("directive_kind", "retry_count", "endpoint_category"):
+        for key in ("directive_kind", "retry_count", "endpoint_category", "verification_reason",
+                    "source_candidate_count", "source_file_count", "source_size_matches",
+                    "expected_size", "actual_size", "expected_count", "actual_count",
+                    "member_index", "archive_member_count", "archive_kind", "archive_version",
+                    "archive_flags", "archive_file_flags"):
             value = getattr(error, key, None)
             if type(value) is int or (isinstance(value, str) and _CODE.fullmatch(value)):
                 context[prefix + key] = value
@@ -675,6 +679,7 @@ def _failure_key(tags, context, frames):
             parts.append(f"{key}:{tags[key]}")
     for key in ("exception_type", "reason", "signal", "missing_module", "http_status", "directive_kind", "cause_directive_kind",
                 "filegraph_reason", "cause_filegraph_reason", "underlying_cause_filegraph_reason",
+                "verification_reason", "cause_verification_reason", "underlying_cause_verification_reason",
                 "source_status", "destination_status", "destination_parent_status",
                 "cause_exception_type", "cause_error_code",
                 "underlying_cause_exception_type", "underlying_cause_error_code"):
