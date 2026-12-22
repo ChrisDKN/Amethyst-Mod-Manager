@@ -24,7 +24,9 @@ _UNKNOWN = "Unknown"
 def native_build_ids() -> str:
     libraries = re.compile(
         r"(?:lib(?:Qt6(?:Core|Widgets|Gui|XcbQpa|WaylandClient)|python[0-9.]+|c|shiboken6|pyside6|"
-        r"GLX|EGL|xcb|wayland-client)|amethyst_filegraph\.abi3|Qt(?:Core|Gui|Widgets)\.abi3)\.so[.0-9]*"
+        r"GLX|EGL|xcb|wayland-client)|amethyst_filegraph\.abi3|Qt(?:Core|Gui|Widgets)\.abi3|"
+        r"lib(?:pyside6|shiboken6)\.cpython-[\w-]+|ld-linux[\w-]*|anylinux|cross-libc-dlopen|"
+        r"libq(?:jpeg|webp|gif|svg|ico|tiff)|lib(?:jpeg|png\d*|webp|tiff))\.so[.0-9]*"
     )
     identifiers = {}
     try:

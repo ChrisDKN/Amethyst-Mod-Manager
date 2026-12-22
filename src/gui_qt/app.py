@@ -23025,6 +23025,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     if timing is not None:
                         timing.finish(f"conflict build failed: {exc}",
                                       lane="worker")
+                    from Utils.diagnostics.crash_reports import operation_details
+                    operation_details(failure_thread="worker", rescan_requested=do_rescan)
+                    record_reporting_warning("Filegraph profile build failed", exc)
                     self._conflicts_failed.emit(gen, exc, reporting_snapshot())
                     return
                 if startup_timing is not None:

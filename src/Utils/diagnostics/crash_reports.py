@@ -494,6 +494,12 @@ def _error_context(error: BaseException) -> dict:
                     if any(name == module or name.startswith(module + ".")
                            for name in tb.tb_frame.f_code.co_names):
                         context[prefix + "missing_module"] = module
+                        if module.split(".")[0] in _APP_MODULES:
+                            target = _SOURCE_ROOT.joinpath(*module.split("."))
+                            context[prefix + "package_root_status"] = _path_status(_SOURCE_ROOT)
+                            context[prefix + "module_file_status"] = _path_status(target.with_suffix(".py"))
+                            context[prefix + "module_package_status"] = _path_status(target)
+                            context[prefix + "module_parent_status"] = _path_status(target.parent)
                         break
                     tb = tb.tb_next
         elif type(error) is AttributeError:
@@ -516,6 +522,21 @@ def _error_context(error: BaseException) -> dict:
                         context[prefix + "target_type"] = owner[1]
             elif error.args[0].startswith("Signal source has been deleted"):
                 context[prefix + "reason"] = "qt_signal_deleted"
+            elif error.args[0].startswith("filegraph "):
+                message = error.args[0].lower()
+                for fragment, code in (("no such table:", "missing_table"),
+                                       ("no such column:", "missing_column"),
+                                       ("too many sql variables", "variable_limit"),
+                                       ("database disk image is malformed", "database_corrupt"),
+                                       ("database error:", "database_error"),
+                                       ("catalog is corrupt:", "catalog_corrupt"),
+                                       ("catalog schema ", "schema_mismatch"),
+                                       ("serialization error:", "serialization_error"),
+                                       ("deserialization error:", "deserialization_error"),
+                                       ("i/o error:", "io_error")):
+                    if fragment in message:
+                        context[prefix + "filegraph_reason"] = code
+                        break
         cause = error.__cause__
         error = error.__context__ if cause is None and not error.__suppress_context__ else cause
     return context
@@ -591,7 +612,8 @@ def _storage_context(game):
 
     info = {}
     devices = []
-    for label, getter in (("game", "get_game_path"), ("staging", "get_effective_mod_staging_path")):
+    for label, getter in (("game", "get_game_path"), ("staging", "get_effective_mod_staging_path"),
+                          ("prefix", "get_prefix_path")):
         try:
             path = getattr(game, getter)()
             if not path:
@@ -599,7 +621,8 @@ def _storage_context(game):
             mount = mount_fs_type(path)
             if mount and re.fullmatch(r"[a-zA-Z0-9_.-]{1,40}", mount[0]):
                 info[label + "_filesystem"] = mount[0]
-            devices.append(os.stat(path).st_dev)
+            if label != "prefix":
+                devices.append(os.stat(path).st_dev)
             fs = os.statvfs(path)
             info[label + "_free_mib"] = fs.f_bavail * fs.f_frsize // 1048576
             info[label + "_read_only"] = bool(fs.f_flag & os.ST_RDONLY)
@@ -609,6 +632,21 @@ def _storage_context(game):
             continue
     if len(devices) == 2:
         info["same_device"] = devices[0] == devices[1]
+    try:
+        from Utils.deployment.custom_rules import _root_identity_matches
+        recorded = game.get_deployment_context()
+        for label in ("game", "staging", "prefix"):
+            record = recorded.get(label + "_root")
+            if not isinstance(record, dict) or not isinstance(record.get("path"), str):
+                continue
+            path = Path(record["path"])
+            info[f"recorded_{label}_status"] = _path_status(path)
+            if path.is_dir() and isinstance(record.get("identity"), dict):
+                info[f"recorded_{label}_identity_matches"] = _root_identity_matches(record, path)
+        if isinstance(recorded.get("profile_dir"), str):
+            info["recorded_profile_status"] = _path_status(recorded["profile_dir"])
+    except Exception:
+        pass
     return info
 
 
@@ -631,6 +669,7 @@ def _failure_key(tags, context, frames):
         if key in tags:
             parts.append(f"{key}:{tags[key]}")
     for key in ("exception_type", "reason", "signal", "missing_module", "http_status", "directive_kind", "cause_directive_kind",
+                "filegraph_reason", "cause_filegraph_reason", "underlying_cause_filegraph_reason",
                 "source_status", "destination_status", "destination_parent_status",
                 "cause_exception_type", "cause_error_code",
                 "underlying_cause_exception_type", "underlying_cause_error_code"):
