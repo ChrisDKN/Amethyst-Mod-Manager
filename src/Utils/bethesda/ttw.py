@@ -87,21 +87,11 @@ def find_ttw_installer(game: "BaseGame") -> Path | None:
     return p if p.is_file() else None
 
 
-def mpi_startup_error(exe: Path) -> str | None:
-    import subprocess
+def resolve_mpi_launch(exe: Path, *, cwd=None, wrap=None, host=False, log_fn=None, cancel=None):
+    from Utils.environment.native_tool import resolve_native_tool
 
-    try:
-        result = subprocess.run(
-            [str(exe), "install", "--help"], cwd=exe.parent,
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, errors="replace", timeout=10,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return str(exc)
-    if result.returncode:
-        detail = result.stdout.strip()
-        return f"MPI installer exited with code {result.returncode}.\n{detail}".rstrip()
-    return None
+    return resolve_native_tool(exe, ["install", "--help"], cwd=cwd, wrap=wrap,
+                               host=host, log_fn=log_fn, cancel=cancel)
 
 
 class ManualInstallerDownloadRequired(RuntimeError):
@@ -176,7 +166,7 @@ def find_installer_archive(game: "BaseGame", observed: dict) -> Path | None:
 def install_installer_archive(game: "BaseGame", archive: Path,
                               status_fn: Callable[[str], None] = _noop,
                               log_fn: Callable[[str], None] = _noop,
-                              *, cancel=None) -> Path:
+                              *, cancel=None, validate=None) -> Path:
     import os
     import shutil
     import tempfile
@@ -200,6 +190,11 @@ def install_installer_archive(game: "BaseGame", archive: Path,
         for path in binary.parent.rglob("xdelta*"):
             if path.is_file():
                 path.chmod(path.stat().st_mode | 0o111)
+        binary.chmod(0o755)
+        status_fn("Checking MPI installer compatibility…")
+        (validate or resolve_mpi_launch)(binary, log_fn=log_fn, cancel=cancel)
+        if cancel is not None and cancel.is_set():
+            raise RuntimeError("MPI installer installation cancelled.")
         for path in binary.parent.iterdir():
             if path == binary:
                 continue
@@ -208,7 +203,6 @@ def install_installer_archive(game: "BaseGame", archive: Path,
                 shutil.copytree(path, target, dirs_exist_ok=True)
             else:
                 shutil.copy2(path, target)
-        binary.chmod(0o755)
         os.replace(binary, dest / EXE_NAME)
     log_fn(f"Installed MPI installer from {archive.name} into {dest}")
     return dest / EXE_NAME
@@ -218,10 +212,10 @@ def download_installer(game: "BaseGame",
                        status_fn: Callable[[str], None] = _noop,
                        log_fn: Callable[[str], None] = _noop,
                        *, api=None, archive_path: Path | None = None,
-                       cancel=None) -> Path:
+                       cancel=None, validate=None) -> Path:
     if archive_path is not None:
         return install_installer_archive(game, Path(archive_path), status_fn, log_fn,
-                                         cancel=cancel)
+                                         cancel=cancel, validate=validate)
     status_fn("Checking Nexus account…")
     if api is None:
         raise ManualInstallerDownloadRequired("Download the installer archive from Nexus Mods.")
@@ -258,7 +252,7 @@ def download_installer(game: "BaseGame",
             if not result.success or result.file_path is None:
                 raise RuntimeError(result.error or "MPI installer download failed.")
             return install_installer_archive(game, result.file_path, status_fn, log_fn,
-                                             cancel=cancel)
+                                             cancel=cancel, validate=validate)
         finally:
             downloader.close_worker_session()
 

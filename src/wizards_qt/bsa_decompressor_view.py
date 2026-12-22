@@ -478,9 +478,10 @@ class BSADecompressorView(WizardViewBase):
 
     def _do_run(self):
         import subprocess
+        from Utils.environment.native_tool import NativeToolError
         from Utils.bsa.decompressor import register_output
         from Utils.bethesda.ttw import (
-            fnv_required_esms, missing_vanilla_esms, mpi_startup_error, restore_to_vanilla,
+            fnv_required_esms, missing_vanilla_esms, resolve_mpi_launch, restore_to_vanilla,
         )
         game = self._game
         exe = self._exe
@@ -495,9 +496,10 @@ class BSADecompressorView(WizardViewBase):
             self._log(f"BSA Decompressor Wizard: {m}")
             safe_emit(self._run_log_sig, str(m))
 
-        error = mpi_startup_error(exe)
-        if error is not None:
-            _rlog(f"MPI installer startup failed: {error}")
+        try:
+            launch = resolve_mpi_launch(exe, log_fn=_rlog)
+        except NativeToolError as exc:
+            _rlog(f"MPI installer startup failed: {exc}")
             safe_emit(self._run_status_sig2, self.tr(
                 "The MPI installer could not start. Check the log below. If it reports "
                 "a missing GLIBC version, install a compatible MPI installer build and retry."), RED)
@@ -556,7 +558,7 @@ class BSADecompressorView(WizardViewBase):
             safe_emit(self._run_done_sig)
             return
 
-        cmd = [str(exe), "install", "--mpi", str(self._mpi_path),
+        cmd = [*launch.command, "install", "--mpi", str(self._mpi_path),
                self._config.game_arg, str(self._game_path),
                "--dest", str(dest)]
         self._log("BSA Decompressor Wizard: running " + " ".join(cmd))
@@ -575,7 +577,7 @@ class BSADecompressorView(WizardViewBase):
             dest.mkdir(parents=True, exist_ok=True)
             started = monotonic()
             proc = subprocess.Popen(
-                cmd, cwd=str(exe.parent), stdout=subprocess.PIPE,
+                cmd, cwd=str(exe.parent), env=launch.env, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                 errors="replace", bufsize=1)
         except Exception as exc:

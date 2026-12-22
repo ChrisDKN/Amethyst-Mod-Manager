@@ -414,7 +414,7 @@ def _inspect_output_archive(task, archive, stop=None, log=None):
     return verified_read(archive, ("setup-archive-content-2", task.id, task.required_version, *task.masters), inspect)
 
 
-def _sandbox(command, work, writable=(), readonly=()):
+def _sandbox(command, work, writable=(), readonly=(), *, runtime_lib=None, cwd=None):
     from Utils.vfs.overlay import _bubblewrap_invocation
     invocation = _bubblewrap_invocation()
     if not invocation:
@@ -429,18 +429,33 @@ def _sandbox(command, work, writable=(), readonly=()):
         sandboxed.extend(["--bind", str(path), str(path)])
     for source, target in readonly:
         sandboxed.extend(["--ro-bind", str(source), str(target)])
-    return [*sandboxed, "--proc", "/proc", "--dev", "/dev", "--chdir", str(work),
+    if runtime_lib is not None:
+        # The AppImage mount may be hidden by the sandbox's private /tmp.
+        sandboxed.extend(["--ro-bind", str(runtime_lib), str(runtime_lib),
+                          "--setenv", "XDG_DATA_HOME", str(work)])
+    return [*sandboxed, "--proc", "/proc", "--dev", "/dev", "--chdir", str(cwd or work),
             "--setenv", "HOME", str(work), "--setenv", "TMPDIR", str(work),
             "--", *map(str, command)]
 
 
-def _run(command, work, stop, progress, label, log=None, *, writable=(), readonly=(),
-         failure_hint=None):
+def _resolve_sandboxed_mpi(tool, work, stop, log=None, *, readonly=()):
+    from Utils.bethesda.ttw import resolve_mpi_launch
+
+    def wrap(command, runtime_lib):
+        return _sandbox(command, work, readonly=readonly, runtime_lib=runtime_lib,
+                        cwd=tool.parent if runtime_lib is not None else None)
+
+    return resolve_mpi_launch(
+        tool, cwd=work, wrap=wrap, cancel=stop,
+        log_fn=lambda message: emit(log, "setup.tool.runtime", tool=tool, message=message))
+
+
+def _run(launch, args, work, stop, progress, label, log=None, *, failure_hint=None):
     started = time.monotonic()
-    sandboxed = _sandbox(command, work, writable, readonly)
+    sandboxed = [*launch.command, *map(str, args)]
     emit(log, "setup.process.started", label=label, command=sandboxed,
          work=work)
-    process = subprocess.Popen(sandboxed, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    process = subprocess.Popen(sandboxed, env=launch.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                start_new_session=True)
     pending = b""
     tail = []
@@ -636,8 +651,7 @@ def preflight_tasks(request, check, stop=None, *, configuration=None,
                     continue
                 sources = _mpi_sources(task, manifest, _source_roots(request), stop)
                 with tempfile.TemporaryDirectory(prefix="amethyst-mpi-probe-", dir=tool.parent) as folder:
-                    _run([tool, "install", "--help"], Path(folder), stop, None,
-                         "MPI capability probe", log)
+                    _resolve_sandboxed_mpi(tool, Path(folder), stop, log)
                 source_bytes = sum(Path(p).stat().st_size for p in sources)
                 workspace_bytes = source_bytes * 2 + path.stat().st_size * 3
                 estimates += max(workspace_bytes,
@@ -782,13 +796,14 @@ def run_tasks(request, store, desired, stop, progress, log=None):
                             readonly.extend(_mpi_game_view(roots[game], root,
                                 root_outputs.get(variable, ()), store, stop))
                             run_roots[game] = root
-                    command = [runner, "install", "--mpi", package, "--dest", built]
+                    launch = _resolve_sandboxed_mpi(runner, work, stop, log, readonly=readonly)
+                    args = ["install", "--mpi", package, "--dest", built]
                     for game, flag in (("newvegas", "--fnv"), ("fallout3", "--fo3")):
                         if game in run_roots:
-                            command.extend([flag, run_roots[game]])
+                            args.extend([flag, run_roots[game]])
                     from Utils.bethesda.ttw import patch_failure_hint
-                    _run(command, work, stop, progress, "Building " + task.label,
-                         log, readonly=readonly,
+                    _run(launch, args, work, stop, progress, "Building " + task.label,
+                         log,
                          failure_hint=patch_failure_hint if task.id.startswith("ttw:") else None)
                     for path, stamp in source_stamps.items():
                         if _stamp(path) != stamp and file_hash(Path(path), stop) != identity["sources"][path]:

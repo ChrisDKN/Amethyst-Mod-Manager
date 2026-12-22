@@ -1,6 +1,7 @@
 py.install_sources(
   '__init__.py',
   'appimage.py',
+  'native_tool.py',
   'paths.py',
   'sandbox.py',
   'temp.py',
