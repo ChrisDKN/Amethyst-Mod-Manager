@@ -134,6 +134,7 @@ internal static class Program
                 var flattened = archives.GetActiveFlattenedModArchiveIdentity();
                 if (flattened != null && installed > 0)
                 {
+                    progress.Begin("Preparing flattened mod archive...");
                     installer.UpdateFlatModArchive(progress, cancellation.Token);
                     archives.CloseStreams();
                     using var stream = File.OpenRead(Path.Combine(request.Workspace, flattened.FileName));

@@ -28,12 +28,13 @@ namespace TrRebootTools.ModManager.Mod
 
         public InstalledMod? InstallFromFolder(string modName, string folderPath, ITaskProgress progress, CancellationToken cancellationToken)
         {
-            using ModPackage package = new FolderModPackage(modName, folderPath, true, _archiveSet, GetFullResourceUsageCache());
+            ResourceUsageCache resourceUsageCache = GetFullResourceUsageCache();
+            using ModPackage package = new FolderModPackage(modName, folderPath, true, _archiveSet, resourceUsageCache);
             if (package.Variations.Count > 0)
                 throw new InvalidDataException("Select a mod variation before deployment");
             if (!package.Resources.Any() && !package.Files.Any())
                 return null;
-            return Install(package, null, false, progress, cancellationToken);
+            return Install(package, null, false, progress, cancellationToken, resourceUsageCache);
         }
 
         public void ReinstallAll(ITaskProgress progress, CancellationToken cancellationToken)
@@ -125,7 +126,7 @@ namespace TrRebootTools.ModManager.Mod
             List<string> ArchiveFilePaths
         );
 
-        private InstalledMod Install(ModPackage modPackage, ModVariation? modVariation, bool flattened, ITaskProgress? progress, CancellationToken cancellationToken)
+        private InstalledMod Install(ModPackage modPackage, ModVariation? modVariation, bool flattened, ITaskProgress? progress, CancellationToken cancellationToken, ResourceUsageCache? preparedResourceUsageCache = null)
         {
             ArchiveSet? archiveSet = null;
             Dictionary<ulong, Archive>? archives = null;
@@ -138,9 +139,10 @@ namespace TrRebootTools.ModManager.Mod
                 progress?.Begin($"Installing mod {modName}...");
 
                 _archiveSet.CloseStreams();
-                ResourceUsageCache resourceUsageCache = !flattened ? GetFullResourceUsageCache() : _gameResourceUsageCache;
+                ResourceUsageCache resourceUsageCache = flattened ? _gameResourceUsageCache : preparedResourceUsageCache ?? GetFullResourceUsageCache();
                 archiveSet = !flattened ? _archiveSet : ArchiveSet.Open(_archiveSet.FolderPath, true, false, _archiveSet.Game);
 
+                progress?.Begin($"Resolving resource collections for {modName}...");
                 ResourceKeyLookup modResourceKeys = new(modPackage.Resources);
                 if (modVariation != null)
                     AddModVariationResources(modResourceKeys, modVariation.Resources);
@@ -181,9 +183,12 @@ namespace TrRebootTools.ModManager.Mod
                 archives = !flattened ? archiveSet.CreateModArchives(modName, fileCountsByLocale)
                                       : new() { { 0xFFFFFFFFFFFFFFFF, archiveSet.CreateFlattenedModArchive(fileCountsByLocale.Values.Sum()) } };
 
+                progress?.Begin($"Writing resources for {modName}...");
                 AddResourcesToArchive(archives[0xFFFFFFFFFFFFFFFF], modPackage, modVariation, modResourceCollectionItems, progress, cancellationToken);
+                progress?.Begin($"Writing files for {modName}...");
                 AddFilesToArchives(archives, modPackage, modVariation, modResourceCollections.Values);
 
+                progress?.Begin($"Updating archive references for {modName}...");
                 foreach (Archive archive in archives.Values.Distinct())
                 {
                     archive.CloseStreams();
