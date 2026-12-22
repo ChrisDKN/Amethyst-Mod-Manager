@@ -110,6 +110,26 @@ class PatchMod:
     script: str = ""
 
 
+def patch_mod_members(path) -> list[str]:
+    """Names of the resources *path* replaces, for conflict detection.
+
+    One entry per payload, as ``ebx/<name>``, ``res/<name>`` or
+    ``chunk/<guid>``: two mods naming the same entry replace the same game
+    resource, and the merge lets only the later one through. A file that
+    cannot be read lists nothing.
+    """
+    try:
+        mod = read_patch_mod(Path(path))
+    except (FormatError, OSError, ValueError):
+        return []
+    members = {
+        f"{res.kind}/{res.name.lower()}"
+        for res in mod.resources
+        if res.data is not None and res.kind in ("ebx", "res", "chunk")
+    }
+    return sorted(members)
+
+
 def read_patch_mod(path: Path) -> PatchMod:
     """Read *path* as whichever patch mod format its content is."""
     path = Path(path)

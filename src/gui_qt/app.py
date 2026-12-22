@@ -20208,6 +20208,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
             panel.set_check_label("filter_has_bsa", self.tr("Mods with BA2 archives"))
         elif archive_exts and ".pak" in archive_exts:
             panel.set_check_label("filter_has_bsa", self.tr("Mods with PAK archives"))
+        elif archive_exts and ".daimod" in archive_exts:
+            panel.set_check_label("filter_has_bsa", self.tr("Mods with patch files"))
         else:
             panel.set_check_label("filter_has_bsa", self.tr("Mods with BSA archives"))
         # A game with no archive format can never match: leaving the box enabled

@@ -131,6 +131,19 @@ class DragonAgeInquisition(RootCustomGame):
     def is_custom(self) -> bool:
         return False
 
+    # Patch mods are shown as archives of the resources they replace, so the
+    # conflict views tell which mod wins each one. The merge applies mods in
+    # priority order, and that is the order conflicts are ranked in.
+    archive_name_ordering = False
+
+    @property
+    def archive_extensions(self) -> frozenset[str]:
+        return frozenset(_PATCH_MOD_SUFFIXES)
+
+    @property
+    def archive_plugin_ordering(self) -> bool:
+        return False
+
     @property
     def additional_install_logic(self) -> list:
         return [*super().additional_install_logic, self._select_patch_files]

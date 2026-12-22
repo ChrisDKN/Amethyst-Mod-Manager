@@ -430,18 +430,13 @@ class GameState:
         archive_exts = frozenset(
             getattr(g, "archive_extensions", frozenset()) or frozenset())
         show_archives = bool(archive_exts)
-        if show_archives:
+        # The "hide BSA conflicts" setting is about Bethesda archives only.
+        if archive_exts & {".bsa", ".ba2"}:
             try:
-                from Utils.unreal.archives import UE_ARCHIVE_EXTENSIONS
-                is_ue = bool(archive_exts & UE_ARCHIVE_EXTENSIONS)
+                from Utils.ui.config import load_hide_bsa_conflicts
+                show_archives = not load_hide_bsa_conflicts()
             except Exception:
-                is_ue = False
-            if not is_ue:
-                try:
-                    from Utils.ui.config import load_hide_bsa_conflicts
-                    show_archives = not load_hide_bsa_conflicts()
-                except Exception:
-                    pass
+                pass
         cache_key = (profile_id, show_archives)
         data = self._filegraph_conflict_cache.get(cache_key)
         if data is not None:

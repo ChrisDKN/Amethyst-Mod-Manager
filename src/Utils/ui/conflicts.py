@@ -18,7 +18,10 @@ import re
 from Utils.games.conflict_blacklist import path_is_ignored
 from Utils.filegraph.constants import FLAG_CONFLICT_IGNORED
 
-ARCHIVE_ROW_RE = re.compile(r"^[^/\\:]+\.(?:bsa|ba2|pak|utoc)\s+:\s", re.IGNORECASE)
+# Rows whose path looks like ``archive.bsa : inner/path`` come from an archive
+# (or from a Frostbite patch mod, listed by the resources it replaces).
+ARCHIVE_ROW_RE = re.compile(
+    r"^[^/\\:]+\.(?:bsa|ba2|pak|utoc|daimod|fbmod)\s+:\s", re.IGNORECASE)
 
 
 def _compute_snapshot_conflicts(
@@ -75,6 +78,12 @@ def _compute_snapshot_conflicts(
             files_no_conflict.append(display)
             continue
         is_archive = file.provider_kind == "archive_member"
+        if (not is_archive and not file.deployable
+                and display.lower().endswith((".daimod", ".fbmod"))):
+            # A Frostbite patch mod is never placed in the game: it is merged
+            # at deploy and judged by its members, which are listed apart.
+            files_no_conflict.append(display)
+            continue
         if not is_archive and not file.deployable:
             # The retired index still listed disabled Mod Files rows, while the
             # resolved map had no winner for them. Preserve that diagnostic in

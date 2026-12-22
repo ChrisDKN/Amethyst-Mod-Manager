@@ -241,6 +241,26 @@ def test_configurable_daimod_exposes_its_script() -> None:
         assert read_patch_mod(path).script.startswith("public class Script")
 
 
+def test_members_list_only_replaced_resources() -> None:
+    from Utils.frostbite.mods import patch_mod_members
+    ebx, chunk = b"EBXDATA", b"CHUNKDATA!"
+    mod = _fbmod(5, [
+        (bytes([0]) + struct.pack("<i", -1) + _cstr("Icon") + struct.pack("<i", 0), None),
+        (_base(1, 0, "DA3/Plots/Court", ebx, 5, flags=0x08, bundles=(5,)), ebx),
+        (_base(2, -1, "", b"", 5)[:1] + struct.pack("<i", -1) + _cstr("da3/res/only_bundles")
+         + struct.pack("<ii", 1, 9) + struct.pack("<IQi", 0x49B156D4, 2 ** 63 + 1, 2) + b"\xaa\xbb", None),
+        (_base(3, 1, str(_GUID), chunk, 5, flags=0x03)
+         + struct.pack("<IIIIii", 1, 2, 3, 4, -5, 6), chunk),
+    ])
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "mod.fbmod"
+        path.write_bytes(mod)
+        # The icon and the entry that only joins bundles replace nothing.
+        assert patch_mod_members(path) == [f"chunk/{_GUID}", "ebx/da3/plots/court"]
+        path.write_bytes(b"not a mod")
+        assert patch_mod_members(path) == []
+
+
 def test_unknown_file_is_rejected() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "junk.fbmod"

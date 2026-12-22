@@ -24,6 +24,13 @@ class ArchiveFile:
         return self.stat.st_ctime_ns if self.ctime_ns is None else self.ctime_ns
 
 
+# Frostbite patch mods (.daimod, .fbmod) count as archives of the resources
+# they replace.
+PATCH_MOD_EXTENSIONS = frozenset({".daimod", ".fbmod"})
+# Formats whose files are found anywhere below a mod's folder, not only at
+# its top.
+RECURSIVE_ARCHIVE_EXTENSIONS = UE_ARCHIVE_EXTENSIONS | PATCH_MOD_EXTENSIONS
+
 _member_cache = ByteLruCache(32 * 1024 * 1024)
 
 
@@ -38,7 +45,7 @@ def scan_mod_archives(
     """Return parsed archive members for one raw mod manifest."""
     results = []
     parsed = 0
-    recursive = bool(archive_extensions & UE_ARCHIVE_EXTENSIONS)
+    recursive = bool(archive_extensions & RECURSIVE_ARCHIVE_EXTENSIONS)
     candidates = [] if discovered is None else discovered
     try:
         if discovered is None and recursive:
@@ -92,6 +99,9 @@ def scan_mod_archives(
                 paths = read_pak_file_list(full_path)
             elif extension in UE_ARCHIVE_EXTENSIONS:
                 paths = read_ue_archive_file_list(full_path)
+            elif extension in PATCH_MOD_EXTENSIONS:
+                from Utils.frostbite.mods import patch_mod_members
+                paths = patch_mod_members(full_path)
             else:
                 paths = read_bsa_file_list(full_path)
             parsed += 1
