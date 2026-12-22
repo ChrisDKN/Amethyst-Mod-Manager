@@ -28,7 +28,7 @@ _GAME_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _CHUNK_SIZE = 256 * 1024
 _ARCHIVE_SUFFIXES = (
     ".tar.bz2", ".tar.gz", ".tar.xz", ".override", ".fomod", ".omod", ".dazip",
-    ".zip", ".7z", ".rar", ".tar",
+    ".zip", ".7z", ".rar", ".tar", ".daimod", ".fbmod",
 )
 _CONTENT_TYPE_SUFFIXES = {
     "application/zip": ".zip",

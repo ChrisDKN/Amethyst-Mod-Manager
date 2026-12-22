@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import struct
 import tarfile
 import zipfile
@@ -24,6 +25,32 @@ class ArchiveType(StrEnum):
 TAR_TYPES = {ArchiveType.TAR, ArchiveType.GZIP, ArchiveType.BZIP2, ArchiveType.XZ}
 _SEVEN_ZIP_SIGNATURE = b"7z\xbc\xaf\x27\x1c"
 _SEVEN_ZIP_START = struct.Struct("<6sBBIQQI")
+
+# Mod files that are installed as they are. They are not archives to unpack:
+# the game's own support reads them, as with Frostbite patch mods.
+BARE_MOD_SUFFIXES = (".daimod", ".fbmod")
+
+
+def is_bare_mod(path) -> bool:
+    return str(path).lower().endswith(BARE_MOD_SUFFIXES)
+
+
+def bare_mod_files(path) -> list[Path]:
+    """*path* and the files beside it that belong to it.
+
+    An older ``.fbmod`` keeps its payloads in ``<name>_NN.archive`` files next
+    to it, and is useless without them.
+    """
+    path = Path(path)
+    files = [path]
+    if path.suffix.lower() == ".fbmod":
+        part = re.compile(re.escape(path.stem) + r"_\d+\.archive", re.IGNORECASE)
+        try:
+            files += sorted(other for other in path.parent.iterdir()
+                            if part.fullmatch(other.name) and other.is_file())
+        except OSError:
+            pass
+    return files
 
 
 def identify_archive(path) -> ArchiveType:

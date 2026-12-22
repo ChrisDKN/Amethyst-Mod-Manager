@@ -30,7 +30,9 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from Utils.archives.budget import ArchiveProbe, probe_archive
-from Utils.archives.identify import ArchiveType, TAR_TYPES, identify_archive, is_truncated_7z, may_be_zip
+from Utils.archives.identify import (
+    ArchiveType, TAR_TYPES, bare_mod_files, identify_archive, is_bare_mod, is_truncated_7z,
+    may_be_zip)
 from Utils.diagnostics.crash_reports import (
     Failure, built_in_component, mark_reporting_stage, report_failure, reporting_workflow,
 )
@@ -1233,6 +1235,23 @@ def _extract_archive(archive_path: str, dest_dir: str, log_fn: LogFn,
 
     if _cancelled():
         return False
+
+    if is_bare_mod(archive_path):
+        # Nothing to unpack: the mod is the file, and whatever belongs to it.
+        try:
+            files = bare_mod_files(archive_path)
+            for source in files:
+                shutil.copy2(source, destination / source.name)
+        except OSError as exc:
+            _note(exc)
+            log_fn(f"Could not copy {Path(archive_path).name}: {exc}")
+            return False
+        if _cancelled():
+            return False
+        log_fn(f"Mod file installed as it is ({len(files)} file(s)).")
+        if finalize is not None:
+            finalize(dest_dir)
+        return True
 
     small_zip = False
     try:
