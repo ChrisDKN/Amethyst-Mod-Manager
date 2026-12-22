@@ -387,6 +387,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
     _play_dispatch_done = Signal(object)
     # Copy/Move-to-profile worker → UI thread (result dict).
     _copy_done = Signal(object)
+    _mod_remove_done = Signal(object)
     # Collection update: staging meta.ini scan (worker) → apply (UI).
     _col_update_scan_done = Signal(object)
     # Install-a-Nexus-mod-by-id flow (used by Missing Requirements) → UI thread.
@@ -916,6 +917,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._track_done.connect(self._on_track_done)
         self._amm_endorse_done.connect(self._on_amm_endorse_done)
         self._copy_done.connect(self._on_copy_done)
+        self._mod_removal_running = False
+        self._mod_remove_done.connect(self._on_mod_remove_done)
         self._col_update_scan_done.connect(self._finish_collection_update)
         # App-level non-premium installs (reinstall / missing requirements):
         # (domain, mod_id) → (ManualDownloadWatcher, dl_key) while waiting
@@ -14839,6 +14842,14 @@ class MainWindow(QMainWindow, PluginPanelControls):
         Restore is synchronous because the app is exiting and mirrors the Tk
         gui.py shutdown path.
         """
+        if self._mod_removal_running:
+            event.ignore()
+            self._notify(self.tr("Wait for mod removal to finish before closing Amethyst."), "warning")
+            return
+        if "install-group-finalize" in self._tool_locks:
+            event.ignore()
+            self._notify(self.tr("Wait for the profile group refresh to finish before closing Amethyst."), "warning")
+            return
         if self._play_launching is not None or any(session.stopping for session in self._play_sessions.values()):
             event.ignore()
             self._notify(self.tr("Wait for the executable to start or stop before closing Amethyst."), "warning")
@@ -16648,6 +16659,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # finish) all drain the queue.
         if getattr(self, "_install_running", False) \
                 or getattr(self, "_deploy_running", False) \
+                or self._mod_removal_running \
                 or getattr(self, "_manager_plugin", None) is not None \
                 or self._bsa_op_running \
                 or getattr(self, "_staged_finish_running", False) \
@@ -17337,8 +17349,24 @@ class MainWindow(QMainWindow, PluginPanelControls):
         """Pop the next queued archive: prepare it on a worker; the prepared
         result comes back on _prepared_ready (UI thread)."""
         if not self._install_queue:
-            self._install_done.emit(len(self._install_ok), self._install_total,
-                                    self._install_ok)
+            result = (len(self._install_ok), self._install_total, self._install_ok)
+            game, profile = self._gs.game, self._gs.profile_dir()
+            from Utils.profiles.groups import is_group, materialize_if_group
+            if profile is None or not is_group(profile):
+                self._install_done.emit(*result)
+                return
+            self._set_tool_lock("install-group-finalize", self.tr("Profile group refresh"), True)
+            self._modlist_view.setEnabled(False)
+            self._refresh_modlist_tab()
+            self._op_progress.emit(0, 0, self.tr("Refreshing profile group…"))
+
+            def finalize_group():
+                materialize_if_group(game, profile, log_fn=self._append_log)
+                return result
+
+            from gui_qt.runtime.worker import run_in_worker
+            run_in_worker(finalize_group, self._install_done, unpack=True,
+                          name="install-group-refresh", error_result=result)
             return
         path = self._install_queue.pop(0)
         self._install_current_path = str(path)
@@ -17791,6 +17819,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
         if not self._staged_finish_queue \
                 or self._staged_finish_running \
+                or self._mod_removal_running \
                 or self._bsa_op_running \
                 or getattr(self, "_install_running", False) \
                 or getattr(self, "_deploy_running", False) \
@@ -18469,6 +18498,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
                           success=ok == total, installed=ok, total=total,
                           names=[name for name in names or () if isinstance(name, str)])
         self._install_running = False
+        if "install-group-finalize" in self._tool_locks:
+            self._modlist_view.setEnabled(True)
+            self._refresh_modlist_tab()
+            self._set_tool_lock("install-group-finalize", "", False)
         # Drain any batch queued while this one ran (deferred so it starts
         # after this handler - and any on_all_done callback - completes).
         if self._pending_install_batches:
@@ -18488,16 +18521,6 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # to the drop position BEFORE the reload so the modlist appears with
         # them already in place. Wizard handoffs position themselves later
         # (_on_wizard_finish_done) with the same captured placement.
-        # Install landed in a group MEMBER while the group is active -
-        # reconcile so the new mod's entry/link/index exist before the reload
-        # (and before any drop-position placement references it).
-        try:
-            from Utils.profiles.groups import materialize_if_group
-            materialize_if_group(self._gs.game, self._gs.profile_dir(),
-                                 log_fn=self._append_log)
-        except Exception as exc:
-            print(f"[gui_qt] group reconcile after install failed: {exc}",
-                  flush=True)
         place = getattr(self, "_install_place", None)
         self._install_place = None
         if place and names:
@@ -18585,6 +18608,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if not self._pending_install_batches \
                 or getattr(self, "_install_running", False) \
                 or getattr(self, "_deploy_running", False) \
+                or self._mod_removal_running \
                 or getattr(self, "_manager_plugin", None) is not None \
                 or self._bsa_op_running \
                 or getattr(self, "_staged_finish_running", False) \
@@ -20399,6 +20423,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # Mod removal strips plugins from plugins.txt/loadorder.txt - reload the
         # plugin panel so the removed plugins disappear without a manual refresh.
         self._modlist_view.on_mods_removed = self._on_mods_removed
+        self._modlist_view.on_remove_mods = self._start_mod_removal
         # Root-Folder toggle wrote meta.ini → refresh the root flag immediately,
         # then rescan those mods + rebuild filemap (the index caches strip-applied
         # vs verbatim paths, so it's now stale; the rebuild also refreshes the
@@ -20887,6 +20912,54 @@ class MainWindow(QMainWindow, PluginPanelControls):
         update_application(mod_count=len(mods), enabled_mod_count=enabled)
         lbl.setText(f"{enabled} / {len(mods)}")
         lbl.setToolTip(self.tr("{0} enabled of {1} mods").format(enabled, len(mods)))
+
+    def _start_mod_removal(self, game, profile_dir, names, owners, headers):
+        if (game is not self._gs.game or profile_dir != self._gs.profile_dir()
+                or not self._modlist_view.isEnabled()
+                or not self._can_remove_installed_wabbajack()
+                or self._bsa_op_running or self._staged_finish_queue
+                or getattr(self, "_copy_running", False)
+                or getattr(self, "_sort_running", False)):
+            self._notify(self.tr("Wait for the current operation to finish."), "warning")
+            return
+        self._mod_removal_running = True
+        self._set_tool_lock("mod-removal", self.tr("Mod removal"), True)
+        self._modlist_view.setEnabled(False)
+        self._refresh_modlist_tab()
+        self.centralWidget().setEnabled(False)
+        self._notify(self.tr("Removing mods…"), "info")
+
+        def remove():
+            try:
+                from gui_qt.modlist.menu import _remove_files
+                removed = _remove_files(game, profile_dir, names, owners, self._append_log)
+                return removed, headers, ""
+            except Exception as exc:
+                self._append_log(f"[remove] {exc}")
+                return [], headers, str(exc)
+
+        from gui_qt.runtime.worker import run_in_worker
+        run_in_worker(remove, self._mod_remove_done, name="mod-removal",
+                      error_result=([], headers, self.tr("Mod removal failed.")))
+
+    def _on_mod_remove_done(self, result):
+        from gui_qt.modlist.menu import _remove_named_rows, _notify_mods_removed
+        removed, headers, error = result
+        self.centralWidget().setEnabled(True)
+        self._modlist_view.setEnabled(True)
+        self._refresh_modlist_tab()
+        try:
+            _remove_named_rows(self._modlist_model, removed)
+            if headers:
+                self._modlist_model.ungroup_mods(headers)
+            _notify_mods_removed(self._modlist_view)
+            if error:
+                self._notify(error, "error")
+        finally:
+            self._mod_removal_running = False
+            self._set_tool_lock("mod-removal", "", False)
+            QTimer.singleShot(0, self._run_staged_finish)
+            QTimer.singleShot(0, self._drain_pending_installs)
 
     def _on_mods_removed(self):
         """Refresh plugins and dependencies after removing mods."""

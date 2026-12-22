@@ -2109,16 +2109,20 @@ def _run_remove(view, game, profile_dir, names, owners) -> list:
         return []
     log = lambda m: print(f"[remove] {m}", flush=True)  # noqa: E731
     try:
-        if owners is not None:
-            from Utils.profiles.groups import remove_mods_from_group
-            return remove_mods_from_group(game, profile_dir, names, log_fn=log)
-        from Utils.mods.remove import remove_mods
-        remove_mods(game, profile_dir, names, log_fn=log)
-        return list(names)
+        return _remove_files(game, profile_dir, names, owners, log)
     except Exception as exc:
         print(f"[gui_qt] mod removal failed: {exc}", flush=True)
         _notify(view, str(exc), "error")
         return []
+
+
+def _remove_files(game, profile_dir, names, owners, log):
+    if owners is not None:
+        from Utils.profiles.groups import remove_mods_from_group
+        return remove_mods_from_group(game, profile_dir, names, log_fn=log)
+    from Utils.mods.remove import remove_mods
+    remove_mods(game, profile_dir, names, log_fn=log)
+    return list(names)
 
 
 def _removal_guard(view, model, rows):
@@ -2180,6 +2184,10 @@ def _remove(view, model, row):
         name = e.name
         game = getattr(view, "game", None)
         profile_dir = getattr(view, "profile_dir", None)
+        remove = getattr(view, "on_remove_mods", None)
+        if callable(remove) and game is not None and profile_dir is not None:
+            remove(game, profile_dir, [name], owners, [])
+            return
         removed = [name]
         if game is not None and profile_dir is not None:
             removed = _run_remove(view, game, profile_dir, [name], owners)
@@ -2314,6 +2322,10 @@ def _remove_mods_multi(view, model, mod_rows):
             return
         game = getattr(view, "game", None)
         profile_dir = getattr(view, "profile_dir", None)
+        remove = getattr(view, "on_remove_mods", None)
+        if callable(remove) and game is not None and profile_dir is not None:
+            remove(game, profile_dir, names, owners, headers)
+            return
         removed = set(names)
         if game is not None and profile_dir is not None:
             removed = set(_run_remove(view, game, profile_dir, names, owners))
