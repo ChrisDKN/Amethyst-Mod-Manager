@@ -134,7 +134,8 @@ def register_bethesda_game_path(
         try:
             result = run_command(
                 cmd, env=env,
-                capture_output=True, text=True, timeout=60,
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=60,
             )
         except RegistryRegistrationError:
             raise

@@ -201,7 +201,8 @@ def grant_flatpak_path_access(
             ["flatpak-spawn", "--host", "--directory=/", "flatpak",
              "override", "--user",
              *(f"--filesystem={grant}" for grant in grants), app_id],
-            capture_output=True, text=True, timeout=30,
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=30,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return False, grants, f"{exc}\n{manual}"

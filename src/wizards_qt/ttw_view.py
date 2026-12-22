@@ -371,7 +371,8 @@ class TTWView(WizardViewBase):
             started = monotonic()
             proc = subprocess.Popen(
                 cmd, cwd=str(exe.parent), stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT, text=True, bufsize=1)
+                stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                errors="replace", bufsize=1)
         except Exception as exc:
             if started is not None:
                 wizard_failure(self, "native", error=exc, game=game)

@@ -73,7 +73,7 @@ def set_wine_compat_version(proton_script: Path, env: dict, *, log_fn) -> None:
         env=env,
     )
     result = subprocess.run(cmd, env=env, capture_output=True, text=True,
-                            timeout=60)
+                            encoding="utf-8", errors="replace", timeout=60)
     if result.returncode:
         detail = (result.stderr or result.stdout or "").strip()[:300]
         raise RuntimeError(f"Could not set EasyNPC Windows 7 compatibility: {detail}")

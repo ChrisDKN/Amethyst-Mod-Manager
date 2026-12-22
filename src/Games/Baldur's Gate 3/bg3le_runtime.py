@@ -248,7 +248,7 @@ def _run_installer(folder: Path, log: LogFn) -> bool:
     proc = subprocess.Popen(
         [python, str(folder / "install.py")], cwd=folder,
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, text=True)
+        stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
     for line in proc.stdout or ():
         log(line.rstrip())
     return proc.wait() == 0

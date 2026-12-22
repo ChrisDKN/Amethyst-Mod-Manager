@@ -202,7 +202,8 @@ class _Installer:
         self.log("Backing up the game prefix before .NET Framework setup…")
         self.state("copying")
         result = subprocess.run(["cp", "-a", "--reflink=auto", "--", str(self.prefix), str(self.backup)],
-                                capture_output=True, text=True, timeout=1800)
+                                capture_output=True, text=True, encoding="utf-8",
+                                errors="replace", timeout=1800)
         if result.returncode:
             raise RuntimeError(f"Could not back up the prefix: {result.stderr}")
         if shutil.disk_usage(self.prefix).free < 2 * 1024 ** 3:

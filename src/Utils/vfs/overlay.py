@@ -120,7 +120,8 @@ def _helper_inventory() -> str:
                 probe = subprocess.run(
                     ["flatpak-spawn", "--host", "/bin/sh", "-c", script,
                      "amethyst-vfs-inventory", *names],
-                    text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, encoding="utf-8", errors="replace",
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     timeout=8, check=False)
                 details.append("execution=Flatpak host")
                 details.extend(line.strip() for line in (probe.stdout or "").splitlines()
@@ -139,7 +140,8 @@ def _helper_inventory() -> str:
                 version = ""
                 try:
                     probe = subprocess.run(
-                        [path, "--version"], text=True, stdout=subprocess.PIPE,
+                        [path, "--version"], text=True, encoding="utf-8",
+                        errors="replace", stdout=subprocess.PIPE,
                         stderr=subprocess.STDOUT, timeout=2, check=False)
                     version = next(iter((probe.stdout or "").splitlines()), "").strip()
                     version = version[:300]
@@ -358,6 +360,8 @@ def _bubblewrap_help() -> tuple[bool, str, str]:
         probe = subprocess.run(
             [*invocation, "--help"],
             text=True,
+            encoding="utf-8",
+            errors="replace",
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             timeout=5,
@@ -383,7 +387,8 @@ def _bubblewrap_namespace_status() -> tuple[bool, str]:
     location = "Flatpak host" if _inside_flatpak() else "native/AppImage host"
     try:
         probe = subprocess.run(
-            [*invocation, *args], cwd="/", text=True,
+            [*invocation, *args], cwd="/", text=True, encoding="utf-8",
+            errors="replace",
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             timeout=5, check=False,
         )
@@ -448,6 +453,8 @@ def fuse_overlay_status() -> tuple[bool, str]:
                 ["flatpak-spawn", "--host", "/bin/sh", "-c", checks,
                  "amethyst-vfs-probe", *required],
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 timeout=5,
@@ -1917,6 +1924,8 @@ def build_layers(
             probe = subprocess.run(
                 wrap_command(game, ["/bin/sh", "-c", "exit 0"]),
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 timeout=20,

@@ -392,7 +392,8 @@ def _install_via_winetricks(
         # (xact alone pops ~a dozen) and makes verb installers run silent.
         result = subprocess.run(
             cmd,
-            capture_output=True, text=True, timeout=timeout, env=env,
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=timeout, env=env,
         )
         dependency_process(result.returncode, (result.stdout or "") + "\n" + (result.stderr or ""), timeout)
         if result.returncode == 0:
@@ -437,7 +438,8 @@ def _install_via_protontricks(
     log_fn(f"Installing {component} via protontricks (this may take a minute) …")
     try:
         dependency_stage("protontricks_install")
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        result = subprocess.run(cmd, capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", timeout=timeout)
         dependency_process(result.returncode, (result.stdout or "") + "\n" + (result.stderr or ""), timeout)
         if result.returncode == 0:
             dependency_stage("verify")

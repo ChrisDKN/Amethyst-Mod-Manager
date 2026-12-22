@@ -3190,7 +3190,9 @@ def run_tool_logged(
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             bufsize=1,
-            universal_newlines=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
             # Own session/process group, so reap_live_tools can signal the
             # whole tool tree without that signal also reaching Amethyst.
             start_new_session=True,
@@ -3335,7 +3337,9 @@ WINEPREFIX + Proton's bin on PATH, ``wine start.exe <exe>``), with only two
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             bufsize=1,
-            universal_newlines=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
             start_new_session=True,
         )
     except OSError as exc:
@@ -4888,7 +4892,9 @@ def launch_jar(jar_path: Path, game, log_fn=_noop_log) -> None:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             bufsize=1,
-            universal_newlines=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
             start_new_session=True,
         )
     except Exception as e:
