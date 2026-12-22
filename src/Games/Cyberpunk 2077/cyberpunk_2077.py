@@ -688,6 +688,25 @@ class Cyberpunk2077(ProfileVFSGameMixin, BaseGame):
             compat_data=env.get("STEAM_COMPAT_DATA_PATH"),
         )
         if rc != 0:
+            from Utils.diagnostics.crash_reports import _path_status, operation_details
+            reason = "compiler_failed"
+            if rc is None:
+                reason = "timeout"
+            elif "could not move file" in output.lower():
+                reason = "cache_move_failed"
+            operation_details(redmod_status=rc if rc is not None else -1,
+                              redmod_reason=reason, redmod_mod_count=len(mods),
+                              redmod_private_cache=private,
+                              redmod_cache_status=_path_status(cache),
+                              redmod_tweakdb_status=_path_status(cache / "tweakdb.bin"),
+                              redmod_default_root="no root specified" in output.lower())
+            try:
+                prefix = normalize_pfx(self.get_prefix_path())
+                operation_details(redmod_prefix_cache_same_device=(
+                    (prefix / "drive_c").stat().st_dev == cache.stat().st_dev),
+                    redmod_cache_writable=os.access(cache, os.W_OK))
+            except (OSError, TypeError, ValueError):
+                pass
             detail = f" {output}" if output else ""
             raise RuntimeError(f"REDmod deploy failed (exit {rc}).{detail}")
         log_fn("REDmod: deployment complete.")
