@@ -11853,7 +11853,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                                  pause=None, resume=None,
                                  auto_open: bool = True):
         """Update one application-owned download. UI thread only."""
-        if getattr(self, "_closing_for_shutdown", False) or not isValid(self):
+        if (getattr(self, "_closing_for_shutdown", False) or not isValid(self)
+                or not isValid(self._download_status)):
             return
         dls = self._active_downloads
         if total < 0:
@@ -19607,6 +19608,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
     def _on_toggle_enable_all(self):
         """Enable all / Disable all toggleable mods."""
+        if not self._modlist_view.isEnabled():
+            return
         m = self._modlist_model
         enable = not m.all_mods_enabled()
         m.set_all_enabled(enable)
@@ -19638,6 +19641,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._refresh_modlist_files()
 
     def _refresh_modlist_files(self, names=None):
+        if self._mod_removal_running or "install-group-finalize" in self._tool_locks:
+            self._notify(self.tr("Wait for the current operation to finish."), "warning")
+            return
         from Utils.mods.modlist import sync_modlist_with_mods_folder
         self._reassert_profile_paths()
         # Refresh doubles as the user's "reconcile my group now" button; must
@@ -20926,6 +20932,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 or getattr(self, "_sort_running", False)):
             self._notify(self.tr("Wait for the current operation to finish."), "warning")
             return
+        self._gs.reassert_active_profile()
         self._mod_removal_running = True
         self._set_tool_lock("mod-removal", self.tr("Mod removal"), True)
         self._modlist_view.setEnabled(False)
