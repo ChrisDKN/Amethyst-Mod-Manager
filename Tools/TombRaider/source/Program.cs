@@ -21,7 +21,7 @@ internal static class Program
 
     private sealed record Request(string Game, string Workspace, string Cache, string? Language, ModInput[] Mods);
     private sealed record ModInput(string Name, string Path);
-    private sealed record Claim(string Source, string Key);
+    private sealed record Claim(string Source, string Key, bool Conflict = false);
     private sealed record ModManifest(string Name, Claim[] Claims);
     private sealed class Progress : ITaskProgress
     {
@@ -46,6 +46,7 @@ internal static class Program
 
     public static int Main(string[] args)
     {
+        string? currentMod = null;
         using var cancellation = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; cancellation.Cancel(); };
         try
@@ -102,8 +103,9 @@ internal static class Program
                 foreach (var mod in request.Mods)
                 {
                     cancellation.Token.ThrowIfCancellationRequested();
+                    currentMod = mod.Name;
                     progress.Begin($"Inspecting resources for {mod.Name}...");
-                    using var package = new FolderModPackage(mod.Name, mod.Path, true, archives, fullCache);
+                    using var package = new FolderModPackage(mod.Name, mod.Path, true, archives, fullCache, collectDuplicateResources: true);
                     if (package.Variations.Count != 0)
                         throw new InvalidDataException($"Select a variation for {mod.Name} before inspection");
                     var claims = package.FileClaims()
@@ -115,9 +117,10 @@ internal static class Program
                                 ? fullCache.GetResourceLocales(key.Type, key.Id) ?? new[] { AllLocales }
                                 : new[] { key.Locale };
                             return locales.Append(key.Locale).Distinct().Select(locale =>
-                                new Claim(Path.GetRelativePath(mod.Path, pair.Path), $"resource/{(int)key.Type}/{key.Id}/{locale:x16}"));
+                                new Claim(Path.GetRelativePath(mod.Path, pair.Path), $"resource/{(int)key.Type}/{key.Id}/{locale:x16}", pair.Conflict));
                         })).Distinct().ToArray();
                     manifests.Add(new ModManifest(mod.Name, claims));
+                    currentMod = null;
                 }
                 Emit(new { kind = "result", mods = manifests });
             }
@@ -127,9 +130,11 @@ internal static class Program
                 foreach (var mod in request.Mods)
                 {
                     cancellation.Token.ThrowIfCancellationRequested();
+                    currentMod = mod.Name;
                     progress.Begin($"Preparing mod resources for {mod.Name}...");
                     if (installer.InstallFromFolder(mod.Name, mod.Path, progress, cancellation.Token) != null)
                         installed++;
+                    currentMod = null;
                 }
                 var flattened = archives.GetActiveFlattenedModArchiveIdentity();
                 if (flattened != null && installed > 0)
@@ -157,7 +162,7 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            Emit(new { kind = "error", message = ex.Message });
+            Emit(new { kind = "error", message = currentMod == null ? ex.Message : $"{currentMod}: {ex.Message}" });
             Console.Error.WriteLine(ex);
             return 1;
         }

@@ -25,19 +25,22 @@ namespace TrRebootTools.ModManager.Mod
         private readonly Dictionary<ArchiveFileKey, string> _files = new();
         private readonly Dictionary<ResourceKey, string> _physicalResources = new();
         private readonly Dictionary<ResourceKey, MemoryStream> _virtualResources = new();
+        private readonly Dictionary<ResourceKey, List<string>>? _duplicateResources;
 
         public FolderModPackage(string folderPath, bool checkForDuplicates, ArchiveSet archiveSet, ResourceUsageCache resourceUsageCache)
             : this(Path.GetFileName(folderPath), folderPath, checkForDuplicates, archiveSet, resourceUsageCache)
         {
         }
 
-        public FolderModPackage(string name, string folderPath, bool checkForDuplicates, ArchiveSet archiveSet, ResourceUsageCache resourceUsageCache)
+        public FolderModPackage(string name, string folderPath, bool checkForDuplicates, ArchiveSet archiveSet, ResourceUsageCache resourceUsageCache, bool collectDuplicateResources = false)
         {
             Name = name;
             _folderPath = folderPath;
             _checkForDuplicates = checkForDuplicates;
             _archiveSet = archiveSet;
             _resourceUsageCache = resourceUsageCache;
+            if (collectDuplicateResources)
+                _duplicateResources = new();
             foreach (ArchiveFileKey fileKey in archiveSet.Files)
             {
                 if (fileKey.Locale != 0xFFFFFFFFFFFFFFFF)
@@ -67,10 +70,19 @@ namespace TrRebootTools.ModManager.Mod
             return OpenResource(_physicalResources, _virtualResources, resourceKey, _archiveSet, _resourceUsageCache);
         }
 
-        public IEnumerable<(string Path, ResourceKey Key)> ResourceClaims()
+        public IEnumerable<(string Path, ResourceKey Key, bool Conflict)> ResourceClaims()
         {
             foreach (var pair in _physicalResources)
-                yield return (pair.Value, pair.Key);
+            {
+                if (_duplicateResources != null && _duplicateResources.TryGetValue(pair.Key, out var paths) &&
+                    paths.Any(path => path != pair.Value && !ResourcesAreIdentical(pair.Value, path)))
+                {
+                    foreach (string path in paths)
+                        yield return (path, pair.Key, true);
+                }
+                else
+                    yield return (pair.Value, pair.Key, false);
+            }
             foreach (var file in _files.Where(p => Path.GetExtension(p.Value) == ".wem"))
             {
                 if (!int.TryParse(Path.GetFileNameWithoutExtension(file.Value), out int soundId))
@@ -79,7 +91,7 @@ namespace TrRebootTools.ModManager.Mod
                 {
                     var key = new ResourceKey(ResourceType.SoundBank, 0, usage.BankResourceId, usage.BankResourceLocale);
                     if (usage.Type == WwiseSoundBankItemReferenceType.DataIndex && _virtualResources.ContainsKey(key))
-                        yield return (file.Value, key);
+                        yield return (file.Value, key, false);
                 }
             }
         }
@@ -92,7 +104,7 @@ namespace TrRebootTools.ModManager.Mod
 
         private void ScanFolder(string baseFolderPath, string folderPath)
         {
-            AddFilesAndResourcesFromFolder(baseFolderPath, folderPath, _files, _physicalResources, false, _checkForDuplicates, _gameFileLocales, _resourceUsageCache, _archiveSet.Game);
+            AddFilesAndResourcesFromFolder(baseFolderPath, folderPath, _files, _physicalResources, false, _checkForDuplicates, _gameFileLocales, _resourceUsageCache, _archiveSet.Game, _duplicateResources);
 
             foreach (string subFolderPath in Directory.EnumerateDirectories(folderPath))
             {
@@ -117,7 +129,8 @@ namespace TrRebootTools.ModManager.Mod
             bool checkForDuplicates,
             Dictionary<ulong, ulong?> gameFileLocales,
             ResourceUsageCache usageCache,
-            CdcGame game)
+            CdcGame game,
+            Dictionary<ResourceKey, List<string>>? duplicateResources = null)
         {
             if (!baseFolderPath.EndsWith(Path.DirectorySeparatorChar))
                 baseFolderPath += Path.DirectorySeparatorChar;
@@ -128,7 +141,13 @@ namespace TrRebootTools.ModManager.Mod
                 {
                     if (checkForDuplicates && resources.TryGetValue(resourceKey, out string? existingFilePath))
                     {
-                        if (!ResourcesAreIdentical(existingFilePath, filePath))
+                        if (duplicateResources != null)
+                        {
+                            if (!duplicateResources.TryGetValue(resourceKey, out var paths))
+                                duplicateResources[resourceKey] = paths = [existingFilePath];
+                            paths.Add(filePath);
+                        }
+                        else if (!ResourcesAreIdentical(existingFilePath, filePath))
                             throw new InvalidDataException($"The mod contains different replacements for the same resource:\r\n{existingFilePath.Substring(baseFolderPath.Length)}\r\n{filePath.Substring(baseFolderPath.Length)}");
                         if (StringComparer.Ordinal.Compare(existingFilePath, filePath) <= 0)
                             continue;
