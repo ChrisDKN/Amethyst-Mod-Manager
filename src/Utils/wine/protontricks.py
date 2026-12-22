@@ -25,7 +25,7 @@ from Utils.app_log import safe_log as _safe_log
 
 from Utils.environment.appimage import in_appimage, strip_appimage_vars
 from Utils.wine.diagnostics import (
-    dependency_failure, dependency_process, dependency_stage, dependency_steam_runner,
+    dependency_failure, dependency_process, dependency_process_context, dependency_stage, dependency_steam_runner,
     dependency_verification, report_dependency,
 )
 
@@ -715,6 +715,7 @@ def run_prefix_installer(
     install from looking dead in the log.
     """
     _log = _safe_log(log_fn)
+    dependency_process_context(cmd, env, proton_script)
     proc = subprocess.Popen(
         cmd, env=env, cwd=str(cwd), stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

@@ -3181,6 +3181,8 @@ def run_tool_logged(
     cmd = wrap_tool_command(game, cmd, env, log_fn=log_fn, label=label,
                             cwd=tool_cwd)
 
+    output = launch_report.capture_wizard_output(owner, cmd=cmd, env=env,
+                                                game=game, proton_script=proton_script)
     started = time.monotonic()
     try:
         proc = subprocess.Popen(
@@ -3200,7 +3202,7 @@ def run_tool_logged(
     except OSError as exc:
         log_fn(f"{label}: failed to launch - {exc}")
         launch_report.wizard_failure(owner, "proton", error=exc,
-                                     game=game, runner_build=proton_script.parent.name)
+                                     game=game, runner_build=proton_script.parent.name, output=output)
         raise
 
     # Registered for the whole blocking read below: this loop is exactly where
@@ -3210,7 +3212,6 @@ def run_tool_logged(
         proc, label, proton_script,
         env.get("STEAM_COMPAT_DATA_PATH") or env.get("WINEPREFIX"),
         owner=owner)
-    output = launch_report.capture_wizard_output(owner)
     try:
         # A patcher can run for an hour with no input; without this the Deck
         # autosuspends mid-build and Wine rarely survives the resume.
@@ -3329,6 +3330,10 @@ WINEPREFIX + Proton's bin on PATH, ``wine start.exe <exe>``), with only two
     log_fn(f"{label}: launching with plain Wine (winetricks-style): "
            f"{' '.join(cmd)}")
     cmd, env = game_process.prepare_spawn(cmd, env)
+    rep = launch_report.current()
+    output = (launch_report.capture_wizard_output(owner, cmd=cmd, env=env,
+                                                 game=game, proton_script=wine_bin)
+              if rep is None else None)
     try:
         proc = subprocess.Popen(
             cmd,
@@ -3346,9 +3351,9 @@ WINEPREFIX + Proton's bin on PATH, ``wine start.exe <exe>``), with only two
         log_fn(f"{label}: failed to launch - {exc}")
         launch_report.mark_failed(f"{label}: failed to launch - {exc}", step="spawn_process", error=exc)
         if launch_report.current() is None:
-            launch_report.wizard_failure(owner, "wine", error=exc, game=game, runner_build=script.parent.name)
+            launch_report.wizard_failure(owner, "wine", error=exc, game=game,
+                                         runner_build=script.parent.name, output=output)
         raise
-    rep = launch_report.current()
     started = time.monotonic()
     if rep is not None:
         rep.mark_spawned()
@@ -3357,7 +3362,6 @@ WINEPREFIX + Proton's bin on PATH, ``wine start.exe <exe>``), with only two
     # Same stranding risk as the Proton path - see the live-tool registry.
     token = _register_live_tool(proc, label, proton_script, compat_data,
                                 owner=owner)
-    output = launch_report.capture_wizard_output(owner) if rep is None else None
     try:
         with inhibit_sleep(f"{label} is running",
                            lambda m: log_fn(f"{label}: {m}")):

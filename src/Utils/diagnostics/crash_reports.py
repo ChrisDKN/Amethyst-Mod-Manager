@@ -72,17 +72,22 @@ _ERROR_CONTEXT = "amethyst_error"
 _DEPLOYMENT_CONTEXT = "amethyst_deployment"
 _GAME_FIELDS = ("game_name", "game_id", "game_source", "deploy_mode",
                 "deployment_state", "active_deploy_mode", "recovery_pending")
+_WINDOWS_PROCESS_FIELDS = ("runtime_route", "host_forwarded", "display_x11", "display_wayland",
+                           "dll_overrides", "runner_file_status", "prefix_status",
+                           "prefix_drive_c_status", "prefix_registry_status", "prefix_kernel32_status",
+                           "prefix_wow64_kernel32_status", "prefix_version", "prefix_matches_game",
+                           "output_reason")
 _CONTEXT_FIELDS = {
     _COLLECTION_CONTEXT: ("name", "game_name", "slug", "domain", "revision", "source", "mode",
                           "selected_mods", "required_folders", "missing_files", "missing_modlist_rows",
                           "case_mismatches", "missing_nexus_file_ids"),
     _LAUNCH_CONTEXT: (*_GAME_FIELDS, "target", "route", "failure_step",
                       "runner", "exit_status", "exit_after_ms", "error_code", "exception_type",
-                      "output"),
+                      "output", "prefix_mode", *_WINDOWS_PROCESS_FIELDS),
     _DEPENDENCY_CONTEXT: ("dependency", "version", "method", "source", "wizard",
                           "runner_type", "runner", "runner_version", "runner_source",
                           "verification", "exit_status",
-                          "timeout_seconds", "timed_out", "elapsed_ms", "output"),
+                          "timeout_seconds", "timed_out", "elapsed_ms", "output", *_WINDOWS_PROCESS_FIELDS),
     _WABBAJACK_CONTEXT: ("name", "version", "gallery_id", "mode"),
     _DEPLOYMENT_CONTEXT: _GAME_FIELDS,
 }
@@ -662,7 +667,7 @@ def _failure_key(tags, context, frames):
     archive_failure = (tags.get("operation") == "wabbajack_install"
                        and tags.get("stage") in {"acquire_archives", "archive_reconstruction"}
                        and context.get("cause_origin") is not None)
-    for key in ("operation", "component", "dependency", "method", "reason",
+    for key in ("operation", "component", "dependency", "method", "reason", "output_reason",
                 "stage", "step", "status", "plugin_id", "error"):
         if archive_failure and key in {"reason", "stage"}:
             continue
@@ -728,10 +733,12 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
         elif kind is Failure.WIZARD_LAUNCH and launch:
             context = _operation_context(_LAUNCH_CONTEXT, launch)
             event["contexts"] = {_LAUNCH_CONTEXT: context}
+            if _CODE.fullmatch(context.get("output_reason", "")):
+                tags["output_reason"] = context["output_reason"]
         elif kind is Failure.WINDOWS_DEPENDENCY_INSTALL and dependency:
             context = _operation_context(_DEPENDENCY_CONTEXT, dependency)
             event["contexts"] = {_DEPENDENCY_CONTEXT: context}
-            for key in ("dependency", "method"):
+            for key in ("dependency", "method", "output_reason"):
                 if _CODE.fullmatch(context.get(key, "")):
                     tags[key] = context[key]
         elif kind is Failure.WABBAJACK_INSTALL and wabbajack:

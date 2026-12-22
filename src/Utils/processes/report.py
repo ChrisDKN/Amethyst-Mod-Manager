@@ -25,7 +25,7 @@ from os import SEEK_END
 from pathlib import Path
 from typing import Callable, Optional
 
-from Utils.diagnostics.report_logs import automatic_warning_lines
+from Utils.diagnostics.report_logs import automatic_warning_lines, process_failure_codes, process_failure_kind
 
 # A non-zero exit this soon after spawning means the launch never got off the
 # ground. Later exits are the user quitting (or a mid-session crash), which is
@@ -34,6 +34,57 @@ EARLY_EXIT_SECONDS = 30.0
 _PROTON_BUILD = re.compile(
     r"(?i)(?:GE-Proton|Proton(?:-GE)?)[- ]?\d[0-9.-]*(?:-[ab])?|Proton (?:- )?(?:Experimental|Hotfix)")
 _local = threading.local()
+
+
+def windows_process_context(cmd, env, *, game=None, proton_script=None):
+    from Utils.diagnostics.crash_reports import _path_status
+
+    program_names = {Path(part).name for part in map(str, cmd) if not part.startswith("-")}
+    route = "direct"
+    if env.get("_AMM_BOTTLES_PREFIX") or "com.usebottles.bottles" in cmd:
+        route = "bottles"
+    elif "com.valvesoftware.Steam" in cmd:
+        route = "steam_flatpak"
+    elif "umu-run" in program_names:
+        route = "umu"
+    elif "_v2-entry-point" in program_names or "pressure-vessel-wrap" in program_names:
+        route = "steam_runtime"
+    facts = {"runtime_route": route, "host_forwarded": int("flatpak-spawn" in program_names),
+             "display_x11": int(bool(env.get("DISPLAY"))),
+             "display_wayland": int(bool(env.get("WAYLAND_DISPLAY"))),
+             "dll_overrides": int(bool(env.get("WINEDLLOVERRIDES")))}
+    compat = env.get("STEAM_COMPAT_DATA_PATH")
+    wine = env.get("WINEPREFIX")
+    if proton_script is not None:
+        facts["runner_file_status"] = _path_status(proton_script)
+    if wine and (route in {"umu", "bottles"} or not compat):
+        prefix = Path(wine)
+        if not (prefix / "drive_c").is_dir() and (prefix / "pfx").is_dir():
+            prefix = prefix / "pfx"
+    elif compat:
+        prefix = Path(compat) / "pfx"
+    else:
+        return facts
+    facts["prefix_status"] = _path_status(prefix)
+    facts["prefix_drive_c_status"] = _path_status(prefix / "drive_c")
+    facts["prefix_registry_status"] = _path_status(prefix / "system.reg")
+    facts["prefix_kernel32_status"] = _path_status(prefix / "drive_c/windows/system32/kernel32.dll")
+    facts["prefix_wow64_kernel32_status"] = _path_status(prefix / "drive_c/windows/syswow64/kernel32.dll")
+    if compat:
+        try:
+            with (Path(compat) / "version").open("r", encoding="ascii", errors="replace") as stream:
+                version = stream.readline(64).strip()
+            if re.fullmatch(r"(?:GE-Proton)?\d[0-9.-]{0,36}", version):
+                facts["prefix_version"] = version
+        except OSError:
+            pass
+    try:
+        configured = game.get_prefix_path() if game is not None else None
+        if configured is not None:
+            facts["prefix_matches_game"] = int(prefix.resolve() == Path(configured).resolve())
+    except (OSError, RuntimeError, AttributeError):
+        pass
+    return facts
 
 
 class LaunchReport:
@@ -277,12 +328,19 @@ def mark_exit(rep: Optional[LaunchReport], started: float, rc: int,
 class WizardOutput:
     def __init__(self):
         self.lines: deque[str] = deque(maxlen=12)
+        self.first_lines: list[str] = []
+        self.codes = set()
+        self.context = {}
         self.has_output = False
 
     def add(self, text: str) -> None:
         if text.strip():
             self.has_output = True
-            self.lines.extend(automatic_warning_lines(text, process_output=True))
+            self.codes.update(process_failure_codes(text))
+            for line in automatic_warning_lines(text, process_output=True):
+                if len(self.first_lines) < 6:
+                    self.first_lines.append(line)
+                self.lines.append(line)
 
     def read_tail(self, path: Path) -> None:
         try:
@@ -299,12 +357,22 @@ class WizardOutput:
             pass
 
 
-def capture_wizard_output(owner) -> WizardOutput | None:
+def capture_wizard_output(owner, *, cmd=None, env=None, game=None,
+                          proton_script=None) -> WizardOutput | None:
     if owner is None:
         return None
     from Utils.diagnostics.crash_reports import failure_reporting_enabled
 
-    return WizardOutput() if failure_reporting_enabled() else None
+    if not failure_reporting_enabled():
+        return None
+    output = WizardOutput()
+    if cmd is not None and env is not None:
+        try:
+            output.context = windows_process_context(cmd, env, game=game or getattr(owner, "_game", None),
+                                                     proton_script=proton_script)
+        except Exception:
+            pass
+    return output
 
 
 def wizard_failure(owner, runner: str, *, started: float | None = None, finished: float | None = None,
@@ -330,6 +398,12 @@ def wizard_failure(owner, runner: str, *, started: float | None = None, finished
         if game is None:
             game = getattr(owner, "_game", None)
         launch = {"route": runner, "failure_step": step, "exit_status": status}
+        if (prefix_mode := getattr(owner, "_prefix_mode", "")) in {"isolated", "shared", "game"}:
+            launch["prefix_mode"] = prefix_mode
+        if output is not None:
+            launch.update(output.context)
+            if output_reason := process_failure_kind(output.codes):
+                launch["output_reason"] = output_reason
         notes = [f"Wizard: {component}", f"Launch route: {runner}", f"Failure step: {step}"]
         if _PROTON_BUILD.fullmatch(runner_build):
             launch["runner"] = runner_build
@@ -344,7 +418,7 @@ def wizard_failure(owner, runner: str, *, started: float | None = None, finished
         if output is not None and output.lines:
             launch["output"] = "warnings_attached"
             notes.append("Captured process warnings and errors:")
-            notes.extend(output.lines)
+            notes.extend(dict.fromkeys((*output.first_lines, *output.lines)))
         elif output is not None and output.has_output:
             launch["output"] = "no_warning_lines"
             notes.append("The process produced output without recognized diagnostic lines.")
