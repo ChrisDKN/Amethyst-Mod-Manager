@@ -12,6 +12,7 @@ namespace TrRebootTools.Shared.Cdc
         private const int Version = 9;
 
         private readonly ResourceUsageCache? _baseCache;
+        private readonly ResourceNameMemo? _resourceNames;
         private Dictionary<ResourceKey, Dictionary<ArchiveFileKey, int>> _resourceUsages = new();
         private readonly Dictionary<(ResourceType, int), List<ulong>> _resourceLocales = new();
         private readonly Dictionary<string, ResourceKey> _resourceKeysByOriginalFilePath = new();
@@ -21,9 +22,39 @@ namespace TrRebootTools.Shared.Cdc
         {
         }
 
-        public ResourceUsageCache(ResourceUsageCache baseCache)
+        public ResourceUsageCache(ResourceUsageCache baseCache, ResourceNameMemo? resourceNames = null)
         {
             _baseCache = baseCache;
+            _resourceNames = resourceNames;
+        }
+
+        public sealed class ResourceNameMemo
+        {
+            private readonly Dictionary<(string Archive, ResourceType Type, ResourceDescriptor Blob, uint? RefSize, uint BodySize), string?> _names = new();
+
+            public string? Read(ArchiveSet archiveSet, ResourceCollection collection, ResourceDescriptor resource)
+            {
+                bool supportedType = archiveSet.Game switch
+                {
+                    CdcGame.Rise => resource.Type is ResourceType.Material or ResourceType.Model or ResourceType.SoundBank or ResourceType.Texture,
+                    CdcGame.Tr2013 => resource.Type == ResourceType.SoundBank,
+                    _ => false,
+                };
+                if (!supportedType)
+                    return ResourceNaming.ReadOriginalFilePath(archiveSet, collection, resource);
+
+                Archive? archive = archiveSet.GetArchive(resource.ArchiveId, resource.ArchiveSubId);
+                if (archive == null)
+                    return ResourceNaming.ReadOriginalFilePath(archiveSet, collection, resource);
+
+                var key = (archive.BaseFilePath, resource.Type, resource, resource.RefDefinitionsSize, resource.BodySize);
+                if (!_names.TryGetValue(key, out string? path))
+                {
+                    path = ResourceNaming.ReadOriginalFilePath(archiveSet, collection, resource);
+                    _names[key] = path;
+                }
+                return path;
+            }
         }
 
         public void AddArchiveSet(ArchiveSet archiveSet, ITaskProgress? progress, CancellationToken cancellationToken)
@@ -96,7 +127,9 @@ namespace TrRebootTools.Shared.Cdc
             ResourceDescriptor resource = collection.Resources[resourceIdx];
             if (!_resourceUsages.ContainsKey(resource))
             {
-                string? originalFilePath = ResourceNaming.ReadOriginalFilePath(archiveSet, collection, resource);
+                string? originalFilePath = _resourceNames != null
+                    ? _resourceNames.Read(archiveSet, collection, resource)
+                    : ResourceNaming.ReadOriginalFilePath(archiveSet, collection, resource);
                 if (originalFilePath != null)
                     _resourceKeysByOriginalFilePath[originalFilePath] = resource;
             }

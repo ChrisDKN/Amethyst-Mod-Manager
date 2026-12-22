@@ -25,21 +25,69 @@ internal static class Program
     private sealed record ModManifest(string Name, Claim[] Claims);
     private sealed class Progress : ITaskProgress
     {
+        private const int StagesPerMod = 6;
         private double _previous;
+        private int _modCount;
+        private int _itemCount;
+        private int _completedItems;
+        private int _stageIndex = -1;
+        private int _modNumber;
+        private double _overall;
+
+        public void BeginBatch(int modCount, bool flatten)
+        {
+            _modCount = modCount;
+            _itemCount = modCount + (flatten ? 1 : 0);
+        }
+
+        public void BeginItem()
+        {
+            _stageIndex = -1;
+            _modNumber = _completedItems < _modCount ? _completedItems + 1 : 0;
+        }
+
+        public void CompleteItem()
+        {
+            _completedItems++;
+            _stageIndex = -1;
+            EmitProgress(0);
+        }
+
+        public void CompleteBatch()
+        {
+            _completedItems = _itemCount;
+            _stageIndex = -1;
+            EmitProgress(0);
+        }
+
         public void Begin(string statusText)
         {
             _previous = 0;
-            Emit(new { kind = "progress", message = statusText, progress = 0.0 });
+            if (_itemCount > 0)
+                _stageIndex++;
+            EmitProgress(0, statusText);
         }
         public void Report(float progress)
         {
             if (progress - _previous >= 0.02)
             {
                 _previous = progress;
-                Emit(new { kind = "progress", progress });
+                EmitProgress(progress);
             }
         }
-        public void End() => Emit(new { kind = "progress", progress = 1.0 });
+        public void End() => EmitProgress(1);
+
+        private void EmitProgress(double value, string? message = null)
+        {
+            double? overall = null;
+            if (_itemCount > 0)
+            {
+                double fraction = _stageIndex < 0 ? 0 : Math.Clamp((_stageIndex + value) / StagesPerMod, 0, 1);
+                _overall = Math.Max(_overall, Math.Min(1, (_completedItems + fraction) / _itemCount));
+                overall = _overall;
+            }
+            Emit(new { kind = "progress", message, progress = value, overall_progress = overall, mod_number = _modNumber, total_mods = _modCount });
+        }
     }
 
     private static void Emit(object value) => Console.WriteLine(JsonSerializer.Serialize(value, JsonOptions));
@@ -94,7 +142,7 @@ internal static class Program
             }
             progress.Begin("Opening game and mod archives...");
             using var archives = ArchiveSet.Open(request.Workspace, true, true, game);
-            var installer = new ModInstaller(archives, cache);
+            var installer = new ModInstaller(archives, cache, appendOnlyBuild: args[0] == "build");
             if (args[0] == "inspect")
             {
                 progress.Begin("Resolving resource usage including installed archives...");
@@ -127,18 +175,22 @@ internal static class Program
             else
             {
                 int installed = 0;
+                progress.BeginBatch(request.Mods.Length, archives.GetActiveFlattenedModArchiveIdentity() != null);
                 foreach (var mod in request.Mods)
                 {
                     cancellation.Token.ThrowIfCancellationRequested();
                     currentMod = mod.Name;
+                    progress.BeginItem();
                     progress.Begin($"Preparing mod resources for {mod.Name}...");
                     if (installer.InstallFromFolder(mod.Name, mod.Path, progress, cancellation.Token) != null)
                         installed++;
+                    progress.CompleteItem();
                     currentMod = null;
                 }
                 var flattened = archives.GetActiveFlattenedModArchiveIdentity();
                 if (flattened != null && installed > 0)
                 {
+                    progress.BeginItem();
                     progress.Begin("Preparing flattened mod archive...");
                     installer.UpdateFlatModArchive(progress, cancellation.Token);
                     archives.CloseStreams();
@@ -154,8 +206,10 @@ internal static class Program
                         if (int.TryParse(number, out int index) && index >= parts)
                             File.Delete(part);
                     }
+                    progress.CompleteItem();
                 }
                 archives.CloseStreams();
+                progress.CompleteBatch();
                 Emit(new { kind = "result", installed });
             }
             return 0;

@@ -211,12 +211,13 @@ namespace TrRebootTools.Shared.Cdc
 
         protected abstract bool RequiresSpecMaskFiles { get; }
 
-        public void Add(Archive archive, ResourceUsageCache gameResourceUsageCache, ITaskProgress? progress, CancellationToken cancellationToken)
+        public void Add(Archive archive, ResourceUsageCache gameResourceUsageCache, ITaskProgress? progress, CancellationToken cancellationToken,
+                        ResourceUsageCache.ResourceNameMemo? resourceNames = null)
         {
             lock (_lock)
             {
                 _archives.Add((archive.Id, archive.SubId), archive);
-                UpdateResourceDescriptors(gameResourceUsageCache, progress, cancellationToken);
+                UpdateResourceDescriptors(gameResourceUsageCache, progress, cancellationToken, resourceNames);
             }
         }
 
@@ -313,7 +314,8 @@ namespace TrRebootTools.Shared.Cdc
             }
         }
 
-        private void UpdateResourceDescriptors(ResourceUsageCache gameResourceUsageCache, ITaskProgress? progress, CancellationToken cancellationToken)
+        private void UpdateResourceDescriptors(ResourceUsageCache gameResourceUsageCache, ITaskProgress? progress, CancellationToken cancellationToken,
+                                               ResourceUsageCache.ResourceNameMemo? resourceNames = null)
         {
             List<Archive> sortedArchives = GetSortedArchives();
             int firstModArchiveIdx = sortedArchives.IndexOf(a => a.ModName != null);
@@ -335,7 +337,7 @@ namespace TrRebootTools.Shared.Cdc
                 numTotalFiles += archive.Files.Count;
             }
 
-            ResourceUsageCache resourceUsageCache = new(gameResourceUsageCache);
+            ResourceUsageCache resourceUsageCache = new(gameResourceUsageCache, resourceNames);
 
             int numUpdatedFiles = 0;
             HashSet<int> archiveIds = sortedArchives.Select(a => a.Id).ToHashSet();

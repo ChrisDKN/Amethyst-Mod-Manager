@@ -19,22 +19,35 @@ namespace TrRebootTools.ModManager.Mod
 
         private readonly ArchiveSet _archiveSet;
         private readonly ResourceUsageCache _gameResourceUsageCache;
+        private readonly ResourceUsageCache.ResourceNameMemo? _resourceNames;
+        private ResourceUsageCache? _unchangedResourceUsageCache;
+        private bool _archiveReferencesUpdated;
 
-        public ModInstaller(ArchiveSet archiveSet, ResourceUsageCache gameResourceUsageCache)
+        public ModInstaller(ArchiveSet archiveSet, ResourceUsageCache gameResourceUsageCache, bool appendOnlyBuild = false)
         {
             _archiveSet = archiveSet;
             _gameResourceUsageCache = gameResourceUsageCache;
+            if (appendOnlyBuild)
+                _resourceNames = new();
         }
 
         public InstalledMod? InstallFromFolder(string modName, string folderPath, ITaskProgress progress, CancellationToken cancellationToken)
         {
-            ResourceUsageCache resourceUsageCache = GetFullResourceUsageCache();
+            ResourceUsageCache resourceUsageCache = _unchangedResourceUsageCache ?? GetFullResourceUsageCache();
+            _unchangedResourceUsageCache = null;
             using ModPackage package = new FolderModPackage(modName, folderPath, true, _archiveSet, resourceUsageCache);
             if (package.Variations.Count > 0)
                 throw new InvalidDataException("Select a mod variation before deployment");
-            if (!package.Resources.Any() && !package.Files.Any())
+            bool hasResources = package.Resources.Any();
+            if (!hasResources && !package.Files.Any())
                 return null;
-            return Install(package, null, false, progress, cancellationToken, resourceUsageCache);
+            bool unchangedCollections = _resourceNames != null && _archiveReferencesUpdated && !hasResources &&
+                package.Files.All(file => !(CdcHash.Lookup(file.NameHash, _archiveSet.Game)?.EndsWith(".drm") ?? false));
+            InstalledMod installed = Install(package, null, false, progress, cancellationToken, resourceUsageCache);
+            _archiveReferencesUpdated = true;
+            if (unchangedCollections)
+                _unchangedResourceUsageCache = resourceUsageCache;
+            return installed;
         }
 
         public void ReinstallAll(ITaskProgress progress, CancellationToken cancellationToken)
@@ -193,7 +206,7 @@ namespace TrRebootTools.ModManager.Mod
                 {
                     archive.CloseStreams();
                     if (!flattened)
-                        archiveSet.Add(archive, _gameResourceUsageCache, progress, cancellationToken);
+                        archiveSet.Add(archive, _gameResourceUsageCache, progress, cancellationToken, _resourceNames);
                 }
                 return new InstalledMod(archives.Values.First().Id, modName, true);
             }
@@ -221,7 +234,7 @@ namespace TrRebootTools.ModManager.Mod
 
         public ResourceUsageCache GetFullResourceUsageCache()
         {
-            ResourceUsageCache fullResourceUsageCache = new ResourceUsageCache(_gameResourceUsageCache);
+            ResourceUsageCache fullResourceUsageCache = new ResourceUsageCache(_gameResourceUsageCache, _resourceNames);
             using (ArchiveSet modArchiveSet = ArchiveSet.Open(_archiveSet.FolderPath, false, true, _archiveSet.Game))
             {
                 fullResourceUsageCache.AddArchiveSet(modArchiveSet, null, CancellationToken.None);
