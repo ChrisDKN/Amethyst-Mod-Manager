@@ -42,7 +42,7 @@ class ModLoaderInstallerView(WizardViewBase):
     PICK_TITLE: str = QT_TRANSLATE_NOOP(
         "ModLoaderInstallerView", "Select the archive")
 
-    _extract_status_sig2 = Signal(str, str)
+    _extract_status_sig2 = Signal(str, object)
     _extract_next_sig = Signal()
 
     def __init__(self, game: "BaseGame", log_fn=None, on_close=None, ctx=None,

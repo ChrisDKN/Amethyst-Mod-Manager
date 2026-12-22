@@ -54,9 +54,9 @@ _PG_DOWNLOAD, _PG_LOCATE, _PG_EXTRACT, _PG_DEPLOY, _PG_PROTON, _PG_RUN = range(6
 class XEditView(QWidget):
     """Install (if needed), deploy and run an xEdit build for a Bethesda game."""
 
-    _locate_status_sig = Signal(str, str)
-    _extract_status_sig = Signal(str, str)
-    _run_status_sig = Signal(str, str)
+    _locate_status_sig = Signal(str, object)
+    _extract_status_sig = Signal(str, object)
+    _run_status_sig = Signal(str, object)
     _picked_sig = Signal(object)          # portal picker → UI thread
     _extract_done_sig = Signal(bool)
     _run_started_sig = Signal()           # xEdit launched → lock close
@@ -64,7 +64,7 @@ class XEditView(QWidget):
     _run_error_sig = Signal()             # launch/run failed → unlock close
     _qac_all_started_sig = Signal()       # QAC-All loop began → lock close + mark ran
     _qac_all_aborted_sig = Signal()       # QAC-All bailed pre-launch → re-offer chooser
-    _auto_dl_status_sig = Signal(str, str)   # auto-fetch → download-page status
+    _auto_dl_status_sig = Signal(str, object)   # auto-fetch → download-page status
     _auto_dl_gate_sig = Signal(bool)         # auto-fetch → manual Next enable
     _auto_dl_archive_sig = Signal(object)    # auto-fetch → finished archive
 

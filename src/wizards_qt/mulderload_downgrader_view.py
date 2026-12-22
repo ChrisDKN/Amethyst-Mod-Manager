@@ -104,7 +104,7 @@ def _cleanup_captured_exes(root_folder: Path, exe_names: "list[str]", log) -> No
 class MulderLoadDowngraderView(WizardViewBase):
     """Fetch the newest available downgrader and run it via Proton."""
 
-    _download_status_sig = Signal(str, str)
+    _download_status_sig = Signal(str, object)
     _download_done_sig = Signal(bool)
     _run_ended_sig = Signal()             # tool exited (any outcome) → unlock
 

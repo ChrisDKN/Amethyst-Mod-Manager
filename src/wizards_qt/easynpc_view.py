@@ -20,7 +20,7 @@ from wizards_qt._view_base import WizardViewBase
 
 
 class EasyNpcView(WizardViewBase):
-    _deps_status_sig = Signal(str, str)
+    _deps_status_sig = Signal(str, object)
     _deps_done_sig = Signal(bool)
     _tool_closed_sig = Signal(bool, str)
 

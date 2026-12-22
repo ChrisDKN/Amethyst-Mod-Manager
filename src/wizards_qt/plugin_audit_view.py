@@ -34,7 +34,7 @@ _PG_SCAN, _PG_RESULTS, _PG_CLEANUP = range(3)
 class PluginAuditView(WizardViewBase):
     """Audit the load order for plugins that can be safely disabled."""
 
-    _scan_status_sig = Signal(str, str)
+    _scan_status_sig = Signal(str, object)
     _scan_progress_sig = Signal(float)
     _scan_done_sig = Signal(object)       # entries dict or None
     _cleanup_done_sig = Signal(int, int)  # (found, deleted)

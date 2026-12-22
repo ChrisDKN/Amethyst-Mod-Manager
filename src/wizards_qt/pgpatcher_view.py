@@ -38,14 +38,14 @@ _PG_DOWNLOAD, _PG_PROTON, _PG_DEPS, _PG_CONFIG, _PG_DEPLOY, _PG_RUN = range(6)
 class PGPatcherView(WizardViewBase):
     """Set up and run PGPatcher for Skyrim SE or VR."""
 
-    _dl_status_sig = Signal(str, str)
+    _dl_status_sig = Signal(str, object)
     _dl_done_sig = Signal(bool)
-    _d3d_status_sig = Signal(str, str)
-    _net8_status_sig = Signal(str, str)
+    _d3d_status_sig = Signal(str, object)
+    _net8_status_sig = Signal(str, object)
     _deps_done_sig = Signal(bool)
-    _config_status_sig = Signal(str, str)
+    _config_status_sig = Signal(str, object)
     _config_done_sig = Signal(bool)
-    _deploy_status_sig = Signal(str, str)
+    _deploy_status_sig = Signal(str, object)
     _goto_run_sig = Signal()
 
     def __init__(self, game: "BaseGame", log_fn=None, on_close=None, ctx=None,

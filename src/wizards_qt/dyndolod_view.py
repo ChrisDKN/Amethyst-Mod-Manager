@@ -33,12 +33,12 @@ _PG_DL_MANUAL, _PG_DL_AUTO, _PG_LOCATE, _PG_EXTRACT, _PG_DEPLOY, _PG_PROTON, _PG
 class DynDOLODView(QWidget):
     """Install (if needed), deploy and run TexGen / DynDOLOD / xLODGen."""
 
-    _dl_status_sig = Signal(str, str)
+    _dl_status_sig = Signal(str, object)
     _dl_progress_sig = Signal(int)        # percent 0-100
     _dl_done_sig = Signal(bool)
-    _locate_status_sig = Signal(str, str)
-    _extract_status_sig = Signal(str, str)
-    _run_status_sig = Signal(str, str)
+    _locate_status_sig = Signal(str, object)
+    _extract_status_sig = Signal(str, object)
+    _run_status_sig = Signal(str, object)
     _output_path_sig = Signal(str)
     _picked_sig = Signal(object)          # portal picker → UI thread
     _extract_done_sig = Signal(bool)

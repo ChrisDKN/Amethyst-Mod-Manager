@@ -41,7 +41,7 @@ def _ck_isolated_prefix_dir(proton_name: str):
 class CreationKitView(WizardViewBase):
     """Set up and run the Creation Kit (+ CKPE) for Skyrim SE."""
 
-    _ckpe_status_sig = Signal(str, str)
+    _ckpe_status_sig = Signal(str, object)
     _ckpe_done_sig = Signal(bool)
 
     def __init__(self, game: "BaseGame", log_fn=None, on_close=None, ctx=None,

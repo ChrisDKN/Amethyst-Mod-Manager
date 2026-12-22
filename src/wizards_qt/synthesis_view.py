@@ -33,12 +33,12 @@ _AMBER = "#e0a06c"
 class SynthesisView(WizardViewBase):
     """Install + run Mutagen Synthesis in its own prefix."""
 
-    _dl_status_sig = Signal(str, str)
+    _dl_status_sig = Signal(str, object)
     _dl_progress_sig = Signal(int)
     _dl_done_sig = Signal()                # download OK → go to proton step
     _download_failed_sig = Signal()
     _setup_log_sig = Signal(str)
-    _setup_status_sig = Signal(str, str)
+    _setup_status_sig = Signal(str, object)
     _setup_done_sig = Signal(bool)
     _launch_done_sig = Signal()            # re-enable Launch button
     _custom_proton_picked_sig = Signal(object)

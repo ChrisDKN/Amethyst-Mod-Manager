@@ -20,7 +20,7 @@ _INSTALL, _DEPLOY, _PROTON, _RUN = range(4)
 
 
 class AutoSeasonsView(WizardViewBase):
-    _install_status_sig = Signal(str, str)
+    _install_status_sig = Signal(str, object)
     _install_done_sig = Signal(bool)
     _process_done_sig = Signal()
 

@@ -47,9 +47,9 @@ _PG_INTRO, _PG_FETCH, _PG_WAIT, _PG_ESM, _PG_BSA, _PG_4GB, _PG_DONE = range(7)
 class CuratedProfileView(WizardViewBase):
     """Guided install of a prebuilt .amethyst profile from the Resources branch."""
 
-    _fetch_status_sig = Signal(str, str)
+    _fetch_status_sig = Signal(str, object)
     _fetch_done_sig = Signal(object)      # Path | None
-    _gb_status_sig = Signal(str, str)
+    _gb_status_sig = Signal(str, object)
     _gb_done_sig = Signal()
     _esm_prep_done_sig = Signal()
     _premium_sig = Signal(bool)

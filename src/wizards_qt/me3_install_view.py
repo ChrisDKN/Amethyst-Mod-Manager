@@ -54,7 +54,7 @@ class Me3InstallView(WizardViewBase):
     """Detect, install and verify the me3 loader."""
 
     _log_sig = Signal(str)
-    _status_sig = Signal(str, str)
+    _status_sig = Signal(str, object)
     _busy_sig = Signal(bool)
     _progress_sig = Signal(int)
     _refresh_sig = Signal()

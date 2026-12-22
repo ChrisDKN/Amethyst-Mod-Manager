@@ -35,7 +35,7 @@ _MERGER_DIR = "ScriptMerger"
 class ScriptMergerView(WizardViewBase):
     """Deploy mods and run WitcherScriptMerger."""
 
-    _net8_status_sig = Signal(str, str)
+    _net8_status_sig = Signal(str, object)
     _net8_done_sig = Signal(bool)
     _run_ended_sig = Signal(bool)
     _capture_done_sig = Signal(bool)

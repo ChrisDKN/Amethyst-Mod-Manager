@@ -25,10 +25,10 @@ _PG_DOWNLOAD, _PG_INSTALL = range(2)
 class SmapiView(WizardViewBase):
     """Download + install SMAPI."""
 
-    _dl_status_sig = Signal(str, str)
+    _dl_status_sig = Signal(str, object)
     _dl_progress_sig = Signal(int)          # 0-100, or -1 for indeterminate
     _dl_next_sig = Signal()
-    _install_status_sig = Signal(str, str)
+    _install_status_sig = Signal(str, object)
     _install_done_sig = Signal(bool)
 
     def __init__(self, game: "BaseGame", log_fn=None, on_close=None, ctx=None,

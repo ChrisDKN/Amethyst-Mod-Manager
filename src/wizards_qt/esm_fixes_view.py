@@ -36,9 +36,9 @@ class ESMFixesView(WizardViewBase):
     """Patch vanilla masters via the native Linux MPI installer."""
 
     _paths_picked_sig = Signal(str, object)   # (attr, path)
-    _detect_status_sig = Signal(str, str)
+    _detect_status_sig = Signal(str, object)
     _mpi_ready_sig = Signal(object)           # Path | None
-    _run_status_sig2 = Signal(str, str)
+    _run_status_sig2 = Signal(str, object)
     _run_log_sig = Signal(str)
     _run_done_sig = Signal()
     _auto_kick_sig = Signal()

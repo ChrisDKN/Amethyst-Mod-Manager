@@ -41,7 +41,7 @@ class TTWView(WizardViewBase):
     """Install Tale of Two Wastelands via the native Linux MPI installer."""
 
     _paths_picked_sig = Signal(str, object)   # (attr, path)
-    _run_status_sig2 = Signal(str, str)
+    _run_status_sig2 = Signal(str, object)
     _run_log_sig = Signal(str)
     _run_done_sig = Signal()
 

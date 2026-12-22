@@ -15,7 +15,7 @@ _INSTALL, _PROTON, _RUN = range(3)
 
 
 class SnowFixerView(WizardViewBase):
-    _install_status_sig = Signal(str, str)
+    _install_status_sig = Signal(str, object)
     _install_done_sig = Signal(bool)
     _process_done_sig = Signal()
 

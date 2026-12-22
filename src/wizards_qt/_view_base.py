@@ -150,14 +150,14 @@ class WizardViewBase(QWidget):
 
     # Generic worker→UI signals shared by the common pages. Subclasses add
     # their own as needed; connect everything through self._guard().
-    _locate_status_sig = Signal(str, str)
-    _extract_status_sig = Signal(str, str)
-    _run_status_sig = Signal(str, str)
+    _locate_status_sig = Signal(str, object)
+    _extract_status_sig = Signal(str, object)
+    _run_status_sig = Signal(str, object)
     _picked_sig = Signal(object)          # portal picker → UI thread
     _extract_done_sig = Signal(bool)
     _run_started_sig = Signal()           # tool launched → enable Done
     _run_finished_sig = Signal()          # worker chain complete → close
-    _auto_dl_status_sig = Signal(str, str)   # auto-fetch → download-page status
+    _auto_dl_status_sig = Signal(str, object)   # auto-fetch → download-page status
     _auto_dl_gate_sig = Signal(bool)         # auto-fetch → manual Next enable
     _auto_dl_archive_sig = Signal(object)    # auto-fetch → finished archive
 

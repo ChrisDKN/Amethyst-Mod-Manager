@@ -23,7 +23,7 @@ class MSCLoaderView(ModLoaderInstallerView):
     INSTALLER_EXE = "MSCLInstaller.exe"
     PICK_TITLE = QT_TRANSLATE_NOOP("MSCLoaderView", "Select the MSCLoader archive")
 
-    _mscfolder_status_sig = Signal(str, str)
+    _mscfolder_status_sig = Signal(str, object)
     _mscfolder_next_sig = Signal()
 
     def __init__(self, game, log_fn=None, on_close=None, ctx=None, **_extra):
