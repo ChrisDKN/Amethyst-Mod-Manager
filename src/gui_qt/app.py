@@ -390,7 +390,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
     # Collection update: staging meta.ini scan (worker) → apply (UI).
     _col_update_scan_done = Signal(object)
     # Install-a-Nexus-mod-by-id flow (used by Missing Requirements) → UI thread.
-    _qu_resolved = Signal(object, object)         # (queue list, skipped list)
+    _qu_resolved = Signal(object, object, object, bool)
     _qu_downloaded = Signal(object, object)       # (dl_items list, failed list)
     _qu_dl_progress = Signal("qlonglong", "qlonglong")  # aggregate (cur_bytes, total_bytes; 64-bit: >2GB)
     _reinstall_nexus_checked = Signal(object, bool, bool)
@@ -10113,24 +10113,30 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 else:
                     skipped.append((nm, payload))
                     log(f"{nm} - {payload}, skipped.")
-            self._qu_resolved.emit(queue, skipped)
+            is_premium = False
+            if queue:
+                try:
+                    is_premium = bool(api.validate().is_premium)
+                except Exception:
+                    pass
+            from gui_qt.runtime.safe_emit import safe_emit
+            safe_emit(self._qu_resolved, queue, skipped, api, is_premium)
 
         threading.Thread(target=_resolve_worker, daemon=True,
                          name="quick-update-resolve").start()
 
-    def _on_qu_resolved(self, queue, skipped):
+    def _on_qu_resolved(self, queue, skipped, api, is_premium):
         """UI thread: resolve finished. Nothing to update → summarise. Otherwise
         gate on premium and download every resolved file in parallel."""
         if not queue:
             self._qu_finish(0, [], skipped)
             return
-        api = self._ensure_nexus_api()
+        if (api is not self._nexus_api or self._repository_qu_origin
+                != (self._gs.game_name, str(self._gs.profile_dir() or ""))):
+            self._qu_finish(0, [(it[0], "Game, profile or Nexus account changed")
+                                for it in queue], skipped)
+            return
         game = self._gs.game
-        is_premium = False
-        try:
-            is_premium = bool(api.validate().is_premium)
-        except Exception:
-            pass
         if not is_premium:
             self._append_log("[nexus] Premium required for Quick Update direct "
                              "downloads.")
