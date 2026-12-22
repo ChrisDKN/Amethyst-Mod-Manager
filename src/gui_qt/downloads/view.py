@@ -212,6 +212,8 @@ class DownloadsView(QWidget):
         self._cache_geometry_timer.start(0)
 
     def _position_cache_selector(self):
+        if not isValid(self._tree) or not isValid(self._cache_combo):
+            return
         row = self._cache_header_row
         if row is None or not self._cache_combo.count():
             self._cache_combo.hide()
@@ -280,6 +282,8 @@ class DownloadsView(QWidget):
 
     def eventFilter(self, obj, event):
         from PySide6.QtCore import QEvent
+        if not isValid(self._tree):
+            return False
         if self._archive_drag_paths:
             if event.type() == QEvent.MouseMove:
                 if event.buttons() & Qt.LeftButton:
@@ -419,6 +423,8 @@ class DownloadsView(QWidget):
             self.selection_changed.emit()
 
     def _fit_name_to_width(self):
+        if not isValid(self._tree):
+            return
         vp = self._tree.viewport().width()
         if vp <= 0:
             return
@@ -553,6 +559,8 @@ class DownloadsView(QWidget):
             self.refresh()
 
     def _rescan(self):
+        if not isValid(self._tree) or not isValid(self._model):
+            return
         self._refresh_cache_games()
         name = self._cache_game_name()
         self._update_watch_dirs(name)
@@ -566,6 +574,8 @@ class DownloadsView(QWidget):
         self._apply()
 
     def _apply(self):
+        if not isValid(self._tree) or not isValid(self._model):
+            return
         installed = dc.build_installed_index(self.game, self.profile_dir)
         rows = dc.filter_entries(
             self._all_entries, installed,
