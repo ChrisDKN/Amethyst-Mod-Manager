@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>amethyst-trreboot</AssemblyName>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <LangVersion>14</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="upstream/Shared/**/*.cs" />
+    <Compile Include="upstream/ModManager/**/*.cs" />
+    <ProjectReference Include="generator/source-generator.csproj" ReferenceOutputAssembly="false" OutputItemType="Analyzer" />
+    <None Include="lists/*.gz" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="LICENSE" Link="LICENSE.TrRebootModTools" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
