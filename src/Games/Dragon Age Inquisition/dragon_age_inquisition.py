@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
@@ -39,6 +40,89 @@ _DEFINITION = {
 }
 
 
+class _InstallCancelled(Exception):
+    """The user closed the file selection; the installer drops the mod."""
+    install_cancelled = True
+
+
+def _selection_path(game_name: str, mod_name: str) -> Path:
+    from Utils.config_paths import get_game_config_dir
+    return get_game_config_dir(game_name) / "patch_file_selections" / f"{mod_name}.json"
+
+
+def _saved_rejections(game_name: str, mod_name: str) -> set[str]:
+    """Patch files the user left out the last time this mod was installed."""
+    try:
+        saved = json.loads(_selection_path(game_name, mod_name).read_text("utf-8"))
+        return set(saved["offered"]) - set(saved["selected"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return set()
+
+
+def _save_selection(game_name: str, mod_name: str, offered, selected) -> None:
+    try:
+        path = _selection_path(game_name, mod_name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(
+            {"offered": list(offered), "selected": list(selected)}, indent=2), "utf-8")
+    except OSError:
+        pass  # the choice is simply not remembered
+
+
+def _select_patch_files(game_name: str, dest_root: Path, mod_name: str, log_fn,
+                        interactive: bool = True) -> None:
+    """Let the user mark which patch files of a freshly staged mod to keep.
+
+    An archive often ships alternatives ("choose only one") or optional parts
+    as separate patch files. The merge uses every patch file it finds in a
+    mod, so the ones the user does not want must not be staged at all. The
+    choice is remembered, so reinstalling the mod offers it again.
+    """
+    from Utils.archives.identify import bare_mod_files
+    from Utils.ui import hooks
+
+    dest_root = Path(dest_root)
+    files = sorted(
+        (p for p in dest_root.rglob("*")
+         if p.suffix.lower() in _PATCH_MOD_SUFFIXES and p.is_file()),
+        key=lambda p: str(p).lower())
+    if len(files) < 2:
+        return
+    labels = {p.relative_to(dest_root).as_posix(): p for p in files}
+    # A file the mod did not have last time starts out marked.
+    rejected = _saved_rejections(game_name, mod_name)
+    marked = [label for label in labels if label not in rejected] or list(labels)
+    if not interactive or not hooks.has_selection_handler():
+        # Nobody to ask: a reinstall keeps the earlier choice.
+        chosen = marked
+        if len(chosen) == len(labels):
+            log_fn(f"  {len(files)} patch files in '{mod_name}': keeping all of them.")
+            return
+    else:
+        chosen = hooks.ask_selection(
+            title=f"{mod_name} - choose what to install",
+            prompt=("This mod has several patch files. Mark the ones to install. "
+                    "Alternatives of the same thing should not be installed "
+                    "together; parts of one mod should."),
+            options=list(labels), selected=marked, log_fn=log_fn)
+        if not chosen:
+            raise _InstallCancelled("patch file selection cancelled")
+        _save_selection(game_name, mod_name, labels, chosen)
+
+    dropped = [p for label, p in labels.items() if label not in set(chosen)]
+    for patch in dropped:
+        # An older .fbmod has its payloads in archive files beside it.
+        for path in bare_mod_files(patch):
+            path.unlink(missing_ok=True)
+        folder = patch.parent
+        while folder != dest_root and not any(folder.iterdir()):
+            folder.rmdir()
+            folder = folder.parent
+    log_fn(f"  Installing {len(chosen)} of {len(files)} patch files:")
+    for label in chosen:
+        log_fn(f"    {label}")
+
+
 class DragonAgeInquisition(RootCustomGame):
     def __init__(self) -> None:
         super().__init__(dict(_DEFINITION))
@@ -46,6 +130,13 @@ class DragonAgeInquisition(RootCustomGame):
     @property
     def is_custom(self) -> bool:
         return False
+
+    @property
+    def additional_install_logic(self) -> list:
+        return [*super().additional_install_logic, self._select_patch_files]
+
+    def _select_patch_files(self, dest_root, mod_name, log_fn, interactive=True) -> None:
+        _select_patch_files(self.name, dest_root, mod_name, log_fn, interactive)
 
     def deploy(self, log_fn=None, mode: LinkMode = LinkMode.HARDLINK,
                profile: str = "default", progress_fn=None) -> None:

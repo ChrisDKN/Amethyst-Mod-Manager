@@ -332,6 +332,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
     # Worker asks the UI to show the Mod-Already-Exists overlay (same blocking
     # holder+Event handshake as _need_prefix).
     _mod_exists = Signal(object)               # (dict with mod_name/conflict/holder/event)
+    # An install step asks the UI which of a mod's files to install (same
+    # blocking holder+Event handshake as _need_prefix).
+    _ask_selection = Signal(object)            # (dict with title/prompt/options/...)
     # Deploy worker asks the UI to show the Cyberpunk CET symlink warning
     # (same blocking holder+Event handshake as _need_prefix).
     _confirm_cet = Signal(object)              # (dict with holder/event)
@@ -638,6 +641,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._install_batch_stage_done.connect(self._on_install_batch_stage_done)
         self._need_prefix.connect(self._on_need_prefix_ui)
         self._mod_exists.connect(self._on_mod_exists_ui)
+        self._ask_selection.connect(self._on_ask_selection_ui)
         self._confirm_cet.connect(self._on_confirm_cet_ui)
         self._confirm_windows_fs.connect(self._on_confirm_windows_fs_ui)
         self._confirm_downgrade.connect(self._on_confirm_downgrade_ui)
@@ -845,6 +849,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             # Last-resort QFileDialog pickers, so hosts with no portal
             # FileChooser backend (Sway et al.) still get a usable browser.
             file_pickers=build_pickers(self),
+            ask_selection=self._ask_selection_from_worker,
         )
         print("[gui_qt] glue wired:", ", ".join(wired))
         if startup_timing is not None:
@@ -17038,6 +17043,37 @@ class MainWindow(QMainWindow, PluginPanelControls):
         except Exception as exc:
             print(f"[gui_qt] install name suggestions failed: {exc}", flush=True)
             return []
+
+    def _ask_selection_from_worker(self, *, title, prompt, options, selected,
+                                   log_fn=None):
+        """ui_hooks.ask_selection for install steps. Runs on the WORKER thread:
+        shows the file selection overlay on the UI thread and BLOCKS until the
+        user answers. Returns the marked labels, or None on cancel."""
+        import threading
+        from PySide6.QtCore import QThread
+        if QThread.currentThread() is self.thread():
+            # Blocking here would freeze the window it is waiting for.
+            return list(selected)
+        holder = {"result": None}
+        ev = threading.Event()
+        self._ask_selection.emit({
+            "title": title, "prompt": prompt, "options": list(options),
+            "selected": list(selected), "holder": holder, "event": ev})
+        ev.wait()
+        return holder["result"]
+
+    def _on_ask_selection_ui(self, payload):
+        """UI thread: show the file selection overlay; unblock the worker."""
+        self._clear_op_progress()
+        from gui_qt.installers.file_selection import FileSelectionOverlay
+
+        def _done(result):
+            payload["holder"]["result"] = result
+            payload["event"].set()
+
+        FileSelectionOverlay.show_over(
+            self, payload["title"], payload["prompt"], payload["options"],
+            payload["selected"], _done)
 
     def _on_mod_exists_ui(self, payload):
         """UI thread: show the Mod-Already-Exists overlay; unblock the worker."""

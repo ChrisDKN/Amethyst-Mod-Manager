@@ -37,7 +37,12 @@ ChoiceHandler = Callable[..., object]
 #   warning handler: (title, message, **kw) -> None
 WarningHandler = Callable[..., None]
 
+#   selection handler: (title, prompt, options, selected, log_fn)
+#                      -> list of chosen labels | None
+SelectionHandler = Callable[..., object]
+
 _choice_handler: Optional[ChoiceHandler] = None
+_selection_handler: Optional[SelectionHandler] = None
 _warning_handler: Optional[WarningHandler] = None
 _local_choice = ContextVar("install_choice_handler", default=None)
 
@@ -87,6 +92,40 @@ def ask_choice(title: str, prompt: str, options: "list[str]",
         default_index=default_index, log_fn=log_fn,
         page=page, total_pages=total_pages,
     )
+
+
+def set_selection_handler(fn: Optional[SelectionHandler]) -> None:
+    """Register the GUI's mark-any-number prompt. Pass None to clear."""
+    global _selection_handler
+    _selection_handler = fn
+
+
+def has_selection_handler() -> bool:
+    """True if a GUI selection prompt is attached."""
+    return _selection_handler is not None
+
+
+def ask_selection(title: str, prompt: str, options: "list[str]",
+                  selected: "list[str] | None" = None,
+                  log_fn: "Callable[[str], None] | None" = None) -> "list[str] | None":
+    """Ask the user to mark any number of *options*.
+
+    *selected* is what starts out marked (everything when None). Returns the
+    marked labels in the order of *options*, or ``None`` when the user cancels
+    or no GUI handler is registered; ask :func:`has_selection_handler` first to
+    tell those two apart.
+    """
+    if _selection_handler is None:
+        if log_fn:
+            log_fn("  [ui_hooks] no selection handler registered - keeping defaults.")
+        return None
+    marked = list(options) if selected is None else list(selected)
+    chosen = _selection_handler(
+        title=title, prompt=prompt, options=list(options), selected=marked,
+        log_fn=log_fn)
+    if chosen is None:
+        return None
+    return [option for option in options if option in set(chosen)]
 
 
 def warn(title: str, message: str, **kwargs) -> None:
