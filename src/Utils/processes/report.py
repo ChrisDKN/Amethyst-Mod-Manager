@@ -57,7 +57,8 @@ def windows_process_context(cmd, env, *, game=None, proton_script=None):
     wine = env.get("WINEPREFIX")
     if proton_script is not None:
         facts["runner_file_status"] = _path_status(proton_script)
-    if wine and (route in {"umu", "bottles"} or not compat):
+    if wine and (route in {"umu", "bottles"} or not compat
+                 or proton_script is not None and Path(proton_script).name in {"wine", "wine64"}):
         prefix = Path(wine)
         if not (prefix / "drive_c").is_dir() and (prefix / "pfx").is_dir():
             prefix = prefix / "pfx"

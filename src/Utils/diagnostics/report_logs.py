@@ -18,7 +18,8 @@ _PROCESS_DIAGNOSTIC = re.compile(
     re.IGNORECASE,
 )
 _PROCESS_FAILURE_PATTERNS = {
-    "kernel32_missing": r"could not load kernel32\.dll|status c0000135",
+    "kernel32_missing": r"could not load kernel32\.dll",
+    "dll_not_found": r"status c0000135",
     "window_driver_missing": r"nodrv_CreateWindow|no driver could be loaded",
     "unimplemented_function": r"unimplemented function",
     "missing_library": r"could not load (?:library|dll)|cannot open shared object file|unable to load dll",

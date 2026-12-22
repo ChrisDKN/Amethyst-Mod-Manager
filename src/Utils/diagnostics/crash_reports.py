@@ -545,8 +545,8 @@ def _error_context(error: BaseException) -> dict:
                                        ("database error:", "database_error"),
                                        ("catalog is corrupt:", "catalog_corrupt"),
                                        ("catalog schema ", "schema_mismatch"),
-                                       ("serialization error:", "serialization_error"),
                                        ("deserialization error:", "deserialization_error"),
+                                       ("serialization error:", "serialization_error"),
                                        ("i/o error:", "io_error")):
                     if fragment in message:
                         context[prefix + "filegraph_reason"] = code
