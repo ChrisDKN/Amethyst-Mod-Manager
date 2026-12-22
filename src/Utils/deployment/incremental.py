@@ -140,6 +140,8 @@ def plan_incremental(
             return skip("deploy mode changed")
         if profile_session is None or profile_session.incomplete_operations():
             return skip("deployment recovery is pending")
+        if not profile_session.library.status().ready:
+            return skip("the file catalog requires a rebuild")
         deploy_dir = game.get_mod_data_path()
         if deploy_dir is None or not Path(deploy_dir).is_dir():
             return skip("no deploy directory")

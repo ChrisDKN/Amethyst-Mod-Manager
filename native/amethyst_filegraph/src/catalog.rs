@@ -2754,6 +2754,7 @@ impl ProfileCore {
     }
 
     pub fn new(library: Arc<LibraryCore>, profile_id: String) -> Result<Arc<Self>> {
+        library.ensure_catalog_path_current()?;
         let connection = library.connection()?;
         let inventory_generation = library.inventory_generation.load(Ordering::Acquire);
         let restored: Option<(Vec<u8>, u64, u64)> = connection
@@ -3316,6 +3317,7 @@ impl ProfileCore {
     }
 
     pub fn incomplete_operations(&self) -> Result<Vec<OperationRecord>> {
+        self.library.ensure_catalog_path_current()?;
         let connection = self.library.connection()?;
         let mut statement = connection.prepare(
             "SELECT operation_id, profile_id, kind, state, phase, payload, created_ns, updated_ns \
