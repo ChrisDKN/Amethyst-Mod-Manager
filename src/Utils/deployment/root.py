@@ -175,8 +175,6 @@ def deploy_root_folder(
     log_path   = artifacts_dir / _ROOT_LOG_NAME
     identity_path = artifacts_dir / _ROOT_IDENTITY_NAME
 
-    _write_root_identities(identity_path, [], game_root=game_root)
-
     # Resolve destinations case-insensitively against the game tree (shared
     # dir cache - one iterdir per directory instead of one per file) and
     # track newly created top-level directories for cleanup on restore.
@@ -184,8 +182,16 @@ def deploy_root_folder(
     _top_preexisted: dict[str, bool] = {}
     created_dirs: set[str] = set()
     tasks: list[tuple[Path, Path, Path, str]] = []  # (src, dst, rel, rel_posix)
+    destinations: dict[Path, Path] = {}
     for src, rel in sources:
         dst = _resolve_root_path(game_root, rel, _dir_cache)
+        if dst in destinations:
+            from Utils.diagnostics.crash_reports import operation_details
+            operation_details(root_destination_collision=True)
+            raise RuntimeError(
+                f"Root Folder files {destinations[dst]} and {src} both resolve to {dst}. "
+                "Remove or rename the conflicting source before deploying.")
+        destinations[dst] = src
         if len(rel.parts) > 1:
             # Use the resolved (possibly case-corrected) top-level name.
             top = dst.relative_to(game_root).parts[0]
@@ -196,6 +202,8 @@ def deploy_root_folder(
             if not pre:
                 created_dirs.add(top)
         tasks.append((src, dst, rel, str(rel).replace("\\", "/")))
+
+    _write_root_identities(identity_path, [], game_root=game_root)
 
     def _write_log(rels: "list[str]") -> None:
         # Files on the first line block, then a separator, then directories

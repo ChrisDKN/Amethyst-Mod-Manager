@@ -468,8 +468,13 @@ def _error_context(error: BaseException) -> dict:
                      if path.startswith(root)), "other")
                 if isinstance(error.filename2, str):
                     context[prefix + "source_status"] = _path_status(path)
+                    context[prefix + "source_parent_status"] = _path_status(os.path.dirname(path) or ".")
                     context[prefix + "destination_status"] = _path_status(error.filename2)
                     context[prefix + "destination_parent_status"] = _path_status(os.path.dirname(error.filename2) or ".")
+                    try:
+                        context[prefix + "same_file"] = os.path.samefile(path, error.filename2)
+                    except OSError:
+                        pass
         status = getattr(error, "status_code", None)
         if type(status) is int and 100 <= status <= 599:
             context[prefix + "http_status"] = status
