@@ -68,16 +68,19 @@ internal static class Program
             var progress = new Progress();
             Directory.CreateDirectory(request.Cache);
             var cache = new ResourceUsageCache();
+            progress.Begin("Opening base game archives...");
             using (var stock = ArchiveSet.Open(request.Workspace, true, false, game))
             {
                 if (stock.Archives.Count == 0)
                     throw new InvalidDataException("No supported game archives found");
                 bool loaded = false;
+                progress.Begin("Loading resource usage cache...");
                 try { loaded = cache.Load(request.Cache); }
                 catch (Exception ex) when (ex is IOException or ArgumentException) { cache = new(); }
                 if (!loaded)
                 {
                     cache.AddArchiveSet(stock, progress, cancellation.Token);
+                    progress.Begin("Saving resource usage cache...");
                     var temporary = Path.Combine(request.Cache, Guid.NewGuid().ToString("N"));
                     Directory.CreateDirectory(temporary);
                     try
@@ -88,15 +91,18 @@ internal static class Program
                     finally { Directory.Delete(temporary, true); }
                 }
             }
+            progress.Begin("Opening game and mod archives...");
             using var archives = ArchiveSet.Open(request.Workspace, true, true, game);
             var installer = new ModInstaller(archives, cache);
             if (args[0] == "inspect")
             {
+                progress.Begin("Resolving resource usage including installed archives...");
                 var fullCache = installer.GetFullResourceUsageCache();
                 var manifests = new List<ModManifest>();
                 foreach (var mod in request.Mods)
                 {
                     cancellation.Token.ThrowIfCancellationRequested();
+                    progress.Begin($"Inspecting resources for {mod.Name}...");
                     using var package = new FolderModPackage(mod.Name, mod.Path, true, archives, fullCache);
                     if (package.Variations.Count != 0)
                         throw new InvalidDataException($"Select a variation for {mod.Name} before inspection");
@@ -121,6 +127,7 @@ internal static class Program
                 foreach (var mod in request.Mods)
                 {
                     cancellation.Token.ThrowIfCancellationRequested();
+                    progress.Begin($"Preparing mod resources for {mod.Name}...");
                     if (installer.InstallFromFolder(mod.Name, mod.Path, progress, cancellation.Token) != null)
                         installed++;
                 }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using TrRebootTools.Shared.Cdc;
 using TrRebootTools.Shared.Util;
 using System.Text.RegularExpressions;
@@ -126,7 +127,12 @@ namespace TrRebootTools.ModManager.Mod
                 if (TryGetResourceKey(baseFolderPath, filePath, out ResourceKey resourceKey, usageCache, game))
                 {
                     if (checkForDuplicates && resources.TryGetValue(resourceKey, out string? existingFilePath))
-                        throw new Exception($"The mod contains a duplicate resource:\r\n{existingFilePath.Substring(baseFolderPath.Length)}\r\n{filePath.Substring(baseFolderPath.Length)}");
+                    {
+                        if (!ResourcesAreIdentical(existingFilePath, filePath))
+                            throw new InvalidDataException($"The mod contains different replacements for the same resource:\r\n{existingFilePath.Substring(baseFolderPath.Length)}\r\n{filePath.Substring(baseFolderPath.Length)}");
+                        if (StringComparer.Ordinal.Compare(existingFilePath, filePath) <= 0)
+                            continue;
+                    }
 
                     resources[resourceKey] = filePath;
                     continue;
@@ -151,6 +157,15 @@ namespace TrRebootTools.ModManager.Mod
                     throw new InvalidDataException($"The mod contains duplicate game files: {duplicate} and {filePath}");
                 files[fileKey] = filePath;
             }
+        }
+
+        private static bool ResourcesAreIdentical(string firstPath, string secondPath)
+        {
+            if (!StringComparer.OrdinalIgnoreCase.Equals(Path.GetExtension(firstPath), Path.GetExtension(secondPath)))
+                return false;
+            using Stream first = File.OpenRead(firstPath);
+            using Stream second = File.OpenRead(secondPath);
+            return first.Length == second.Length && SHA256.HashData(first).SequenceEqual(SHA256.HashData(second));
         }
 
         private static bool TryGetResourceKey(string baseFolderPath, string filePath, out ResourceKey resourceKey, ResourceUsageCache usageCache, CdcGame game)
