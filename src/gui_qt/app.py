@@ -23661,10 +23661,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
     def _update_plugin_panel_views(self, attr, method, *args, **kwargs):
         view = getattr(self, attr, None)
-        if view is not None:
+        if view is not None and isValid(view):
             getattr(view, method)(*args, **kwargs)
         for tab in list(getattr(self, "_plugin_panel_tabs", {}).values()):
-            if tab.panel_attr != attr:
+            if tab.panel_attr != attr or tab._closing or not isValid(tab) or not isValid(tab.view):
                 continue
             getattr(tab.view, method)(*args, **kwargs)
             if tab.index == 1:

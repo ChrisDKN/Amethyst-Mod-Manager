@@ -11,6 +11,7 @@ from pathlib import Path
 import time
 
 from PySide6.QtCore import Qt, QTimer, Signal
+from shiboken6 import isValid
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QTreeView, QAbstractItemView, QMenu, QComboBox,
 )
@@ -679,6 +680,8 @@ class DownloadsView(QWidget):
 
     # -- selection / install ------------------------------------------------
     def set_active_downloads(self, downloads: list[tuple]):
+        if not isValid(self._model) or not isValid(self._tree):
+            return
         self._model.set_active_downloads(downloads)
         self._update_download_buttons_width()
 
@@ -690,6 +693,8 @@ class DownloadsView(QWidget):
         self._update_download_buttons_width()
 
     def _update_download_buttons_width(self):
+        if not isValid(self._tree) or not isValid(self._model):
+            return
         self._update_download_progress_width()
         paired = (any(entry.pausable for entry in self._model._active_downloads)
                   or bool(self._interrupted_downloads))
