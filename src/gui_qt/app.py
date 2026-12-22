@@ -10497,8 +10497,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
             progress_fn=self._nexus_download_progress,
             profile_dir=self._gs.profile_dir())
         self._change_version_view = view
-        view.destroyed.connect(
-            lambda *_: setattr(self, "_change_version_view", None))
+        def clear_view(*_, closed=view):
+            if self._change_version_view is closed:
+                self._change_version_view = None
+        view.destroyed.connect(clear_view)
         self._tabs.open_scoped_tab(
             view, self.tr("Change Version"), self._plugins_panel_stack,
             key="change_version")
@@ -11851,6 +11853,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                                  pause=None, resume=None,
                                  auto_open: bool = True):
         """Update one application-owned download. UI thread only."""
+        if getattr(self, "_closing_for_shutdown", False) or not isValid(self):
+            return
         dls = self._active_downloads
         if total < 0:
             dls.pop(key, None)

@@ -184,6 +184,7 @@ class ChangeVersionView(QWidget):
             k = kh.pop("k", None)
             if k is not None:
                 pf(k, "", 0, -1)
+        self._stop_watch = _stop_watch
         self.destroyed.connect(_stop_watch)
 
         self.setObjectName("ChangeVersionView")
@@ -207,6 +208,9 @@ class ChangeVersionView(QWidget):
             "BG_LIST", "BORDER", "TEXT_MAIN", "TEXT_DIM",
         })
         self._start_fetch()
+
+    def tab_closing(self):
+        self._stop_watch()
 
     def refresh_theme(self, p):
         self._body.setStyleSheet(
