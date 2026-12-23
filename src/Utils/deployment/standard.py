@@ -35,6 +35,7 @@ from Utils.deployment.shared import (
     _map_batched,
     _mkdir_leaves,
     _move_crash_safe,
+    _move_unless_vanished,
     _path_under_root,
     _resolve_root_path_str,
     _timer,
@@ -1754,18 +1755,59 @@ def restore_data_core(
 
         # Phase 2 - adapt lstat concurrency to the observed metadata latency.
         _stat_pairs: "list[tuple[str, os.stat_result]]" = []
+        _vanished: list[str] = []
         for _cand, _cst in zip(_candidates,
                                _map_batched(_lstat_or_none, _candidates)):
             if _cst is not None:
                 _stat_pairs.append((_cand, _cst))
+            else:
+                _vanished.append(_cand)
         _t_stat = _time.perf_counter()
         _timing_print(
             f"  [RESTORE-TIMING][FS I/O] deployed lstat batch: "
             f"{_t_stat - _t_scan:.3f}s ({len(_stat_pairs)} files)")
 
+        def _pairs_to_check():
+            """Yield every candidate, then whatever replaced any that vanished."""
+            yield from _stat_pairs
+            if not _vanished:
+                return
+            # A running tool saves by renaming a temp file over the real one.
+            # Deleting deploy_dir without looking again would lose that save.
+            seen = {path: (s.st_ino, s.st_size, s.st_mtime_ns)
+                    for path, s in _stat_pairs}
+            for _ in range(5):
+                _log(f"  {len(_vanished)} file(s) were removed or renamed by "
+                     f"another program during restore - checking again.")
+                folders = {os.path.dirname(path) for path in _vanished}
+                _vanished.clear()
+                changed = []
+                for folder in folders:
+                    try:
+                        with _scandir(folder) as entries:
+                            paths = [e.path for e in entries
+                                     if e.is_file(follow_symlinks=False)]
+                    except FileNotFoundError:
+                        continue
+                    for path in paths:
+                        s = _lstat_or_none(path)
+                        if s is None:
+                            _vanished.append(path)
+                            continue
+                        identity = (s.st_ino, s.st_size, s.st_mtime_ns)
+                        if seen.get(path) != identity:
+                            seen[path] = identity
+                            changed.append((path, s))
+                yield from changed
+                if not _vanished:
+                    return
+            raise RuntimeError(
+                f"Another program is still changing files in {deploy_dir}. "
+                f"Close it and restore again.")
+
         # Phase 3 - serial decision loop (rescues/moves are rare; the logic
         # below is unchanged from the interleaved walk it replaces).
-        for src_str, st in _stat_pairs:
+        for src_str, st in _pairs_to_check():
             if st.st_nlink > 1:
                 continue  # deployed mod hardlink
             rel_str = src_str[_deploy_plen:]
@@ -1921,7 +1963,9 @@ def restore_data_core(
                          f"catalogued staging copy in '{target_mod}'.")
                     discarded_empty += 1
                     continue
-                _move_crash_safe(src_str, staging_path)
+                if not _move_unless_vanished(src_str, staging_path):
+                    _vanished.append(src_str)
+                    continue
                 rescued += 1
                 if target_mod == _OVERWRITE_NAME:
                     rescued_to_overwrite += 1
@@ -1940,7 +1984,9 @@ def restore_data_core(
                 continue
             # Genuine runtime-generated file (never in a mod) - goes to overwrite
             dst_str = _overwrite_str + "/" + rel_str
-            _move_crash_safe(src_str, dst_str)
+            if not _move_unless_vanished(src_str, dst_str):
+                _vanished.append(src_str)
+                continue
             rescued += 1
             rescued_to_overwrite += 1
             rescued_overwrite_rels.append(rel_str)

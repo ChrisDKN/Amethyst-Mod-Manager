@@ -16,6 +16,7 @@ import threading
 import time as _time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager as _contextmanager
+from contextlib import suppress as _suppress
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from pathlib import Path
@@ -1180,7 +1181,19 @@ def _move_crash_safe(
     if is_dir:
         shutil.rmtree(src_str)
     else:
-        os.unlink(src_str)
+        with _suppress(FileNotFoundError):
+            os.unlink(src_str)
+
+
+def _move_unless_vanished(src: str, dst: str) -> bool:
+    """Move a file; False if another program already removed or renamed it."""
+    try:
+        _move_crash_safe(src, dst)
+    except FileNotFoundError:
+        if os.path.lexists(src):
+            raise
+        return False
+    return True
 
 
 def _rm_any(path: str) -> None:

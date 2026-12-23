@@ -30,6 +30,7 @@ from Utils.deployment import (
     restore_custom_rules,
     restore_root_folder,
 )
+from Utils.deployment import shared
 from Utils.deployment.game_root import (
     deploy_filemap_to_root,
     restore_filemap_from_root,
@@ -683,6 +684,76 @@ class MissingModsFolderTests(unittest.TestCase):
         self.assertEqual(self.library.manifest_fingerprints(), self.catalog)
         self.assertFalse((self.root / "mods").exists())
         self.assertEqual(read_filegraph_version(self.empty), {})
+
+
+class RestoreWhileToolIsSavingTests(unittest.TestCase):
+    """Files another program removes or renames while Restore is running."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.data = self.root / "Data"
+        self.overwrite = self.root / "profile" / "overwrite"
+        self.overwrite.mkdir(parents=True)
+        self.data.mkdir()
+        (self.data / "vanilla.esm").write_text("vanilla")
+        move_to_core(self.data)
+        self.data.mkdir(exist_ok=True)
+
+    def restore(self, before_move):
+        real = shared._move_unless_vanished
+
+        def move(src, dst):
+            before_move(Path(src))
+            return real(src, dst)
+
+        with patch("Utils.deployment.standard._move_unless_vanished", move):
+            return restore_data_core(self.data, overwrite_dir=self.overwrite)
+
+    def test_removed_temp_file_is_skipped(self) -> None:
+        (self.data / ".a.recovery").write_text("temp")
+        (self.data / "runtime.log").write_text("log")
+
+        def remove(src):
+            if src.name == ".a.recovery":
+                src.unlink()
+
+        self.restore(remove)
+        self.assertEqual((self.data / "vanilla.esm").read_text(), "vanilla")
+        self.assertTrue((self.overwrite / "runtime.log").exists())
+        self.assertFalse((self.overwrite / ".a.recovery").exists())
+
+    def test_file_renamed_into_place_is_kept(self) -> None:
+        targets = {"new.tmp": "new.esp", "edit.tmp": "vanilla.esm"}
+        for name in targets:
+            (self.data / name).write_text(f"saved {name}")
+
+        def rename(src):
+            if src.name in targets:
+                src.rename(src.with_name(targets[src.name]))
+
+        self.restore(rename)
+        self.assertEqual((self.overwrite / "new.esp").read_text(), "saved new.tmp")
+        self.assertEqual((self.data / "vanilla.esm").read_text(), "saved edit.tmp")
+
+    def test_constant_changes_stop_before_deleting(self) -> None:
+        (self.data / "0.tmp").write_text("busy")
+
+        def rename(src):
+            src.rename(src.with_name(f"{int(src.stem) + 1}.tmp"))
+
+        with self.assertRaisesRegex(RuntimeError, "still changing files"):
+            self.restore(rename)
+        self.assertEqual(len(list(self.data.glob("*.tmp"))), 1)
+
+    def test_other_missing_paths_still_fail(self) -> None:
+        src = self.data / "kept.txt"
+        src.write_text("kept")
+        with patch("Utils.deployment.shared._move_crash_safe",
+                   side_effect=FileNotFoundError(errno.ENOENT, "destination")):
+            with self.assertRaises(FileNotFoundError):
+                shared._move_unless_vanished(str(src), str(self.overwrite / "x"))
 
 
 class RootDeploymentPresenceTests(unittest.TestCase):
