@@ -26,6 +26,7 @@ namespace TrRebootTools.ModManager.Mod
         private readonly Dictionary<ResourceKey, string> _physicalResources = new();
         private readonly Dictionary<ResourceKey, MemoryStream> _virtualResources = new();
         private readonly Dictionary<ResourceKey, List<string>>? _duplicateResources;
+        private readonly Dictionary<ArchiveFileKey, List<string>>? _duplicateFiles;
 
         public FolderModPackage(string folderPath, bool checkForDuplicates, ArchiveSet archiveSet, ResourceUsageCache resourceUsageCache)
             : this(Path.GetFileName(folderPath), folderPath, checkForDuplicates, archiveSet, resourceUsageCache)
@@ -40,7 +41,10 @@ namespace TrRebootTools.ModManager.Mod
             _archiveSet = archiveSet;
             _resourceUsageCache = resourceUsageCache;
             if (collectDuplicateResources)
+            {
                 _duplicateResources = new();
+                _duplicateFiles = new();
+            }
             foreach (ArchiveFileKey fileKey in archiveSet.Files)
             {
                 if (fileKey.Locale != 0xFFFFFFFFFFFFFFFF)
@@ -96,15 +100,24 @@ namespace TrRebootTools.ModManager.Mod
             }
         }
 
-        public IEnumerable<(string Path, ArchiveFileKey Key)> FileClaims()
+        public IEnumerable<(string Path, ArchiveFileKey Key, bool Conflict)> FileClaims()
         {
             foreach (var pair in _files)
-                yield return (pair.Value, pair.Key);
+            {
+                if (_duplicateFiles != null && _duplicateFiles.TryGetValue(pair.Key, out var paths) &&
+                    paths.Any(path => path != pair.Value && !ResourcesAreIdentical(pair.Value, path)))
+                {
+                    foreach (string path in paths)
+                        yield return (path, pair.Key, true);
+                }
+                else
+                    yield return (pair.Value, pair.Key, false);
+            }
         }
 
         private void ScanFolder(string baseFolderPath, string folderPath)
         {
-            AddFilesAndResourcesFromFolder(baseFolderPath, folderPath, _files, _physicalResources, false, _checkForDuplicates, _gameFileLocales, _resourceUsageCache, _archiveSet.Game, _duplicateResources);
+            AddFilesAndResourcesFromFolder(baseFolderPath, folderPath, _files, _physicalResources, false, _checkForDuplicates, _gameFileLocales, _resourceUsageCache, _archiveSet.Game, _duplicateResources, _duplicateFiles);
 
             foreach (string subFolderPath in Directory.EnumerateDirectories(folderPath))
             {
@@ -130,7 +143,8 @@ namespace TrRebootTools.ModManager.Mod
             Dictionary<ulong, ulong?> gameFileLocales,
             ResourceUsageCache usageCache,
             CdcGame game,
-            Dictionary<ResourceKey, List<string>>? duplicateResources = null)
+            Dictionary<ResourceKey, List<string>>? duplicateResources = null,
+            Dictionary<ArchiveFileKey, List<string>>? duplicateFiles = null)
         {
             if (!baseFolderPath.EndsWith(Path.DirectorySeparatorChar))
                 baseFolderPath += Path.DirectorySeparatorChar;
@@ -173,7 +187,18 @@ namespace TrRebootTools.ModManager.Mod
                 locale ??= gameFileLocales.GetValueOrDefault(nameHash);
                 var fileKey = new ArchiveFileKey(nameHash, locale ?? 0xFFFFFFFFFFFFFFFF);
                 if (checkForDuplicates && files.TryGetValue(fileKey, out string? duplicate))
-                    throw new InvalidDataException($"The mod contains duplicate game files: {duplicate} and {filePath}");
+                {
+                    if (duplicateFiles != null)
+                    {
+                        if (!duplicateFiles.TryGetValue(fileKey, out var paths))
+                            duplicateFiles[fileKey] = paths = [duplicate];
+                        paths.Add(filePath);
+                    }
+                    else if (!ResourcesAreIdentical(duplicate, filePath))
+                        throw new InvalidDataException($"The mod contains different replacements for the same game file:\r\n{duplicate.Substring(baseFolderPath.Length)}\r\n{filePath.Substring(baseFolderPath.Length)}");
+                    if (StringComparer.Ordinal.Compare(duplicate, filePath) <= 0)
+                        continue;
+                }
                 files[fileKey] = filePath;
             }
         }

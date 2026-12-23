@@ -157,7 +157,7 @@ internal static class Program
                     if (package.Variations.Count != 0)
                         throw new InvalidDataException($"Select a variation for {mod.Name} before inspection");
                     var claims = package.FileClaims()
-                        .Select(pair => new Claim(Path.GetRelativePath(mod.Path, pair.Path), $"file/{pair.Key.NameHash:x16}/{pair.Key.Locale:x16}"))
+                        .Select(pair => new Claim(Path.GetRelativePath(mod.Path, pair.Path), $"file/{pair.Key.NameHash:x16}/{pair.Key.Locale:x16}", pair.Conflict))
                         .Concat(package.ResourceClaims().SelectMany(pair =>
                         {
                             var key = pair.Key;
