@@ -642,6 +642,49 @@ class DeploymentTransferFailureTests(unittest.TestCase):
             self.assertFalse(plan.ran_incremental)
 
 
+class MissingModsFolderTests(unittest.TestCase):
+    def setUp(self):
+        from Utils.filegraph.service import LibrarySession
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        for folder in ("mods/Test Mod", "overwrite", "Root_Folder"):
+            (self.root / folder).mkdir(parents=True)
+        (self.root / "mods/Test Mod/file.txt").write_text("content")
+        self.used = self._profile("used", "+Test Mod\n")
+        self.empty = self._profile("empty", "")
+        self.library = LibrarySession(
+            _PipelineGame(self.root, DeploymentPlan(1, 1, ())), self.root)
+        self.library.ensure_ready(self.used)
+        (self.used / "profile_state.json").unlink()
+        self.catalog = self.library.manifest_fingerprints()
+        (self.root / "mods").rename(self.root / "unplugged")
+
+    def _profile(self, name: str, modlist: str) -> Path:
+        profile = self.root / "profiles" / name
+        profile.mkdir(parents=True)
+        (profile / "modlist.txt").write_text(modlist)
+        return profile
+
+    def test_profile_with_mods_reports_the_folder(self):
+        from Utils.filegraph.models import FileGraphModsMissing
+        for refresh in (self.library.ensure_ready, self.library.refresh):
+            with self.assertRaises(FileGraphModsMissing) as caught:
+                refresh(self.used)
+            self.assertEqual(caught.exception.path, self.root / "mods")
+        self.assertEqual(self.library.manifest_fingerprints(), self.catalog)
+        (self.root / "unplugged").rename(self.root / "mods")
+        self.library.ensure_ready(self.used)
+        self.assertEqual(self.library.manifest_fingerprints(), self.catalog)
+
+    def test_profile_without_mods_loads_and_keeps_the_catalog(self):
+        from Utils.profiles.state import read_filegraph_version
+        self.assertTrue(self.library.ensure_ready(self.empty).ready)
+        self.assertEqual(self.library.manifest_fingerprints(), self.catalog)
+        self.assertFalse((self.root / "mods").exists())
+        self.assertEqual(read_filegraph_version(self.empty), {})
+
+
 class RootDeploymentPresenceTests(unittest.TestCase):
     """Root restore must run when only the journal beside Root_Folder exists."""
 

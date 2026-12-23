@@ -23277,9 +23277,15 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if self._startup_plugins_pending:
             self._reload_plugins(startup_stage="initial")
         from Utils.filegraph.models import (
-            FileGraphBusy, FileGraphCancelled, FileGraphRecoveryRequired, FileGraphStale,
+            FileGraphBusy, FileGraphCancelled, FileGraphModsMissing,
+            FileGraphRecoveryRequired, FileGraphStale,
         )
         from Utils.operations import OperationBusy, OperationCancelled
+        if isinstance(error, FileGraphModsMissing):
+            self._notify(self.tr(
+                "The mods folder is missing: {0}. Reconnect its drive or put the "
+                "folder back, then press Refresh.").format(error.path), "error")
+            return
         if isinstance(error, FileGraphRecoveryRequired):
             if self._offer_filegraph_recovery():
                 return

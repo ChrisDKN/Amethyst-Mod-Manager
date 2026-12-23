@@ -473,6 +473,16 @@ class FileGraphLockBusy(FileGraphBusy):
     """A Filegraph or SQLite lock is held by another operation."""
 
 
+class FileGraphModsMissing(RuntimeError):
+    """The profile lists mods, but the folder that holds them is not there."""
+
+    def __init__(self, path):
+        super().__init__(
+            f"The mods folder is missing: {path}. Reconnect its drive or put the "
+            "folder back, then press Refresh.")
+        self.path = path
+
+
 def is_filegraph_lock_contention(error: BaseException | None) -> bool:
     seen: set[int] = set()
     while error is not None and id(error) not in seen:

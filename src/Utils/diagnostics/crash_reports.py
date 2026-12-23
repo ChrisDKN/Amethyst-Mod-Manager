@@ -31,7 +31,7 @@ from Utils.diagnostics.report_logs import (
     format_report_log, redact_automatic_text, redact_report_text, report_system_info,
 )
 from Utils.diagnostics.system import app_version, run_mode
-from Utils.filegraph.models import is_filegraph_lock_contention
+from Utils.filegraph.models import FileGraphModsMissing, is_filegraph_lock_contention
 from Utils.ui.config import load_crash_reporting_consent, load_failure_reporting_consent
 
 _DEFAULT_DSN = (
@@ -708,7 +708,7 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
     if sink is None:
         return
     try:
-        if is_filegraph_lock_contention(error):
+        if is_filegraph_lock_contention(error) or isinstance(error, FileGraphModsMissing):
             return
         if game is not None:
             component = component or built_in_component(game, "Games")
