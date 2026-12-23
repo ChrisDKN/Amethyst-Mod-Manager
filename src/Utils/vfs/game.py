@@ -28,6 +28,7 @@ class ProfileVFSGameMixin:
     vfs_direct_shadow_launch = False
     vfs_physical_supports_incremental_deploy = False
     vfs_root_payload_targets_data = False
+    vfs_runtime_to_root_folder = False
 
     def get_vfs_game_root(self) -> Path | None:
         """Outer install directory materialized and virtualized at launch."""

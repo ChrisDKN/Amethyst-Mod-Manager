@@ -78,5 +78,8 @@ py.install_sources(
   'cult_of_the_lamb.png',
   'coral_island.png',
   'dressmaker.png',
+  'tomb_raider_2013.png',
+  'rise_of_the_tomb_raider.png',
+  'shadow_of_the_tomb_raider.png',
   subdir: 'icons' / 'games',
 )

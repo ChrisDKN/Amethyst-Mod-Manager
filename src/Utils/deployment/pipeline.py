@@ -27,7 +27,7 @@ from Utils.deployment import (
 from Utils.deployment.missing_installation import (
     MissingInstallation, archive_if_missing, path_is_missing,
 )
-from Utils.deployment.shared import RestoreIncompleteError, _FILEMAP_SNAPSHOT_NAME
+from Utils.deployment.shared import DeploymentValidationError, RestoreIncompleteError, _FILEMAP_SNAPSHOT_NAME
 from Utils.diagnostics.crash_reports import (
     Failure, mark_reporting_stage, record_reporting_warning,
     report_failure, reporting_workflow,
@@ -53,17 +53,17 @@ ProgressFn = Callable[[int, int, Optional[str]], None]
 class _DeployTimeline:
     """Opt-in top-level timing for one user-visible deployment.
 
-    Enabled by ``MM_PERFTRACE``. Each mark is written both to the source
-    terminal and the normal operation log.
+    Enabled by ``MM_PERFTRACE`` or a handler-specific profiling request.
+    Each mark is written both to the terminal and the operation log.
     """
 
-    def __init__(self, log_fn: LogFn, origin: "float | None" = None):
+    def __init__(self, log_fn: LogFn, origin: "float | None" = None, *, force=False):
         now = time.perf_counter()
         self.origin = now if origin is None else float(origin)
         self.previous = self.origin
         self.log_fn = log_fn
         from Utils.diagnostics import performance as perftrace
-        self.enabled = perftrace.is_enabled()
+        self.enabled = force or perftrace.is_enabled()
 
     def mark(self, label: str, *, work: str | None = None) -> None:
         if not self.enabled:
@@ -730,6 +730,7 @@ def _run_deploy_pipeline(
     timing_origin: "float | None" = None,
     path_load_options=None,
     error_fn: Optional[LogFn] = None,
+    validation_error_fn: Optional[LogFn] = None,
 ) -> bool:
     """Run the standard deploy sequence for *game* / *profile*.
 
@@ -764,7 +765,7 @@ def _run_deploy_pipeline(
     Returns True on success, False on user-cancel / error. The active profile
     is always reset to *profile* before returning, even on error.
     """
-    timeline = _DeployTimeline(log_fn, timing_origin)
+    timeline = _DeployTimeline(log_fn, timing_origin, force=bool(getattr(game, "tr_game", None)))
     mark_reporting_stage("preflight")
     timeline.mark("pipeline worker entered")
     game_root = game.get_game_path()
@@ -794,6 +795,10 @@ def _run_deploy_pipeline(
     _filegraph_deployment_started = False
 
     try:
+        ensure_tools = getattr(game, "ensure_game_tools", None)
+        if callable(ensure_tools):
+            mark_reporting_stage("prepare_game_tools")
+            ensure_tools(log_fn=log_fn, progress_fn=progress_fn)
         from Utils.deployment import incremental as _incr
         from Utils.deployment.incremental import IncrementalFallback
         recovery_profile = None
@@ -997,7 +1002,8 @@ def _run_deploy_pipeline(
         profile_dir = game.get_profile_root() / "profiles" / profile
         filegraph_library = FileGraphService.open_library(
             game, profile_dir, log_fn=log_fn)
-        if on_pre_filemap is not None or staging_changed:
+        if (on_pre_filemap is not None or staging_changed
+                or getattr(game, "filegraph_refresh_before_deploy", False)):
             # The hook is a manager-owned staging mutation (wizard output), so
             # update the catalog immediately rather than waiting for Refresh.
             filegraph_library.refresh(profile_dir)
@@ -1078,6 +1084,12 @@ def _run_deploy_pipeline(
                     plan,
                     root_folder_enabled=root_folder_enabled,
                 )
+            validate_snapshot = getattr(game, "validate_deployment_snapshot", None)
+            if callable(validate_snapshot):
+                snapshot = filegraph_profile.snapshot()
+                if snapshot.generation != plan.generation:
+                    raise FileGraphStale("Profile changed during deployment validation.")
+                validate_snapshot(snapshot, plan=plan, adapter=filegraph_profile.adapter)
             return begin_filegraph_deployment(
                 filegraph_profile, filegraph_generation,
                 deploy_mode.name.lower())
@@ -1396,8 +1408,20 @@ def _run_deploy_pipeline(
             "Filegraph deployed state committed", work="DB I/O + CPU")
         log_fn(f"Deploy finished OK in {time.perf_counter() - _t_start:.1f}s "
                f"- profile '{profile}'.{_tag}")
+        if progress_fn is not None and getattr(game, "tr_game", None):
+            try:
+                progress_fn(100, 100, "Deployment complete")
+            except Exception:
+                pass
         return True
     except Exception as e:
+        if isinstance(e, DeploymentValidationError) and not _filegraph_deployment_started:
+            timeline.mark("deployment blocked by validation")
+            log_fn(f"Deploy blocked: {e}")
+            callback = validation_error_fn or error_fn
+            if callback is not None:
+                callback(str(e))
+            return False
         failure = (Failure.DEPLOY_RECOVERY
                    if _filegraph_deployment_started or isinstance(
                        e, (RestoreIncompleteError, FileGraphRecoveryRequired))
@@ -1454,6 +1478,7 @@ def run_deploy_pipeline(
     operation_owner: "str | None" = None,
     raise_busy: bool = False,
     error_fn: Optional[LogFn] = None,
+    validation_error_fn: Optional[LogFn] = None,
 ) -> bool:
     """Run the standard deployment under the shared operation lock."""
     from Utils.operations import OperationBusy, acquire_game_operation
@@ -1518,6 +1543,7 @@ def run_deploy_pipeline(
             on_pre_filemap=on_pre_filemap,
             timing_origin=timing_origin,
             error_fn=error_fn,
+            validation_error_fn=validation_error_fn,
         ))
     finally:
         lease.release()

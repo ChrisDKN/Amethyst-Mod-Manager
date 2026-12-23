@@ -592,7 +592,7 @@ class Witcher3(ProfileVFSGameMixin, BaseGame):
 
     def _vfs_pre_root_payload_build(self, *, view_root: Path, profile: str,
                                     filemap: Path, staging: Path,
-                                    log_fn) -> None:
+                                    log_fn, progress_fn=None) -> None:
         """Generate Next-Gen menu metadata only in the private game view."""
         update_menu_filelists(view_root, log_fn=log_fn)
 

@@ -30,7 +30,7 @@ from Utils.mods.groups import normalize_groups
 from Utils.ui import config as uc
 from gui_qt.modlist.groups import ModGrouping
 from gui_qt.modlist.external import external
-from Utils.filegraph.constants import OVERWRITE_NAME, ROOT_FOLDER_NAME
+from Utils.filegraph.constants import ARCHIVE_CONFLICT_INTERNAL, OVERWRITE_NAME, ROOT_FOLDER_NAME
 from gui_qt.modlist.sort import (
     DIVIDER_NAME, build_display, uninvert_display, make_divider, is_reverse,
 )
@@ -983,8 +983,8 @@ class ModListModel(ColumnModel, ModGrouping, QAbstractTableModel):
             return (0 if e.is_separator or not e.enabled
                     else self._conflicts.get(e.name, 0))
         if role == BsaConflictRole:
-            return (0 if e.is_separator or not e.enabled
-                    else self._bsa_conflicts.get(e.name, 0))
+            code = self._bsa_conflicts.get(e.name, 0)
+            return code if not e.is_separator and (e.enabled or code == ARCHIVE_CONFLICT_INTERNAL) else 0
         if role == UuidConflictRole:
             return (0 if e.is_separator or not e.enabled
                     else self._uuid_conflicts.get(e.name, 0))
@@ -1401,12 +1401,14 @@ class ModListModel(ColumnModel, ModGrouping, QAbstractTableModel):
             if e.is_separator:
                 continue
             bits |= self._effective_flags(e.name)
+            bc = self._bsa_conflicts.get(e.name, 0)
+            if bc == ARCHIVE_CONFLICT_INTERNAL:
+                bsa.add(bc)
             if not e.enabled:
                 continue
             cc = self._conflicts.get(e.name, 0)
             if cc:
                 codes.add(cc)
-            bc = self._bsa_conflicts.get(e.name, 0)
             if bc:
                 bsa.add(bc)
             uc = self._uuid_conflicts.get(e.name, 0)

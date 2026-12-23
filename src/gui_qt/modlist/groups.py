@@ -3,10 +3,13 @@
 from copy import deepcopy
 
 from Utils.mods import groups as grouping
+from Utils.filegraph.constants import ARCHIVE_CONFLICT_INTERNAL
 from gui_qt.modlist.sort import build_display, uninvert_display, resolve_reverse_drop
 
 
 def summary_code(codes):
+    if ARCHIVE_CONFLICT_INTERNAL in codes:
+        return ARCHIVE_CONFLICT_INTERNAL
     if 2 in codes or (1 in codes and -1 in codes):
         return 2
     for code in (3, 1, -1):

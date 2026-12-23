@@ -54,6 +54,8 @@ class ConflictData:
     # compound NONE→WINS→PARTIAL.
     loose_codes_base: dict[str, int] | None = None
     bsa_codes: dict[str, int] = field(default_factory=dict)
+    resource_archive_codes: dict[str, int] = field(default_factory=dict)
+    internal_resource_conflicts: set[str] = field(default_factory=set)
     # BG3 mods whose .pak duplicates another mod's module UUID - its own icon,
     # kept out of loose_codes so an identity clash doesn't light up two.
     uuid_codes: dict[str, int] = field(default_factory=dict)
@@ -429,8 +431,9 @@ class GameState:
         # toggles and moves apply only the native edge/summary delta.
         archive_exts = frozenset(
             getattr(g, "archive_extensions", frozenset()) or frozenset())
-        show_archives = bool(archive_exts)
-        if show_archives:
+        builds_resources = callable(getattr(g, "filegraph_resource_claims", None))
+        show_archives = bool(archive_exts) or builds_resources
+        if show_archives and not builds_resources:
             try:
                 from Utils.unreal.archives import UE_ARCHIVE_EXTENSIONS
                 is_ue = bool(archive_exts & UE_ARCHIVE_EXTENSIONS)
@@ -456,6 +459,7 @@ class GameState:
             FLAG_ARCHIVE, FLAG_FRAMEWORK, FLAG_PLUGIN, FLAG_PRE_RTX,
             FLAG_ROOT_RULE,
         )
+        from Utils.filegraph.constants import ARCHIVE_CONFLICT_INTERNAL, FLAG_INTERNAL_RESOURCE_CONFLICT
 
         if can_apply_delta:
             data.resolution_delta = delta
@@ -465,6 +469,8 @@ class GameState:
                 data.loose_codes_base[name] = summary.loose_code
                 if show_archives:
                     data.bsa_codes[name] = summary.archive_code
+                    if builds_resources:
+                        data.resource_archive_codes[name] = summary.archive_code
                 if summary.identity_code:
                     data.uuid_codes[name] = summary.identity_code
                 else:
@@ -482,6 +488,7 @@ class GameState:
                     (data.plugin_mods, FLAG_PLUGIN),
                     (data.bsa_mods, FLAG_ARCHIVE),
                     (data.framework_file_mods, FLAG_FRAMEWORK),
+                    (data.internal_resource_conflicts, FLAG_INTERNAL_RESOURCE_CONFLICT),
                 ):
                     if value & flag:
                         members.add(name)
@@ -535,6 +542,8 @@ class GameState:
                     name: summary.archive_code
                     for name, summary in resolved.summaries.items()
                 }
+                if builds_resources:
+                    data.resource_archive_codes = dict(data.bsa_codes)
             data.uuid_codes = {
                 name: summary.identity_code
                 for name, summary in resolved.summaries.items()
@@ -571,6 +580,12 @@ class GameState:
                     data.bsa_mods.add(name)
                 if flags & FLAG_FRAMEWORK:
                     data.framework_file_mods.add(name)
+                if flags & FLAG_INTERNAL_RESOURCE_CONFLICT:
+                    data.internal_resource_conflicts.add(name)
+
+        if builds_resources:
+            data.bsa_codes = dict(data.resource_archive_codes)
+            data.bsa_codes.update(dict.fromkeys(data.internal_resource_conflicts, ARCHIVE_CONFLICT_INTERNAL))
 
         data.changed_partner_mods = set()
         if not can_apply_delta or snapshot.generation != delta.base_generation:

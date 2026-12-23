@@ -134,7 +134,8 @@ class DataView(QWidget):
         dependent_visibility = callable(
             getattr(self.game, "_orphaned_overwrite_configs", None))
         dependent_presentation = callable(
-            getattr(self.game, "data_tab_display_paths", None))
+            getattr(self.game, "data_tab_display_paths", None)) or callable(
+            getattr(self.game, "data_tab_resource_entries", None))
         if (delta is None or delta.full_rebuild or dependent_visibility
                 or dependent_presentation
                 or not self._is_visible
@@ -340,6 +341,9 @@ class DataView(QWidget):
         if cache is not None and cache[0] == key:
             return list(cache[1].values()), set(self._resolved_contested)
         records = snapshot.data_entries()
+        resource_entries = getattr(game, "data_tab_resource_entries", None)
+        if callable(resource_entries):
+            records = (*records, *resource_entries(snapshot))
         hide_fn = getattr(game, "_orphaned_overwrite_configs", None)
         if callable(hide_fn):
             try:
@@ -612,6 +616,9 @@ class DataView(QWidget):
             entry = next(
                 (item for item in entries
                  if item.candidate_id == node.candidate_id), None)
+            if entry is None and callable(getattr(self.game, "data_tab_resource_entries", None)):
+                entry = next((item for item in self.snapshot.archive_files(node.mod)
+                              if item.candidate_id == node.candidate_id), None)
             if entry is None:
                 return None
             from Utils.filegraph.service import source_path

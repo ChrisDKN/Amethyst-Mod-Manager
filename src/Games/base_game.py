@@ -231,6 +231,10 @@ class BaseGame(ABC):
     # opted-in family.
     supports_incremental_deploy: bool = False
 
+    # Offer the auto-deploy option. Set False for games whose deploys are too
+    # slow to run after every modlist change; any saved value is then ignored.
+    supports_auto_deploy: bool = True
+
     # Opt-in for a third VFS choice in deploy-method controls. ProfileVFSGameMixin
     # provides the launch-time overlay implementation; handlers such as OpenMW
     # can expose a native, configuration-driven VFS without using that overlay.
@@ -2485,6 +2489,8 @@ class BaseGame(ABC):
     @property
     def auto_deploy(self) -> bool:
         """If True, the manager will automatically deploy after every filemap rebuild."""
+        if not self.supports_auto_deploy:
+            return False
         return self._load_settings().get("auto_deploy", False)
 
     @auto_deploy.setter

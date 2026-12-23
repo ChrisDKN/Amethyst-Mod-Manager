@@ -314,7 +314,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
     _framework_statuses_ready = Signal(int, object)
     # Deploy/restore worker → UI thread (thread-safe queued connections).
     _op_progress = Signal(int, int, object)   # (done, total, phase|None)
-    _op_done = Signal(str, bool, object, str)  # (kind, success, warnings, error)
+    _op_done = Signal(str, bool, object, str, bool)  # (kind, success, warnings, error, validation_blocked)
     # Install worker → UI thread.
     _install_done = Signal(int, int, object)   # (ok_count, total, names-list)
     _prepared_ready = Signal(object)           # (PreparedInstall|None)
@@ -11118,6 +11118,37 @@ class MainWindow(QMainWindow, PluginPanelControls):
             "ignore_rules": effective_rules(game),
         }
 
+    def _keep_tomb_raider_resource(self, mod_name, resource, source, snapshot):
+        game = self._gs.game
+        current = getattr(self, "_conflict_data", None)
+        profile_dir = self._gs.profile_dir()
+        if (game is None or profile_dir is None or current is None
+                or current.snapshot is not snapshot or not self._conflict_maps_current):
+            self._notify(self.tr("Conflict data is still building. Try again when it is ready."), "warning")
+            return False
+        from Utils.tomb_raider.runtime import resource_conflicts
+        from Utils.mods.files import read_exclusions, save_exclusions
+        from Utils.operations import acquire_game_operation
+        sources = resource_conflicts(snapshot, mod_name).get(resource, ())
+        if source not in sources:
+            return False
+        keys = {path.replace("\\", "/").lower() for path in sources}
+        selected = source.replace("\\", "/").lower()
+        if len(keys) != len(sources):
+            self._notify(self.tr("These replacement paths differ only in case. Rename or disable the conflicting files in Mod Files."), "warning")
+            return False
+        try:
+            with acquire_game_operation(game, "mods.files.edit"):
+                if keys & read_exclusions(profile_dir, mod_name):
+                    self._notify(self.tr("The file choices have changed. Refresh the conflicts and try again."), "warning")
+                    return False
+                save_exclusions(profile_dir, mod_name, keys, keys - {selected})
+        except Exception as exc:
+            self._notify(str(exc), "warning")
+            return False
+        self._on_mod_files_changed(mod_name)
+        return True
+
     def _open_show_conflicts_tab(self, mod_name: str):
         """Open the conflict-detail view for *mod_name* as a full tab. The
         file-level data is computed on a worker thread from one immutable
@@ -11142,7 +11173,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         view = ShowConflictsView(
             mod_name, ctx,
             on_close=lambda: self._tabs.close_tab("show_conflicts"),
-            log_fn=self._append_log)
+            log_fn=self._append_log,
+            resolve_resource=(self._keep_tomb_raider_resource
+                              if callable(getattr(game, "filegraph_resource_claims", None)) else None))
         self._tabs.open_tab(view, self.tr("Conflicts: {0}").format(mod_name), key="show_conflicts")
 
     # ---- Manage captured files (modlist-panel-scoped tabs) -----------------
@@ -14730,6 +14763,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             ok = False
             warns = []
             errors = []
+            validation_errors = []
             try:
                 if not conflict_build_lock.acquire(blocking=False):
                     self._op_progress.emit(0, 0, wait_phase)
@@ -14752,6 +14786,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                         timing_origin=self._deploy_timing_origin,
                         operation_owner="desktop:deploy",
                         error_fn=errors.append,
+                        validation_error_fn=validation_errors.append,
                     )
                 finally:
                     conflict_build_lock.release()
@@ -14769,7 +14804,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     game.deploy_launch_pending = False
                 except Exception:
                     pass
-                self._op_done.emit("deploy", bool(ok), warns, "\n".join(errors))
+                self._op_done.emit("deploy", bool(ok), warns,
+                                   "\n".join(validation_errors or errors), bool(validation_errors))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -15049,7 +15085,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 self._restore_timing_mark(
                     "pipeline worker complete", work="FS I/O",
                     log_fn=self._append_log)
-                self._op_done.emit("restore", ok, [], "")
+                self._op_done.emit("restore", ok, [], "", False)
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -15088,7 +15124,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if self._progress_popup is not None:
             self._progress_popup.set_progress(done, total, phase, title=title)
 
-    def _on_op_done(self, kind: str, success: bool, warnings, error: str = ""):
+    def _on_op_done(self, kind: str, success: bool, warnings, error: str = "",
+                    validation_blocked: bool = False):
         operation_game = getattr(self, "_op_game", None) or self._gs.game
         self._op_game = None
         if kind == "deploy":
@@ -15149,16 +15186,20 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 self._deploy_rerun_pending = False
             elif kind == "deploy" and error:
                 summary = error.splitlines()[0][:500]
-                self._notify(self.tr("Deploy failed: {0}").format(summary), "error")
+                if validation_blocked:
+                    self._notify(self.tr("Deployment blocked: {0}").format(summary), "warning")
+                else:
+                    self._notify(self.tr("Deploy failed: {0}").format(summary), "error")
                 if not self._op_was_silent:
                     from gui_qt.dialogs.confirm import ConfirmOverlay
 
                     def error_dismissed(_ok):
                         self._deploy_error_popup = None
-                        self._offer_filegraph_recovery()
+                        if not validation_blocked:
+                            self._offer_filegraph_recovery()
 
                     self._deploy_error_popup = ConfirmOverlay.show_message(
-                        self, self.tr("Deployment failed"), error,
+                        self, self.tr("Deployment blocked") if validation_blocked else self.tr("Deployment failed"), error,
                         on_done=error_dismissed, scrollable=True, card_h=360)
             else:
                 self._notify(self.tr("Deploy failed - see log.") if kind == "deploy"
@@ -20216,7 +20257,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if panel is None:
             return
         archive_exts = getattr(g, "archive_extensions", None) if g else None
-        if archive_exts and ".ba2" in archive_exts:
+        builds_resources = callable(getattr(g, "filegraph_resource_claims", None))
+        if builds_resources:
+            panel.set_check_label("filter_has_bsa", self.tr("Mods with TIGER resources"))
+        elif archive_exts and ".ba2" in archive_exts:
             panel.set_check_label("filter_has_bsa", self.tr("Mods with BA2 archives"))
         elif archive_exts and ".pak" in archive_exts:
             panel.set_check_label("filter_has_bsa", self.tr("Mods with PAK archives"))
@@ -20225,7 +20269,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # A game with no archive format can never match: leaving the box enabled
         # just blanks the list (include-filter, empty set) with no way to tell
         # that from a broken scan.
-        panel.set_check_enabled("filter_has_bsa", bool(archive_exts))
+        panel.set_check_enabled("filter_has_bsa", bool(archive_exts) or builds_resources)
         # PGPatcher (PBR) is Skyrim SE only.
         is_sse = bool(g and getattr(g, "nexus_game_domain", "")
                       == "skyrimspecialedition")
@@ -20244,9 +20288,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
         """BSA codes from ConflictData are 1/-1/2/3 (win/lose/mixed/full).
         Map to backend codes for the engine (mixed→PARTIAL)."""
         from Utils.filegraph.constants import (
-            CONFLICT_WINS, CONFLICT_LOSES, CONFLICT_PARTIAL, CONFLICT_FULL)
+            ARCHIVE_CONFLICT_INTERNAL, CONFLICT_WINS, CONFLICT_LOSES,
+            CONFLICT_PARTIAL, CONFLICT_FULL)
         m = {1: CONFLICT_WINS, -1: CONFLICT_LOSES, 2: CONFLICT_PARTIAL,
-             3: CONFLICT_FULL}
+             3: CONFLICT_FULL, ARCHIVE_CONFLICT_INTERNAL: CONFLICT_PARTIAL}
         return {n: m[c] for n, c in (cd.bsa_codes or {}).items() if c in m}
 
     def _reassert_profile_paths(self):

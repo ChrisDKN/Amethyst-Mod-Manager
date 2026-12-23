@@ -14,7 +14,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame,
-    QSplitter, QTreeWidget, QTreeWidgetItem, QHeaderView,
+    QSplitter, QTreeWidget, QTreeWidgetItem, QHeaderView, QPushButton,
 )
 
 from gui_qt.appearance.theme import active_palette, bind_theme, _c, close_button
@@ -23,20 +23,21 @@ from Utils.ui.conflicts import ARCHIVE_ROW_RE
 
 _ARCHIVE_ROLE = Qt.UserRole + 20
 _INFO_ROLE = Qt.UserRole + 21
+_RESOURCE_ROLE = Qt.UserRole + 22
 
 
 class ShowConflictsView(QWidget):
     """Full-tab conflict detail for one mod."""
 
-    # (generation, win, lose, no_conflict, archive_only) from worker → UI.
-    _ready = Signal(int, object, object, object, object)
+    _ready = Signal(int, object, object, object, object, object)
 
-    def __init__(self, mod_name, ctx, on_close=None, log_fn=None):
+    def __init__(self, mod_name, ctx, on_close=None, log_fn=None, resolve_resource=None):
         super().__init__()
         self._mod_name = mod_name
         self._ctx = ctx
         self._on_close = on_close or (lambda: None)
         self._log = log_fn or (lambda _m: None)
+        self._resolve_resource = resolve_resource
         self._generation = 0
         self.setObjectName("ShowConflictsView")
         self._ready.connect(self._on_ready)
@@ -77,6 +78,20 @@ class ShowConflictsView(QWidget):
         hb.addWidget(close)
         v.addWidget(bar)
 
+        self._resource_pane, self._resource_tree = self._make_pane(
+            p, self.tr("Conflicting replacements within this mod"), "TONE_RED",
+            [self.tr("File path"), self.tr("Game resource")])
+        hint = QLabel(self.tr("Select the replacement to keep. Other files for the same resource will be disabled in this profile."))
+        hint.setWordWrap(True)
+        self._resource_pane.layout().addWidget(hint)
+        self._keep_resource = QPushButton(self.tr("Keep selected file"))
+        self._keep_resource.setEnabled(False)
+        self._keep_resource.clicked.connect(self._on_keep_resource)
+        self._resource_tree.itemSelectionChanged.connect(self._resource_selection_changed)
+        self._resource_pane.layout().addWidget(self._keep_resource)
+        self._resource_pane.hide()
+        v.addWidget(self._resource_pane, 1)
+
         # Body: left column (2 stacked panes) | right column (1 pane).
         self._over_pane, self._over_tree = self._make_pane(
             p, self.tr("Files overriding others"), "TONE_GREEN",
@@ -98,7 +113,7 @@ class ShowConflictsView(QWidget):
         body.addWidget(self._none_pane)
         body.setStretchFactor(0, 3)   # left column wider (2 panes, 2 columns each)
         body.setStretchFactor(1, 2)
-        v.addWidget(body, 1)
+        v.addWidget(body, 2)
 
         # Loading/status footer line.
         self._status = QLabel(self.tr("Computing conflicts…"))
@@ -143,6 +158,7 @@ class ShowConflictsView(QWidget):
         self._ctx = ctx
         self._status.setText(self.tr("Computing conflicts…"))
         self._status.setVisible(True)
+        self._keep_resource.setEnabled(False)
         self._start()
 
     def _start(self):
@@ -153,13 +169,17 @@ class ShowConflictsView(QWidget):
 
         def compute():
             from Utils.ui.conflicts import compute_mod_conflicts
-            return (generation, *compute_mod_conflicts(mod, **ctx))
+            internal = {}
+            if self._resolve_resource is not None:
+                from Utils.tomb_raider.runtime import resource_conflicts
+                internal = resource_conflicts(ctx["snapshot"], mod)
+            return (generation, *compute_mod_conflicts(mod, **ctx), internal)
 
         run_in_worker(compute, self._ready, name="show-conflicts",
                       unpack=True,
-                      error_result=(generation, None, None, None, None))
+                      error_result=(generation, None, None, None, None, None))
 
-    def _on_ready(self, generation, win, lose, none, archive_only):
+    def _on_ready(self, generation, win, lose, none, archive_only, internal):
         if generation != self._generation:
             return
         if win is None and lose is None and none is None:
@@ -169,7 +189,31 @@ class ShowConflictsView(QWidget):
                        archive_only=archive_only or set())
         self._fill_two(self._under_pane, self._under_tree, lose)
         self._fill_one(self._none_pane, self._none_tree, none)
+        self._resource_tree.clear()
+        for resource, sources in (internal or {}).items():
+            for source in sources:
+                item = QTreeWidgetItem([source, resource])
+                item.setData(0, _RESOURCE_ROLE, (resource, source))
+                self._resource_tree.addTopLevelItem(item)
+        self._resource_pane.setVisible(bool(internal))
+        self._resource_pane._header.setText(self.tr("{0} ({1})").format(
+            self._resource_pane._title, len(internal or {})))
+        self._keep_resource.setEnabled(False)
+        self._size_extra_columns(self._resource_tree)
         self._status.setVisible(False)
+
+    def _resource_selection_changed(self):
+        self._keep_resource.setEnabled(bool(self._resource_tree.selectedItems()) and not self._status.isVisible())
+
+    def _on_keep_resource(self):
+        selected = self._resource_tree.selectedItems()
+        if not selected or self._resolve_resource is None:
+            return
+        resource, source = selected[0].data(0, _RESOURCE_ROLE)
+        if self._resolve_resource(self._mod_name, resource, source, self._ctx["snapshot"]):
+            self._keep_resource.setEnabled(False)
+            self._status.setText(self.tr("Updating conflict choices…"))
+            self._status.show()
 
     # ---- populate helpers -------------------------------------------------
     def _size_extra_columns(self, tree):

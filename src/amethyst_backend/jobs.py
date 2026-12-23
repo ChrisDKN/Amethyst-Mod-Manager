@@ -1429,6 +1429,7 @@ class JobManager:
                 ok = True
             elif job.kind == "deploy":
                 from Utils.deployment.pipeline import run_deploy_pipeline
+                validation_errors = []
                 ok = run_deploy_pipeline(
                     job.game,
                     job.profile,
@@ -1439,7 +1440,10 @@ class JobManager:
                     do_backup=bool(job.options.get("backup", True)),
                     operation_owner=f"headless:{job.id}",
                     raise_busy=True,
+                    validation_error_fn=validation_errors.append,
                 )
+                if validation_errors:
+                    raise JobError("deployment_blocked", "\n".join(validation_errors))
                 result = {"ok": True}
             elif job.kind == "restore":
                 from Utils.deployment.pipeline import run_restore_pipeline

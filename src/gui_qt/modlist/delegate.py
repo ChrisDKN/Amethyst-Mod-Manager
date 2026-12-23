@@ -22,6 +22,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QStyledItemDelegate, QStyle, QToolTip
 
+from Utils.filegraph.constants import ARCHIVE_CONFLICT_INTERNAL
 from gui_qt.appearance.theme import bind_theme, _c, qc, qc_contrast, link_on
 from gui_qt.appearance.icons import icon
 from gui_qt.widgets.tooltips import InteractiveTooltip, wrap_tooltip
@@ -139,6 +140,7 @@ _BSA_CONFLICT_ICONS = {
     -1: "archive-conflict-loser.png",
     2: "archive-conflict-mixed.png",
     3: "archive-conflict-redundant.png",   # FULL - every archive file overridden
+    ARCHIVE_CONFLICT_INTERNAL: "warning.png",
 }
 
 # BG3 module-UUID conflicts: two mods shipping the same .pak module under
@@ -166,6 +168,7 @@ _BSA_CONFLICT_TIPS = {
     -1: QT_TRANSLATE_NOOP("ModRowDelegate", "Archive conflict - Losing"),
     2:  QT_TRANSLATE_NOOP("ModRowDelegate", "Archive conflict - Partial"),
     3:  QT_TRANSLATE_NOOP("ModRowDelegate", "Archive conflict - Full"),
+    ARCHIVE_CONFLICT_INTERNAL: QT_TRANSLATE_NOOP("ModRowDelegate", "Different replacements for the same resource within this mod. Click to resolve."),
 }
 _UUID_CONFLICT_TIPS = {
     c: QT_TRANSLATE_NOOP("ModRowDelegate", "UUID Conflict")
@@ -683,6 +686,8 @@ class ModRowDelegate(QStyledItemDelegate):
             # Both winners + losers (or any mixed) → one mixed icon, else lone.
             # A fully-redundant (3) member is shown with its own icon if present,
             # else folds into the "loses" bucket.
+            if ARCHIVE_CONFLICT_INTERNAL in codes and ARCHIVE_CONFLICT_INTERNAL in icons:
+                return [icons[ARCHIVE_CONFLICT_INTERNAL]]
             if 2 in codes or (1 in codes and -1 in codes):
                 return [icons[2]]
             if 3 in codes and 3 in icons:

@@ -22,7 +22,9 @@ from Utils.deployment.vortex import (
     FLAG_VORTEX_ROUTE, INSTRUCTIONS, METADATA_NAMES, mod_types, read_instructions, resolve_routes,
 )
 from Utils.filegraph.models import FileGraphCancelled, RefreshProgress
-from Utils.filegraph.constants import FLAG_CONFLICT_IGNORED, OVERWRITE_NAME, ROOT_FOLDER_NAME
+from Utils.filegraph.constants import (FLAG_CONFLICT_IGNORED, FLAG_INTERNAL_RESOURCE_CONFLICT,
+                                      FLAG_RESOURCE_SCAN_FAILED,
+                                      OVERWRITE_NAME, ROOT_FOLDER_NAME)
 from Utils.filegraph.link_changes import ctime_ns, load_changes
 from Utils.filegraph.paths import mod_strip_args
 from Utils.filegraph.archives import (
@@ -104,6 +106,7 @@ class _Route:
     # their final domain and must not be remapped a second time.
     deploy_remap: bool = True
     vortex: bool = False
+    default_route: bool = False
 
 
 def _wire_path(value: str) -> bytes:
@@ -250,6 +253,10 @@ class GameCandidateAdapter:
         self._raw_route_mods: set[str] = set()
         self._rules_hash_cache: bytes | None = None
         self._variant_rules_hash_cache: bytes | None = None
+        self.resource_prebuilt: dict[str, Path] = {}
+        self.resource_baseline_key = ""
+        self._resource_context: str | None = None
+        self._failed_resource_scans: set[str] = set()
         self._vortex_instructions: dict = {}
         self._vortex_discovery: dict = {}
         self.scan_timings: dict[str, float] = {}
@@ -264,6 +271,7 @@ class GameCandidateAdapter:
         self._vortex_discovery.clear()
         self._rules_hash_cache = None
         self._variant_rules_hash_cache = None
+        self._resource_context = None
         self._refresh_blacklist()
         modlist = self.profile_dir / "modlist.txt"
         try:
@@ -442,7 +450,10 @@ class GameCandidateAdapter:
     def _rules_payload(self) -> dict:
         game = self.game
         from Utils.filegraph.native import ENGINE_REVISION, RULES_REVISION
+        manifest_context = getattr(game, "filegraph_manifest_context", None)
         return {
+            **({"manifest_context": self._resource_context or manifest_context()}
+               if callable(manifest_context) else {}),
             "engine_revision": ENGINE_REVISION,
             "rules_revision": RULES_REVISION,
             "ignore_legacy_zip_directory_markers": True,
@@ -503,7 +514,15 @@ class GameCandidateAdapter:
             "raw_deploy": mod_name in self._raw_route_mods,
             "top_level_exempt": mod_name in self._top_level_exempt,
         }
-        return _hash_payload(per_mod).hex()
+        key = _hash_payload(per_mod).hex()
+        return key + ".inspection-failed" if mod_name in self._failed_resource_scans else key
+
+    def cached_variant_key(self, mod_name: str, variants) -> str:
+        key = self.variant_key(mod_name)
+        if key not in variants and key + ".inspection-failed" in variants:
+            self._failed_resource_scans.add(mod_name)
+            return self.variant_key(mod_name)
+        return key
 
     def _scan_root(self, root: Path, cancel=None) -> list[RawFile]:
         """Byte-preserving, non-symlink-following manifest walk."""
@@ -872,7 +891,7 @@ class GameCandidateAdapter:
             key = path.lower()
             if key not in out:
                 full = self._join(data_prefix, path)
-                out[key] = [_Route(target, _wire_path(full), full, path)]
+                out[key] = [_Route(target, _wire_path(full), full, path, default_route=True)]
 
         # BaseGame path/extension remaps are destination-only: the staged
         # spelling remains in ``legacy_rel`` so compatibility handlers can
@@ -1033,9 +1052,15 @@ class GameCandidateAdapter:
         catalog_manifest: dict | None = None,
         inventory: SharedInventory | None = None,
         raw_files: list[RawFile] | None = None,
+        project_only: bool = False,
     ) -> dict:
         started = time.perf_counter()
         _check_cancel(cancel)
+        archive_builder = getattr(self.game, "filegraph_resource_claims", None)
+        if callable(archive_builder) and not project_only:
+            if self._resource_context is None:
+                self.prepare_profile_rules(cancel=cancel)
+            self._failed_resource_scans.discard(mod_name)
         self._path_flags.clear()
         self._ignored_paths.clear()
         self._custom_claim_cache.clear()
@@ -1152,11 +1177,18 @@ class GameCandidateAdapter:
                         indexed_by_key[key] = (raw, staged)
 
         indexed_staged = list(indexed_by_key.values())
+        routed_archives = set()
+        if callable(archive_builder):
+            from Utils.tomb_raider.runtime import INPUT_TARGET, is_archive
+            if mod_name not in self._raw_route_mods and mod_name != ROOT_FOLDER_NAME:
+                archive_paths = [staged for _raw, staged in indexed_staged
+                                 if is_archive(staged)]
+                routed_archives = set(self._custom_claims(archive_paths))
         roots: set[str] = set()
         indexed_roots: set[str] = set()
         for key, members in indexed_groups.items():
             raw, staged = indexed_by_key[key]
-            if (mod_name == ROOT_FOLDER_NAME
+            if key not in routed_archives and (mod_name == ROOT_FOLDER_NAME
                     or whole_mod_root
                     or any(
                         member.display.replace("\\", "/").lower()
@@ -1274,6 +1306,7 @@ class GameCandidateAdapter:
         }
         all_staged = {staged for _raw, _lower, staged in processed}
         candidates: list[dict] = []
+        builder_paths = []
         for raw, _raw_lower, staged in processed:
             identities = (
                 cached_identities.get(raw.relative, [])
@@ -1281,6 +1314,29 @@ class GameCandidateAdapter:
                 else self._identity(root / raw.display, staged, all_staged)
             )
             for route in routes[staged.lower()]:
+                if (callable(archive_builder) and route.target == "game"
+                        and not route.root and not route.vortex
+                        and route.default_route):
+                    builder_paths.append((raw.display, route.legacy_rel))
+                    candidates.append({
+                        "source_rel": raw.relative,
+                        "source_display": raw.display,
+                        "target": INPUT_TARGET,
+                        "destination_key": _wire_path(mod_name + "/" + route.legacy_rel),
+                        "destination_display": route.legacy_rel,
+                        "kind": "overwrite" if mod_name == OVERWRITE_NAME else "loose",
+                        "size": raw.size,
+                        "mtime_ns": raw.mtime_ns,
+                        "ordinal": raw.ordinal,
+                        "identities": [],
+                        "archive_key": None,
+                        "plugin_key": None,
+                        "deployable": False,
+                        "legacy_root": False,
+                        "legacy_rel": route.legacy_rel,
+                        "flags": FLAG_CONFLICT_IGNORED,
+                    })
+                    continue
                 kind = (
                     "overwrite" if mod_name == OVERWRITE_NAME
                     else "root" if route.root else "loose"
@@ -1308,8 +1364,14 @@ class GameCandidateAdapter:
                     "flags": flags,
                 })
 
+        if project_only:
+            return {"candidates": candidates}
         archive_started = time.perf_counter()
-        if catalog_manifest is None:
+        if callable(archive_builder):
+            self._append_builder_candidates(
+                archive_builder, mod_name, root, raw_files, builder_paths,
+                candidates, raw_capabilities, cancel=cancel)
+        elif catalog_manifest is None:
             self._append_archive_candidates(
                 mod_name, root, raw_files, inventory_plugin_stems, candidates,
                 cancel=cancel, inventory=inventory)
@@ -1347,6 +1409,62 @@ class GameCandidateAdapter:
                 and mod_name in {OVERWRITE_NAME, ROOT_FOLDER_NAME}):
             return len(self._mod_low_rank) + (mod_name == ROOT_FOLDER_NAME)
         return self._mod_low_rank.get(mod_name, 0)
+
+    def _append_builder_candidates(self, inspect, mod_name, root, raw_files,
+                                   paths, candidates, raw_capabilities, *, cancel=None):
+        if not paths:
+            return
+        started = time.perf_counter()
+        self.log(f"Tomb Raider: indexing {len(paths)} files from '{mod_name}'.")
+        try:
+            claims = inspect(mod_name, root, paths, cancel=cancel, log_fn=self.log,
+                             prebuilt=self.resource_prebuilt, baseline_key=self.resource_baseline_key)
+        except FileGraphCancelled:
+            raise
+        except Exception as exc:
+            self.log(f"Tomb Raider resource scan failed for {mod_name} after {time.perf_counter() - started:.1f}s: {exc}")
+            self._failed_resource_scans.add(mod_name)
+            for candidate in candidates:
+                if candidate["target"] == "tomb_raider_input":
+                    candidate["flags"] |= FLAG_RESOURCE_SCAN_FAILED
+                    raw = candidate["source_rel"]
+                    raw_capabilities[raw] = raw_capabilities.get(raw, 0) | FLAG_RESOURCE_SCAN_FAILED
+            return
+        self.log(f"Tomb Raider: indexed {len(claims)} resource claims from '{mod_name}' in {time.perf_counter() - started:.1f}s.")
+        raw_by_path = {raw.display: raw for raw in raw_files}
+        mod_key = _normalise_mod_key(mod_name)
+        ranked = set()
+        for source, resource, conflict in claims:
+            raw = raw_by_path.get(source)
+            if raw is None:
+                continue
+            flags = FLAG_ARCHIVE | (FLAG_INTERNAL_RESOURCE_CONFLICT if conflict else 0)
+            raw_capabilities[raw.relative] = raw_capabilities.get(raw.relative, 0) | flags
+            archive_key = mod_key + "\0" + source.lower()
+            if archive_key not in ranked:
+                ranked.add(archive_key)
+                self._archive_units.append(((0, self._archive_mod_rank(mod_name),
+                                             self._archive_mod_rank(mod_name),
+                                             source.lower(), mod_key), archive_key))
+            destination = "TIGER/" + resource
+            candidates.append({
+                "source_rel": raw.relative,
+                "source_display": raw.display,
+                "target": "game",
+                "destination_key": _wire_path(destination),
+                "destination_display": destination,
+                "kind": "archive_member",
+                "size": 0,
+                "mtime_ns": raw.mtime_ns,
+                "ordinal": raw.ordinal,
+                "identities": [],
+                "archive_key": archive_key,
+                "plugin_key": None,
+                "deployable": False,
+                "legacy_root": False,
+                "legacy_rel": destination,
+                "flags": flags,
+            })
 
     def _append_archive_candidates(
         self,
@@ -1540,7 +1658,7 @@ class GameCandidateAdapter:
                 "flags": FLAG_ARCHIVE | self._conflict_flags(full),
             })
 
-    def prepare_profile_rules(self, *, refresh_rules: bool = True) -> None:
+    def prepare_profile_rules(self, *, refresh_rules: bool = True, cancel=None) -> None:
         # Toggle operations cannot change routing, exclusions, root flags, or
         # per-mod variants.  Re-reading those profile files (and statting every
         # mod's meta.ini) dominated hot toggles on large libraries.  Moves do
@@ -1569,6 +1687,62 @@ class GameCandidateAdapter:
             }
         except Exception:
             self._plugin_rank = {}
+        if callable(getattr(self.game, "filegraph_resource_claims", None)):
+            self._failed_resource_scans.clear()
+            self._prepare_resource_baseline(cancel=cancel)
+
+    def _prepare_resource_baseline(self, *, cancel=None) -> None:
+        from Utils.mods.modlist import read_modlist
+        from Utils.tomb_raider.runtime import is_archive, prebuilt_digest
+
+        enabled = [entry.name for entry in read_modlist(self.profile_dir / "modlist.txt")
+                   if entry.enabled and not entry.is_separator
+                   and entry.name not in (ROOT_FOLDER_NAME, OVERWRITE_NAME)]
+        prebuilt = {}
+        identities = {}
+        seen = set()
+        for name in [OVERWRITE_NAME, *enabled]:
+            _check_cancel(cancel)
+            root = self.overwrite if name == OVERWRITE_NAME else self.staging / name
+            if not root.is_dir():
+                continue
+            has_archives = False
+            for _directory, _dirs, names in os.walk(root):
+                _check_cancel(cancel)
+                if any(is_archive(filename) for filename in names):
+                    has_archives = True
+                    break
+            if not has_archives:
+                continue
+            raw_files = self._scan_root(root, cancel=cancel)
+            raw_by_key = {raw.relative: raw for raw in raw_files}
+            projected = self.build_manifest(name, raw_files=raw_files,
+                                            project_only=True, cancel=cancel)
+            for candidate in sorted(projected["candidates"], key=lambda row: row["ordinal"], reverse=True):
+                relative = candidate["destination_display"]
+                key = relative.lower()
+                if (key in seen or candidate["target"] != "game"
+                        or not candidate["deployable"] or candidate["legacy_root"]
+                        or candidate["kind"] == "root"
+                        or candidate["flags"] & FLAG_VORTEX_ROUTE
+                        or not is_archive(relative)):
+                    continue
+                seen.add(key)
+                raw = raw_by_key[candidate["source_rel"]]
+                source = root / raw.display
+                prebuilt[relative] = source
+                try:
+                    identities[key] = prebuilt_digest(source, raw.size, raw.mtime_ns, raw.ctime_ns)
+                except OSError:
+                    identities[key] = (str(source), raw.size, raw.mtime_ns, raw.ctime_ns)
+        baseline_key = _hash_payload(identities).hex() if identities else ""
+        context = self.game.filegraph_manifest_context(prebuilt=prebuilt, baseline_key=baseline_key)
+        if context != self._resource_context:
+            self._rules_hash_cache = None
+            self._variant_rules_hash_cache = None
+        self.resource_prebuilt = prebuilt
+        self.resource_baseline_key = baseline_key
+        self._resource_context = context
 
     def load_catalog_archive_order(self, records: Iterable[tuple]) -> None:
         """Rebuild archive ranking from catalog metadata, without disk I/O."""
@@ -1614,7 +1788,7 @@ class GameCandidateAdapter:
         cancel=None,
         inventory: SharedInventory | None = None,
     ) -> Iterable[dict]:
-        self.prepare_profile_rules()
+        self.prepare_profile_rules(cancel=cancel)
         self._archive_units.clear()
         if mod_names is None:
             try:

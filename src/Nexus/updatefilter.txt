@@ -48,3 +48,9 @@ mechwarrior5mercenaries:592>1109|Yet Another Equipment Collection Revived
 #Hades mod importer - Built into the manager
 hades:26
 hades2:1
+
+#Tomb Raider
+riseofthetombraider:94
+riseofthetombraider:20
+tombraider2013:112
+shadowofthetombraider:185

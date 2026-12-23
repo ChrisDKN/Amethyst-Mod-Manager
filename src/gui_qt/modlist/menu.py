@@ -978,6 +978,9 @@ def _has_conflict(model, row) -> bool:
     """True if the row has a loose OR BSA conflict (so Show Conflicts is useful)."""
     entry = model.entry(row)
     if model.is_group_leader(entry.name):
+        from Utils.filegraph.constants import ARCHIVE_CONFLICT_INTERNAL
+        if model._bsa_conflicts.get(entry.name) == ARCHIVE_CONFLICT_INTERNAL:
+            return True
         return bool(entry.enabled and (model._conflicts.get(entry.name)
                                        or model._bsa_conflicts.get(entry.name)))
     from gui_qt.modlist.model import COL_CONFLICTS, ConflictRole, BsaConflictRole

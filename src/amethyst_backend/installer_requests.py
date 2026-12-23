@@ -128,7 +128,10 @@ class InstallerRequests:
                     self.jobs.set_waiting(self.job_id, None)
 
     def choice(self, *, title, prompt, options, default_index=0, **kwargs):
-        return self._ask("choice", title=title, prompt=prompt, options=options, default_index=default_index)
+        details = kwargs.get("details")
+        return self._ask("choice", title=title, prompt=prompt, options=options,
+                         default_index=default_index,
+                         **({"details": details} if details is not None else {}))
 
     def layout(self, required, files, name):
         return self._ask("layout", mod=name, required_directories=sorted(required),

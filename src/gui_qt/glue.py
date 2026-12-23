@@ -48,6 +48,9 @@ def register_all(app, *, log, parent_window, ask_choice=None, warn=None,
         from Utils.ui import hooks as ui_hooks
         if ask_choice is None:
             def ask_choice(**kw):
+                if kw.get("details") is not None:
+                    from gui_qt.dialogs.mod_variation import choose_variation
+                    return choose_variation(app, parent_window, **kw)
                 log(f"[ui_hooks] ask_choice (stub): {kw.get('title')}")
                 opts = kw.get("options") or [None]
                 return opts[kw.get("default_index", 0)]

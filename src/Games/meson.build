@@ -30,6 +30,7 @@ subdir('Slay The Spire 2')
 subdir('Stardew Valley')
 subdir('The Sims')
 subdir('The Witcher 3')
+subdir('Tomb Raider')
 subdir('Voices Of The Void')
 
 py.install_sources(

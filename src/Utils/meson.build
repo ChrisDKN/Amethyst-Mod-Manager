@@ -52,3 +52,5 @@ py.install_sources(
   'operations.py',
   subdir: 'Utils',
 )
+
+subdir('tomb_raider')

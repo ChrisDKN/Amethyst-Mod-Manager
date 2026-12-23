@@ -44,6 +44,10 @@ class RestoreIncompleteError(RuntimeError):
     """
 
 
+class DeploymentValidationError(RuntimeError):
+    """An expected problem with the selected deployment inputs."""
+
+
 def _mkdir_leaves(dirs: "set[str]") -> None:
     """Create all directories in *dirs*, skipping any that are a prefix of
     another (mkdir -p on a deep leaf also creates every ancestor).
@@ -2501,7 +2505,7 @@ __all__ = [
     "LinkMode",
     "CustomRule",
     "RestoreWhitelistRule",
-    "RestoreIncompleteError",
+    "RestoreIncompleteError", "DeploymentValidationError",
     "GLOBAL_RESTORE_IGNORE_FILES",
     "GLOBAL_RESTORE_IGNORE_FOLDERS",
     "build_global_restore_ignore_matcher",

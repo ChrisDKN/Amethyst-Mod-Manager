@@ -70,7 +70,7 @@ def has_choice_handler() -> bool:
 
 def ask_choice(title: str, prompt: str, options: "list[str]",
                default_index: int = 0, log_fn: "Callable[[str], None] | None" = None,
-               page: int = 0, total_pages: int = 0) -> object:
+               page: int = 0, total_pages: int = 0, details: dict | None = None) -> object:
     """Ask the user to pick one of *options*.
 
     Returns the chosen label, ``None`` (cancel / no handler), or one of the
@@ -86,6 +86,7 @@ def ask_choice(title: str, prompt: str, options: "list[str]",
         title=title, prompt=prompt, options=options,
         default_index=default_index, log_fn=log_fn,
         page=page, total_pages=total_pages,
+        **({"details": details} if details is not None else {}),
     )
 
 

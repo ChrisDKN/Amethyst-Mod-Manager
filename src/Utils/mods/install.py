@@ -24,6 +24,7 @@ import shutil
 import tarfile
 import tempfile
 import threading
+import time
 import zipfile
 from contextvars import ContextVar
 from pathlib import Path
@@ -2702,7 +2703,12 @@ def _finish_install(prepared, fomod_selections, *, log_fn,
                                    old.previous_version)
     _pp(0, 0, "Indexing")
     catalogued = False
+    commit_started = time.monotonic()
+    log_fn(f"Indexing '{p.mod_name}' - waiting for the install commit lock.")
     with _commit_lock:
+        waited = time.monotonic() - commit_started
+        if waited >= 1:
+            log_fn(f"'{p.mod_name}' acquired the install commit lock after {waited:.1f}s.")
         if not getattr(p, "_skip_index_update", False):
             catalogued = _update_indexes(p.game, p.profile_dir, p.mod_name, dest_root, log_fn)
         _add_to_modlist(p.profile_dir, p.mod_name, log_fn,
@@ -3256,9 +3262,15 @@ def install_collection_archive(
         return None
     _wrap_flat_if_needed(game, dest_root, log_fn)
     catalogued = False
+    commit_started = time.monotonic()
+    if not skip_index_update:
+        _pp(0, 0, "Indexing")
+        log_fn(f"Indexing '{prepared.mod_name}' - waiting for the install commit lock.")
     with _commit_lock:
         if not skip_index_update:
-            _pp(0, 0, "Indexing")
+            waited = time.monotonic() - commit_started
+            if waited >= 1:
+                log_fn(f"'{prepared.mod_name}' acquired the install commit lock after {waited:.1f}s.")
             catalogued = _update_indexes(
                 game, profile_dir, prepared.mod_name, dest_root, log_fn)
         _add_to_modlist(profile_dir, prepared.mod_name, log_fn, preserve_position=True)
@@ -3961,13 +3973,16 @@ def check_nexus_flags_after_install(game, mod_names, log_fn: LogFn,
 @time_phase("indexing")
 def _update_indexes(game, profile_dir: Path, mod_name: str, dest_root: Path,
                     log_fn: LogFn) -> bool:
+    started = time.monotonic()
+    log_fn(f"Filegraph: indexing '{mod_name}'.")
     try:
         from Utils.filegraph.service import FileGraphService
         library = FileGraphService.open_library(game, profile_dir, log_fn=log_fn)
         library.update_mod_from_disk(profile_dir, mod_name)
+        log_fn(f"Filegraph: catalogued '{mod_name}' in {time.monotonic() - started:.1f}s.")
         return True
     except Exception as exc:
-        log_fn(f"catalog update skipped ({exc}) - explicit Refresh will repair it.")
+        log_fn(f"Catalog update for '{mod_name}' skipped after {time.monotonic() - started:.1f}s ({exc}) - explicit Refresh will repair it.")
         return False
 
 

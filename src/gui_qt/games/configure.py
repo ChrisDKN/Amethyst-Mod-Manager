@@ -176,6 +176,8 @@ class _ScanSignals(QObject):
     # Game-version probe → GUI thread. Parsing the exe's version resource reads
     # the whole binary, so it runs off the GUI thread.
     version_found = Signal(object, object)                    # (path, version|"")
+    game_tools_progress = Signal(int, int, str)
+    game_tools_done = Signal(str)
 
 
 class ConfigureGameView(QWidget):
@@ -248,6 +250,8 @@ class ConfigureGameView(QWidget):
         self._sig.staging_move_done.connect(g(self._on_staging_move_done))
         self._sig.flatpak_grant_done.connect(g(self._on_flatpak_grant_done))
         self._sig.version_found.connect(g(self._on_version_found))
+        self._sig.game_tools_progress.connect(g(self._on_game_tools_progress))
+        self._sig.game_tools_done.connect(g(self._on_game_tools_done))
         # Action-button tails of the location rows, equalised once built.
         self._action_tails: list[QWidget] = []
         # Built by _build_options_panel, which runs after _build_image_panel.
@@ -904,12 +908,12 @@ class ConfigureGameView(QWidget):
         for rb in (self._rb_symlink, self._rb_hardlink, self._rb_vfs):
             if rb is not None:
                 rb.toggled.connect(lambda *_: self._refresh_identity_chips())
-        ov.addWidget(self._divider())
 
         self._runtime_group = None
         self._runtime_buttons = {}
         if (hasattr(self._game, "get_runtime_mode")
                 and hasattr(self._game, "set_runtime_mode")):
+            ov.addWidget(self._divider())
             ov.addWidget(self._sub_header(self.tr("Game Runtime")))
             self._runtime_group = QButtonGroup(self)
             rrow = QHBoxLayout()
@@ -928,10 +932,12 @@ class ConfigureGameView(QWidget):
             current_runtime = self._game.get_runtime_mode()
             if current_runtime in self._runtime_buttons:
                 self._runtime_buttons[current_runtime].setChecked(True)
-            ov.addWidget(self._divider())
 
         # hasattr-gated option checkboxes (mirrors the Tk panel).
-        ov.addWidget(self._sub_header(self.tr("Behaviour")))
+        behaviour_divider = self._divider()
+        behaviour_header = self._sub_header(self.tr("Behaviour"))
+        ov.addWidget(behaviour_divider)
+        ov.addWidget(behaviour_header)
         ov.addLayout(self._opt_grid)
         self._opt_checks: dict[str, QCheckBox] = {}
 
@@ -976,7 +982,7 @@ class ConfigureGameView(QWidget):
                   hasattr(self._game, "set_auto_4gb_patch"), full=True)
         add_check("auto_deploy",
                   self.tr("Auto deploy (deploy automatically on enable/disable/reorder)"),
-                  True, full=True)
+                  getattr(self._game, "supports_auto_deploy", True), full=True)
         add_check("prefer_appimage", self.tr("Prefer AppImage"),
                   hasattr(self._game, "set_prefer_appimage"))
         add_check("archive_invalidation",
@@ -1045,6 +1051,9 @@ class ConfigureGameView(QWidget):
         add_check("me3_mem_patch",
                   self.tr("Raise the game's memory limits (me3)"),
                   hasattr(self._game, "set_me3_mem_patch"))
+        if not self._opt_checks:
+            behaviour_divider.hide()
+            behaviour_header.hide()
 
         # BG3 patch-version radios.
         self._patch_group = None
@@ -2751,6 +2760,44 @@ class ConfigureGameView(QWidget):
         except Exception as exc:
             print(f"[gui_qt] profile structure create failed: {exc}", flush=True)
 
+        ensure_tools = getattr(self._game, "ensure_game_tools", None)
+        if callable(ensure_tools):
+            self._destructive_busy = True
+            self._save_btn.setEnabled(False)
+            self._set_destructive_enabled(False)
+            self._game_status.setText(self.tr("Preparing game tools…"))
+            sig = self._sig
+
+            def worker():
+                from Utils.app_log import app_log
+                try:
+                    ensure_tools(log_fn=app_log, progress_fn=lambda done, total, message:
+                                 safe_emit(sig.game_tools_progress, done, total, message))
+                except Exception as exc:
+                    app_log(str(exc))
+                    safe_emit(sig.game_tools_done, str(exc))
+                else:
+                    safe_emit(sig.game_tools_done, "")
+
+            threading.Thread(target=worker, daemon=True, name="install-game-tools").start()
+            return
+        self._finish_game_setup()
+
+    def _on_game_tools_progress(self, done, total, message):
+        self._game_status.setText(
+            self.tr("{0} ({1}%)").format(message, done * 100 // total)
+            if total else message)
+
+    def _on_game_tools_done(self, error):
+        self._destructive_busy = False
+        self._save_btn.setEnabled(True)
+        self._set_destructive_enabled(True)
+        if error:
+            from Utils.ui.hooks import warn
+            warn(self.tr("Game tool setup failed"), error)
+        self._finish_game_setup()
+
+    def _finish_game_setup(self):
         if not self._install_prefix_deps():
             self._on_done(True, False)
 
