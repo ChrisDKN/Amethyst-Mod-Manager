@@ -614,6 +614,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # DEPLOYED Data folder: label per holder, so two tools can't clear each
         # other's lock. Non-empty = deploy/restore/play refuse (_tool_busy).
         self._tool_locks: dict[str, str] = {}
+        self._quit_tools_overlay = None
+        self._quit_despite_tools = False
+        self._quit_tools_waiting = False
         self._install_running = False
         self._pending_install_batches: list[dict] = []
         self._install_handoff_paths: set[str] = set()
@@ -14759,6 +14762,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         wait_phase = self.tr("Waiting for profile updates…")
 
         def worker():
+            from gui_qt.runtime.safe_emit import safe_emit
             from Utils.deployment.pipeline import run_deploy_pipeline
             ok = False
             warns = []
@@ -14766,7 +14770,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             validation_errors = []
             try:
                 if not conflict_build_lock.acquire(blocking=False):
-                    self._op_progress.emit(0, 0, wait_phase)
+                    safe_emit(self._op_progress, 0, 0, wait_phase)
                     self._append_log(
                         "Deploy: waiting for the current profile update to "
                         "finish."
@@ -14776,7 +14780,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     ok = run_deploy_pipeline(
                         game, profile,
                         log_fn=lambda m: self._append_log(str(m)),
-                        progress_fn=lambda d, t, p=None: self._op_progress.emit(d, t, p),
+                        progress_fn=lambda d, t, p=None: safe_emit(
+                            self._op_progress, d, t, p),
                         root_folder_enabled=rf_enabled,
                         confirm_cet=self._make_confirm_cet_cb(game),
                         confirm_windows_fs=self._make_confirm_windows_fs_cb(game),
@@ -14804,8 +14809,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     game.deploy_launch_pending = False
                 except Exception:
                     pass
-                self._op_done.emit("deploy", bool(ok), warns,
-                                   "\n".join(validation_errors or errors), bool(validation_errors))
+                safe_emit(self._op_done, "deploy", bool(ok), warns,
+                          "\n".join(validation_errors or errors), bool(validation_errors))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -14877,6 +14882,62 @@ class MainWindow(QMainWindow, PluginPanelControls):
         super().resizeEvent(event)
         self._schedule_window_state_save()
 
+    def _locked_tool_views(self) -> list:
+        """Open wizards whose tool, or the restore after it, is still running."""
+        return [view for view in self._tabs.open_contents()
+                if getattr(view, "_tool_running", False)]
+
+    def _prompt_quit_with_tools(self, views: list):
+        """Ask before quitting under a running wizard tool."""
+        if self._quit_tools_overlay is not None:
+            return
+        from gui_qt.dialogs.confirm import ConfirmOverlay
+        from Utils.executables.launch import live_tool_labels
+        live = sorted({label for view in views
+                       for label in live_tool_labels(owner=view)})
+
+        def _done(ok):
+            self._quit_tools_overlay = None
+            if not ok:
+                return
+            if not live:
+                self._quit_despite_tools = True
+                try:
+                    self.close()
+                finally:
+                    self._quit_despite_tools = False
+                return
+            for view in self._locked_tool_views():
+                cancel = getattr(view, "_auto_fetch_cancel", None)
+                if cancel is not None:
+                    cancel.set()
+                self._reap_wizard_tools(view)
+            self._notify(self.tr("Amethyst will close once the tool has finished."), "info")
+            if not self._quit_tools_waiting:
+                self._quit_tools_waiting = True
+                self._quit_when_tools_finish()
+
+        if live:
+            title = self.tr("Tool still running")
+            body = self.tr("Close the tool and quit? Unsaved changes in the tool are lost. "
+                           "Amethyst closes after it has restored your files.")
+            confirm = self.tr("Close tool and quit")
+        else:
+            title = self.tr("Wizard still working")
+            body = self.tr("A wizard is still preparing or restoring files. Quitting now "
+                           "can leave the game partly deployed.")
+            confirm = self.tr("Quit anyway")
+        self._quit_tools_overlay = ConfirmOverlay.show_over(
+            self, title, body, _done, confirm_label=confirm, list_items=live or None)
+
+    def _quit_when_tools_finish(self):
+        """Close the window once no wizard tool or deploy is running."""
+        if self._locked_tool_views() or self._deploy_running:
+            QTimer.singleShot(200, self._quit_when_tools_finish)
+        else:
+            self._quit_tools_waiting = False
+            self.close()
+
     def closeEvent(self, event):
         """Save UI state, then optionally restore every deployed game to vanilla.
 
@@ -14894,6 +14955,15 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if self._play_launching is not None or any(session.stopping for session in self._play_sessions.values()):
             event.ignore()
             self._notify(self.tr("Wait for the executable to start or stop before closing Amethyst."), "warning")
+            return
+        if self._deploy_running:
+            event.ignore()
+            self._notify(self.tr("Wait for the deploy or restore to finish before closing Amethyst."), "warning")
+            return
+        tool_views = [] if self._quit_despite_tools else self._locked_tool_views()
+        if tool_views:
+            event.ignore()
+            self._prompt_quit_with_tools(tool_views)
             return
         store = getattr(self, "_plugin_store", None)
         if store is not None:
@@ -15065,6 +15135,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         import threading
 
         def worker():
+            from gui_qt.runtime.safe_emit import safe_emit
             ok = False
             try:
                 self._restore_timing_mark(
@@ -15074,8 +15145,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     game,
                     profile,
                     log_fn=lambda m: self._append_log(str(m)),
-                    progress_fn=lambda d, t, p=None: self._op_progress.emit(
-                        d, t, p),
+                    progress_fn=lambda d, t, p=None: safe_emit(
+                        self._op_progress, d, t, p),
                     recovery_profile_dir=requested_recovery_dir,
                     operation_owner="desktop:restore",
                 )
@@ -15085,7 +15156,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 self._restore_timing_mark(
                     "pipeline worker complete", work="FS I/O",
                     log_fn=self._append_log)
-                self._op_done.emit("restore", ok, [], "", False)
+                safe_emit(self._op_done, "restore", ok, [], "", False)
 
         threading.Thread(target=worker, daemon=True).start()
 

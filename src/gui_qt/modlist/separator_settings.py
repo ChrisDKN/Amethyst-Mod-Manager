@@ -284,9 +284,10 @@ class SeparatorSettingsView(QWidget):
 
     # ---- deploy handling -------------------------------------------------
     def _on_browse(self):
+        from gui_qt.runtime.safe_emit import safe_emit
         from Utils.ui.portal import pick_folder
         pick_folder("Select deployment directory",
-                    lambda chosen: self._folder_picked.emit(chosen))
+                    lambda chosen: safe_emit(self._folder_picked, chosen))
 
     def _on_folder_picked(self, chosen):
         if chosen is not None:
