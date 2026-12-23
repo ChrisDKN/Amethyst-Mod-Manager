@@ -703,6 +703,7 @@ def run_prefix_installer(
     proton_script: "Path | str | None" = None,
     compat_data: "Path | str | None" = None,
     cancel=None,
+    prepare_prefix: bool = True,
 ) -> "tuple[int | None, str]":
     """Run a silent in-prefix installer under a hard timeout.
 
@@ -713,8 +714,15 @@ def run_prefix_installer(
     stdout; callers log the tail when the exit code says something went wrong.
     A heartbeat line every :data:`_HEARTBEAT_S` keeps a slow-but-working
     install from looking dead in the log.
+
+    A prefix that can't run anything yet gets Proton's own setup first, outside
+    *timeout*, unless *prepare_prefix* is False.
     """
     _log = _safe_log(log_fn)
+    if prepare_prefix and proton_script is not None and compat_data is not None:
+        from Utils.wine.prefix import ensure_prefix_ready
+        if not ensure_prefix_ready(proton_script, env, log_fn=log_fn, cancel=cancel):
+            return None, ""
     dependency_process_context(cmd, env, proton_script)
     proc = subprocess.Popen(
         cmd, env=env, cwd=str(cwd), stdin=subprocess.DEVNULL,

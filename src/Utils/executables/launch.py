@@ -3166,6 +3166,8 @@ def run_tool_logged(
     # host process itself, and the Popen cwd below is ignored - without it a
     # tool writing files relative to its cwd (e.g. WitcherScriptMerger's
     # MergeInventory.xml) would land at Z:\\ (host "/", unwritable).
+    from Utils.wine.prefix import ensure_prefix_ready
+    ensure_prefix_ready(proton_script, env, log_fn=log_fn)
     tool_cwd = Path(cwd) if cwd is not None else exe.parent
     env.update(steam_compat_mounts(game, exe, cwd=tool_cwd, env=env))
     cmd = proton_run_command(proton_script, "runinprefix", str(exe), env=env,
@@ -4624,6 +4626,8 @@ def launch_exe_via_proton(
         if launches_game:
             verb = "waitforexitandrun"
         else:
+            from Utils.wine.prefix import ensure_prefix_ready
+            ensure_prefix_ready(proton_script, env, log_fn=log_fn)
             verb = ("runinprefix"
                     if (compat_data / "pfx" / "user.reg").is_file() else "run")
         base_cmd = proton_run_command(
