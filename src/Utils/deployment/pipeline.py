@@ -807,8 +807,20 @@ def _run_deploy_pipeline(
         # Restore against the last-deployed profile so runtime files (saves,
         # ShaderCache, etc.) land in *that* profile's overwrite/ folder.
         mark_reporting_stage("inspect_previous_deployment")
-        restored_profile_dir = prepare_restore_profile(
-            game, log_fn=log_fn, path_load_options=path_load_options)
+        try:
+            restored_profile_dir = prepare_restore_profile(
+                game, log_fn=log_fn, path_load_options=path_load_options)
+        except RestoreIncompleteError as exc:
+            missing = missing_restore_paths(game)
+            if not missing:
+                raise
+            log_fn(f"Previous deployment is unavailable: {exc}")
+            raise DeploymentValidationError(
+                "The previous deployment used locations that are now missing.\n\n"
+                + "\n".join(str(path) for path in missing)
+                + "\n\nIf a drive is disconnected, reconnect it and deploy again. "
+                "Otherwise, run Restore to continue without them, then deploy again."
+            ) from exc
         last_deployed = restored_profile_dir.name
         if last_deployed:
             game_root = game.get_game_path()

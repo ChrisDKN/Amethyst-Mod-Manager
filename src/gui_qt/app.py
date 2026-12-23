@@ -15190,7 +15190,14 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     self._notify(self.tr("Deployment blocked: {0}").format(summary), "warning")
                 else:
                     self._notify(self.tr("Deploy failed: {0}").format(summary), "error")
-                if not self._op_was_silent:
+                missing = ()
+                if validation_blocked and not self._op_was_silent and operation_game is not None:
+                    from Utils.deployment.pipeline import missing_restore_paths
+                    missing = missing_restore_paths(operation_game)
+                if missing and all(str(path) in error.splitlines() for path in missing):
+                    self._deploy_rerun_pending = False
+                    self._open_configure_game_tab(operation_game, restore_previous=True)
+                elif not self._op_was_silent:
                     from gui_qt.dialogs.confirm import ConfirmOverlay
 
                     def error_dismissed(_ok):

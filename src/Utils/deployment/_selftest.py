@@ -254,6 +254,40 @@ class DeploymentTransferFailureTests(unittest.TestCase):
         self.assertEqual(session.commits, ["test-transaction"])
         self.assertTrue(any("Deploy finished OK" in line for line in logs))
 
+    def test_missing_previous_prefix_blocks_without_failure_report(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            game = _PipelineGame(root, DeploymentPlan(1, 1, ()))
+            prefix = root / "compatdata" / "pfx"
+            context = {
+                "staging_root": {"path": str(game.profiles)},
+                "game_root": {"path": str(game.game)},
+                "prefix_root": {"path": str(prefix)},
+                "profile_dir": str(game.profile),
+                "filemap_path": str(game.filemap),
+            }
+            game.restore = lambda **_kwargs: self.fail("restore must not run")
+            game.get_deploy_active = lambda: True
+            game.get_prefix_path = lambda: prefix
+            game.get_deployment_context = lambda: context
+            logs, errors, blocked = [], [], []
+            with patch("Utils.deployment.pipeline.report_failure") as report:
+                result = run_deploy_pipeline(
+                    game, "default", log_fn=logs.append, do_backup=False,
+                    error_fn=errors.append, validation_error_fn=blocked.append)
+                self.assertFalse(result)
+                self.assertEqual(errors, [])
+                self.assertEqual(len(blocked), 1, logs)
+                self.assertIn(str(prefix), blocked[0])
+                report.assert_not_called()
+
+                prefix.mkdir(parents=True)
+                blocked.clear()
+                run_deploy_pipeline(
+                    game, "default", log_fn=logs.append, do_backup=False,
+                    validation_error_fn=blocked.append)
+                self.assertEqual(blocked, [])
+
     def test_standard_transfer_errors_fail_without_success_commit(self) -> None:
         for error_number in (errno.EACCES, errno.EIO, errno.EROFS):
             with self.subTest(errno=error_number):
