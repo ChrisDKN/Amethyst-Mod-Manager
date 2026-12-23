@@ -1,7 +1,11 @@
+using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
+using System.Threading.Tasks;
 using TrRebootTools.Shared.Util;
 
 namespace TrRebootTools.Shared.Cdc
@@ -12,6 +16,8 @@ namespace TrRebootTools.Shared.Cdc
         private const int Version = 9;
 
         private readonly ResourceUsageCache? _baseCache;
+        private ConcurrentDictionary<ResourceKey, string?>? _preparedNames;
+        private ConcurrentDictionary<(int, ulong, ResourceDescriptor), (int[], int[])>? _preparedSoundBanks;
         private readonly ResourceNameMemo? _resourceNames;
         private Dictionary<ResourceKey, Dictionary<ArchiveFileKey, int>> _resourceUsages = new();
         private readonly Dictionary<(ResourceType, int), List<ulong>> _resourceLocales = new();
@@ -70,6 +76,141 @@ namespace TrRebootTools.Shared.Cdc
             }
         }
 
+        /// <summary>Same result as the sequential overload, but reads the archives from several threads.</summary>
+        public void AddArchiveSet(ArchiveSet archiveSet, Func<ArchiveSet> openArchiveSet, ITaskProgress? progress, CancellationToken cancellationToken)
+        {
+            ConcurrentBag<ArchiveSet> pool = [];
+            try
+            {
+                progress?.Begin("Creating resource usage cache...");
+                AddFilesParallel(archiveSet, openArchiveSet, pool, progress, cancellationToken);
+            }
+            catch (AggregateException ex)
+            {
+                ExceptionDispatchInfo.Throw(ex.Flatten().InnerExceptions[0]);
+            }
+            finally
+            {
+                foreach (ArchiveSet workerSet in pool)
+                {
+                    workerSet.Dispose();
+                }
+                _preparedNames = null;
+                _preparedSoundBanks = null;
+                progress?.End();
+            }
+        }
+
+        private void AddFilesParallel(ArchiveSet archiveSet, Func<ArchiveSet> openArchiveSet, ConcurrentBag<ArchiveSet> pool, ITaskProgress? progress, CancellationToken cancellationToken)
+        {
+            const int batchSize = 256;
+            // Archive streams are not thread-safe, so every worker uses its own archive set.
+            ParallelOptions options = new()
+            {
+                CancellationToken = cancellationToken,
+                MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount - 1, 1, 4)
+            };
+            void Run(int count, Action<int, ArchiveSet> body) =>
+                Parallel.For(0, count, options,
+                             () => pool.TryTake(out ArchiveSet? pooled) ? pooled : openArchiveSet(),
+                             (i, _, workerSet) => { body(i, workerSet); return workerSet; },
+                             pool.Add);
+
+            List<ArchiveFileDescriptor> collectionFiles = GetCollectionFiles(archiveSet.Files, archiveSet);
+            ulong localePlatformMask = CdcGameInfo.Get(archiveSet.Game).LocalePlatformMask;
+            bool parseWwiseSoundBanks = CdcGameInfo.Get(archiveSet.Game).UsesWwise;
+            HashSet<(int, ulong, ResourceDescriptor)> seenSoundBanks = [];
+            object progressLock = new();
+
+            for (int start = 0; start < collectionFiles.Count; start += batchSize)
+            {
+                int count = Math.Min(batchSize, collectionFiles.Count - start);
+                int batchStart = start;
+                ResourceCollection?[] collections = new ResourceCollection?[count];
+                Run(count, (i, workerSet) => collections[i] = workerSet.GetResourceCollection(collectionFiles[batchStart + i]));
+
+                // Plan in the original order: a name comes from the first collection that uses the resource.
+                HashSet<ResourceKey> planned = [];
+                List<(ResourceCollection Collection, List<ResourceDescriptor> Resources)> nameJobs = [];
+                List<ResourceDescriptor> soundBankJobs = [];
+                foreach (ResourceCollection? collection in collections)
+                {
+                    if (collection == null)
+                        continue;
+
+                    List<ResourceDescriptor>? animations = null;
+                    foreach (ResourceDescriptor resource in collection.Resources)
+                    {
+                        if ((resource.Locale & localePlatformMask) != localePlatformMask)
+                            continue;
+
+                        if (!_resourceUsages.ContainsKey(resource) && planned.Add(resource))
+                        {
+                            // Animation names come from the collection's library, which is loaded once per collection.
+                            if (resource.Type != ResourceType.Animation)
+                            {
+                                nameJobs.Add((collection, [resource]));
+                            }
+                            else if (animations != null)
+                            {
+                                animations.Add(resource);
+                            }
+                            else
+                            {
+                                animations = [resource];
+                                nameJobs.Add((collection, animations));
+                            }
+                        }
+                        if (resource.Type == ResourceType.SoundBank && parseWwiseSoundBanks &&
+                            seenSoundBanks.Add((resource.Id, resource.Locale, resource)))
+                        {
+                            soundBankJobs.Add(resource);
+                        }
+                    }
+                }
+
+                int completedJobs = 0;
+                int totalJobs = nameJobs.Count + soundBankJobs.Count;
+                void CompleteJob()
+                {
+                    int completed = Interlocked.Increment(ref completedJobs);
+                    if (progress == null || completed % 64 != 0)
+                        return;
+
+                    lock (progressLock)
+                    {
+                        progress.Report((batchStart + count * ((float)completed / totalJobs)) / collectionFiles.Count);
+                    }
+                }
+
+                ConcurrentDictionary<ResourceKey, string?> names = new();
+                Run(nameJobs.Count, (i, workerSet) =>
+                {
+                    foreach (ResourceDescriptor resource in nameJobs[i].Resources)
+                    {
+                        names[resource] = ResourceNaming.ReadOriginalFilePath(workerSet, nameJobs[i].Collection, resource);
+                    }
+                    CompleteJob();
+                });
+                ConcurrentDictionary<(int, ulong, ResourceDescriptor), (int[], int[])> soundBanks = new();
+                Run(soundBankJobs.Count, (i, workerSet) =>
+                {
+                    ResourceDescriptor resource = soundBankJobs[i];
+                    soundBanks[(resource.Id, resource.Locale, resource)] = ReadWwiseSoundIds(workerSet, resource);
+                    CompleteJob();
+                });
+
+                _preparedNames = names;
+                _preparedSoundBanks = soundBanks;
+                foreach (ResourceCollection? collection in collections)
+                {
+                    if (collection != null)
+                        AddResourceCollection(archiveSet, collection);
+                }
+                progress?.Report((float)(start + count) / collectionFiles.Count);
+            }
+        }
+
         public void AddArchives(IEnumerable<Archive> archives, ArchiveSet archiveSet)
         {
             foreach (Archive archive in archives)
@@ -85,7 +226,7 @@ namespace TrRebootTools.Shared.Cdc
 
         private void AddFiles(IEnumerable<ArchiveFileDescriptor> files, ArchiveSet archiveSet, ITaskProgress? progress, CancellationToken cancellationToken)
         {
-            List<ArchiveFileDescriptor> collectionFiles = files.Where(f => CdcHash.Lookup(f.NameHash, archiveSet.Game)?.EndsWith(".drm") ?? false).ToList();
+            List<ArchiveFileDescriptor> collectionFiles = GetCollectionFiles(files, archiveSet);
             int collectionIdx = 0;
             foreach (ArchiveFileDescriptor collectionFile in collectionFiles)
             {
@@ -98,6 +239,11 @@ namespace TrRebootTools.Shared.Cdc
                 collectionIdx++;
                 progress?.Report((float)collectionIdx / collectionFiles.Count);
             }
+        }
+
+        private static List<ArchiveFileDescriptor> GetCollectionFiles(IEnumerable<ArchiveFileDescriptor> files, ArchiveSet archiveSet)
+        {
+            return files.Where(f => CdcHash.Lookup(f.NameHash, archiveSet.Game)?.EndsWith(".drm") ?? false).ToList();
         }
 
         public void AddResourceCollection(ArchiveSet archiveSet, ResourceCollection collection)
@@ -127,7 +273,9 @@ namespace TrRebootTools.Shared.Cdc
             ResourceDescriptor resource = collection.Resources[resourceIdx];
             if (!_resourceUsages.ContainsKey(resource))
             {
-                string? originalFilePath = _resourceNames != null
+                string? originalFilePath = _preparedNames != null
+                    ? _preparedNames[resource]
+                    : _resourceNames != null
                     ? _resourceNames.Read(archiveSet, collection, resource)
                     : ResourceNaming.ReadOriginalFilePath(archiveSet, collection, resource);
                 if (originalFilePath != null)
@@ -165,25 +313,35 @@ namespace TrRebootTools.Shared.Cdc
 
         private void AddWwiseSoundBank(ArchiveSet archiveSet, ResourceDescriptor resource)
         {
-            WwiseSoundBank bank;
-            using (Stream stream = archiveSet.OpenResource(resource))
-            {
-                bank = new WwiseSoundBank(stream);
-            }
+            int[] embeddedSoundIds;
+            int[] referencedSoundIds;
+            if (_preparedSoundBanks == null)
+                (embeddedSoundIds, referencedSoundIds) = ReadWwiseSoundIds(archiveSet, resource);
+            else if (!_preparedSoundBanks.TryRemove((resource.Id, resource.Locale, resource), out var prepared))
+                return;     // Already added through an earlier collection
+            else
+                (embeddedSoundIds, referencedSoundIds) = prepared;
 
             int index = 0;
-            foreach (int soundId in bank.EmbeddedSounds.Keys)
+            foreach (int soundId in embeddedSoundIds)
             {
                 _wwiseSoundUsages.GetOrAdd(soundId, () => [])
                                  .Add(new WwiseSoundBankItemReference(resource.Id, resource.Locale, WwiseSoundBankItemReferenceType.DataIndex, index++));
             }
 
             index = 0;
-            foreach (int soundId in bank.ReferencedSoundIds)
+            foreach (int soundId in referencedSoundIds)
             {
                 _wwiseSoundUsages.GetOrAdd(soundId, () => [])
                                  .Add(new WwiseSoundBankItemReference(resource.Id, resource.Locale, WwiseSoundBankItemReferenceType.Event, index++));
             }
+        }
+
+        private static (int[] Embedded, int[] Referenced) ReadWwiseSoundIds(ArchiveSet archiveSet, ResourceDescriptor resource)
+        {
+            using Stream stream = archiveSet.OpenResource(resource);
+            WwiseSoundBank bank = new(stream);
+            return (bank.EmbeddedSounds.Keys.ToArray(), bank.ReferencedSoundIds.ToArray());
         }
 
         public bool TryGetResourceKeyByOriginalFilePath(string filePath, out ResourceKey resourceKey)

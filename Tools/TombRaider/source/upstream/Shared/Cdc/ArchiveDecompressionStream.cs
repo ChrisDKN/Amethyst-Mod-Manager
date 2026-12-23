@@ -10,6 +10,7 @@ namespace TrRebootTools.Shared.Cdc
         private const int Magic = 0x4D524443;
 
         private readonly bool _leaveOpen;
+        private readonly bool _streaming;
 
         private readonly List<Chunk> _chunks = [];
         private long _position;
@@ -27,8 +28,10 @@ namespace TrRebootTools.Shared.Cdc
             return BitConverter.ToInt32(magic) == Magic;
         }
 
-        public ArchiveDecompressionStream(Stream archivePartStream, ArchiveBlobDescriptor blobDesc, bool leaveOpen)
+        /// <param name="streaming">Inflate only what is read, instead of whole chunks. Nothing else may use the archive part stream meanwhile.</param>
+        public ArchiveDecompressionStream(Stream archivePartStream, ArchiveBlobDescriptor blobDesc, bool leaveOpen, bool streaming = false)
         {
+            _streaming = streaming;
             ArchivePartStream = archivePartStream;
             BlobDescriptor = blobDesc;
             _leaveOpen = leaveOpen;
@@ -80,7 +83,7 @@ namespace TrRebootTools.Shared.Cdc
             while (count > 0 && _currentChunkStream != null)
             {
                 int chunkReadSize = Math.Min(count, _remainingChunkSize);
-                _currentChunkStream.Read(buffer, offset, chunkReadSize);
+                _currentChunkStream.ReadAtLeast(buffer.AsSpan(offset, chunkReadSize), chunkReadSize, false);
                 offset += chunkReadSize;
                 count -= chunkReadSize;
                 totalReadSize += chunkReadSize;
@@ -128,6 +131,11 @@ namespace TrRebootTools.Shared.Cdc
             else
             {
                 ArchivePartStream.Position += 2;
+                if (_streaming)
+                {
+                    _currentChunkStream = new DeflateStream(ArchivePartStream, CompressionMode.Decompress, true);
+                    return;
+                }
                 using Stream decompressStream = new DeflateStream(ArchivePartStream, CompressionMode.Decompress, true);
                 byte[] data = new BinaryReader(decompressStream).ReadBytes(chunk.UncompressedSize);
                 _currentChunkStream = new MemoryStream(data);

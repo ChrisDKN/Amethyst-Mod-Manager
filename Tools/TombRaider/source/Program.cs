@@ -128,7 +128,7 @@ internal static class Program
                 catch (Exception ex) when (ex is IOException or ArgumentException) { cache = new(); }
                 if (!loaded)
                 {
-                    cache.AddArchiveSet(stock, progress, cancellation.Token);
+                    cache.AddArchiveSet(stock, () => ArchiveSet.Open(request.Workspace, true, false, game), progress, cancellation.Token);
                     progress.Begin("Saving resource usage cache...");
                     var temporary = Path.Combine(request.Cache, Guid.NewGuid().ToString("N"));
                     Directory.CreateDirectory(temporary);

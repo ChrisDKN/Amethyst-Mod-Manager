@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -28,8 +29,10 @@ namespace TrRebootTools.Shared.Cdc.Tr2013
                 { (ResourceType.Texture, 0),                    [".dds", ".pcd9"] }
             };
 
-        private ResourceCollection? _lastAnimCollection;
-        private readonly Dictionary<int, string> _animNames = new();
+        // Per thread: the usage cache reads names from several threads at once.
+        [ThreadStatic] private static ResourceCollection? _lastAnimCollection;
+        [ThreadStatic] private static Dictionary<int, string>? _animNamesOfThread;
+        private static Dictionary<int, string> _animNames => _animNamesOfThread ??= new();
 
         protected override Dictionary<(ResourceType, ResourceSubType), string[]> Mappings => _mappings;
 
@@ -46,7 +49,7 @@ namespace TrRebootTools.Shared.Cdc.Tr2013
                     if (archiveSet.GetArchive(resource.ArchiveId, resource.ArchiveSubId) == null)
                         return null;
 
-                    using Stream stream = archiveSet.OpenResource(resource);
+                    using Stream stream = archiveSet.OpenResource(resource, streaming: true);
                     return ReadOriginalFilePathInstance(stream, resource.Type);
                 }
 

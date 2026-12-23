@@ -8,7 +8,9 @@ namespace TrRebootTools.Shared.Util
 {
     public static class IoExtensions
     {
-        private static readonly byte[] TempBuffer = new byte[0x2000];
+        // Per thread: the usage cache reads strings from several threads at once.
+        [ThreadStatic] private static byte[]? _tempBuffer;
+        private static byte[] TempBuffer => _tempBuffer ??= new byte[0x2000];
 
         public static float[] ReadFloatArray(this BinaryReader reader, int count)
         {

@@ -446,9 +446,9 @@ namespace TrRebootTools.Shared.Cdc
             return _archives[(file.ArchiveId, file.ArchiveSubId)].OpenFile(file);
         }
 
-        public Stream OpenResource(ResourceDescriptor resource)
+        public Stream OpenResource(ResourceDescriptor resource, bool streaming = false)
         {
-            return _archives[(resource.ArchiveId, resource.ArchiveSubId)].OpenResource(resource);
+            return _archives[(resource.ArchiveId, resource.ArchiveSubId)].OpenResource(resource, streaming);
         }
 
         public Stream? TryOpenResource(ResourceDescriptor resource)

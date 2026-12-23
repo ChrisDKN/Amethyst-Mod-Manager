@@ -231,7 +231,7 @@ namespace TrRebootTools.Shared.Cdc
                 return new WindowedStream(partStream, file.Offset, file.Length);
         }
 
-        public Stream OpenResource(ResourceDescriptor resource)
+        public Stream OpenResource(ResourceDescriptor resource, bool streaming = false)
         {
             if (resource.ArchiveId != Id || resource.ArchiveSubId != SubId)
                 throw new ArgumentException("Resource reference does not match archive", nameof(resource));
@@ -240,7 +240,7 @@ namespace TrRebootTools.Shared.Cdc
             if (resource.RefDefinitionsSize + resource.BodySize == resource.Length)
                 return new WindowedStream(stream, resource.Offset, resource.Length);
 
-            return new ArchiveDecompressionStream(stream, resource, true);
+            return new ArchiveDecompressionStream(stream, resource, true, streaming);
         }
 
         public ArchiveFileDescriptor AddFile(ArchiveFileKey identifier, byte[] data)
