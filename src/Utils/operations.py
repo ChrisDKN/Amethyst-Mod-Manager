@@ -128,7 +128,8 @@ def _write_metadata(fd: int, metadata: dict[str, Any]) -> None:
     while remaining:
         written = os.write(fd, remaining)
         remaining = remaining[written:]
-    os.fsync(fd)
+    # No fsync: this only names the live holder of a lock that a crash releases,
+    # and waiting for a busy disk here stalls every metadata read.
 
 
 class OperationLease:

@@ -314,6 +314,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
     _framework_statuses_ready = Signal(int, object)
     # Deploy/restore worker → UI thread (thread-safe queued connections).
     _op_progress = Signal(int, int, object)   # (done, total, phase|None)
+    _req_ignore_saved = Signal(object, object)   # (staging, changed mod names)
+    _together_found = Signal(object)   # (request, launcher path|None, error|None)
     _op_done = Signal(str, bool, object, str, bool)  # (kind, success, warnings, error, validation_blocked)
     # Install worker → UI thread.
     _install_done = Signal(int, int, object)   # (ok_count, total, names-list)
@@ -614,6 +616,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # DEPLOYED Data folder: label per holder, so two tools can't clear each
         # other's lock. Non-empty = deploy/restore/play refuse (_tool_busy).
         self._tool_locks: dict[str, str] = {}
+        self._req_ignore_writer = None
+        self._together_lookup = None
+        self._req_ignore_saved.connect(self._on_req_ignore_saved)
+        self._together_found.connect(self._on_together_found)
         self._quit_tools_overlay = None
         self._quit_despite_tools = False
         self._quit_tools_waiting = False
@@ -10931,47 +10937,66 @@ class MainWindow(QMainWindow, PluginPanelControls):
         """Per-requirement ignore from the Missing Requirements panel: add or
         remove *req_id* in the ignoredRequirements meta.ini field of each owning
         mod in *owner_names*, then re-run the light flag pass so the ⚠ flag
-        updates immediately. Ignored ids stay in missingRequirements - the panel
+        updates. Written by one worker, in click order: an install can hold the
+        metadata lock or keep the disk busy for seconds. Ignored ids stay in missingRequirements - the panel
         keeps listing them (checked) so they can be un-ignored later."""
         staging = self._gs.staging_dir()
         if staging is None:
             return
         from Nexus.nexus_meta import read_meta, write_meta
+        from Utils.mods.metadata import meta_file_lock
         from gui_qt.modlist.data import _parse_missing_req_pairs
+        from gui_qt.runtime.safe_emit import safe_emit
         rid = int(req_id or 0)
         if rid <= 0:
             return
-        changed = False
-        for nm in owner_names or ():
+        names = list(owner_names or ())
+
+        def save(nm) -> bool:
             meta_path = staging / nm / "meta.ini"
-            try:
-                meta = read_meta(meta_path)
-            except Exception:
-                continue
-            cur = dict(_parse_missing_req_pairs(
-                getattr(meta, "ignored_requirements", "") or ""))
-            if ignored:
-                if rid in cur:
-                    continue
-                # ';' would corrupt the pair format (same rule the checkers use).
-                cur[rid] = (req_name or "").replace(";", ",")
-            else:
-                if rid not in cur:
-                    continue
-                del cur[rid]
-            meta.ignored_requirements = ";".join(
-                f"{m}:{n}" for m, n in cur.items())
-            try:
+            with meta_file_lock(meta_path):
+                try:
+                    meta = read_meta(meta_path)
+                except Exception:
+                    return False
+                cur = dict(_parse_missing_req_pairs(
+                    getattr(meta, "ignored_requirements", "") or ""))
+                if ignored == (rid in cur):
+                    return False
+                if ignored:
+                    # ';' would corrupt the pair format (same rule the checkers use).
+                    cur[rid] = (req_name or "").replace(";", ",")
+                else:
+                    del cur[rid]
+                meta.ignored_requirements = ";".join(
+                    f"{m}:{n}" for m, n in cur.items())
                 write_meta(meta_path, meta)
-                changed = True
-            except Exception as exc:
+                return True
+
+        def worker():
+            changed = False
+            for nm in names:
+                try:
+                    changed |= save(nm)
+                except Exception as exc:
+                    self._append_log(
+                        f"[nexus] could not save ignored requirement for {nm}: {exc}")
+            if changed:
                 self._append_log(
-                    f"[nexus] could not save ignored requirement for {nm}: {exc}")
-        if changed:
-            self._append_log(
-                f"[nexus] {'ignored' if ignored else 'un-ignored'} requirement "
-                f"'{req_name or rid}' for: {', '.join(owner_names)}")
-            self._refresh_modlist_flags(owner_names)
+                    f"[nexus] {'ignored' if ignored else 'un-ignored'} requirement "
+                    f"'{req_name or rid}' for: {', '.join(names)}")
+                safe_emit(self._req_ignore_saved, staging, names)
+
+        if self._req_ignore_writer is None:
+            # An executor also finishes queued writes when the app is closed.
+            from concurrent.futures import ThreadPoolExecutor
+            self._req_ignore_writer = ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix="req-ignore")
+        self._req_ignore_writer.submit(worker)
+
+    def _on_req_ignore_saved(self, staging, names):
+        if staging == self._gs.staging_dir():
+            self._refresh_modlist_flags(names)
 
     def _close_missing_reqs_tab(self):
         """Close the Missing Requirements panel. Only refresh flags when an Ignore
@@ -13707,8 +13732,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # An exception escaping a Qt slot only prints to stderr - invisible in
         # a flatpak/AppImage GUI launch, so the button would "do nothing".
         # Surface it in the log + a toast instead.
+        self._try_play()
+
+    def _try_play(self, **kwargs):
+        """_do_play, with any exception logged and shown to the user."""
         try:
-            self._do_play()
+            self._do_play(**kwargs)
         except Exception as exc:
             import traceback
             self._append_log(f"Play error: {exc!r}")
@@ -13895,7 +13924,53 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._on_play_dispatched(session)
             failed(str(exc))
 
-    def _do_play(self, *, together_choice=None):
+    def _find_together(self, game, entry, together_choice):
+        """Look for Skyrim Together, then resume Play: a running profile rebuild
+        holds the file graph this has to read."""
+        if self._together_lookup is not None:
+            return
+        request = self._together_lookup = {
+            "game": game, "profile": self._gs.profile, "entry": entry,
+            "choice": together_choice, "toast": False}
+
+        def worker():
+            from gui_qt.runtime.safe_emit import safe_emit
+            from Utils.bethesda.skyrim_together import find_launcher
+            path = error = None
+            try:
+                path = find_launcher(game)
+            except Exception as exc:
+                error = exc
+            safe_emit(self._together_found, (request, path, error))
+
+        def still_looking():
+            if self._together_lookup is request:
+                request["toast"] = True
+                self._start_play_toast(self.tr("Launching {0}…").format(entry))
+
+        import threading
+        threading.Thread(target=worker, daemon=True, name="find-together").start()
+        QTimer.singleShot(400, still_looking)
+
+    def _on_together_found(self, result):
+        request, path, error = result
+        self._together_lookup = None
+        if request["toast"]:
+            self._end_play_toast()
+        if (self._gs.game is not request["game"]
+                or self._gs.profile != request["profile"]
+                or self._play_exe_selector.current() != request["entry"]):
+            self._append_log("Play: cancelled - the selection changed before launch.")
+            return
+        if error is not None:
+            self._append_log(f"Play error: {error!r}")
+            self._play_failed(f"{error!r}")
+            return
+        self._try_play(together_choice=request["choice"], together_exe=path)
+
+    def _do_play(self, *, together_choice=None, together_exe=...):
+        """Launch the selected entry. *together_exe* is the finished Skyrim
+        Together lookup (a path or None); ``...`` means not looked up yet."""
         game = self._gs.game
         if game is None or not game.is_configured():
             self._notify(self.tr("No configured game selected."), "warning")
@@ -13938,8 +14013,14 @@ class MainWindow(QMainWindow, PluginPanelControls):
         exe_path = self._play_exe_paths.get(label)
         log_executable = exe_path
         from Utils.bethesda import skyrim_together
+        if together_exe is ...:
+            if (getattr(game, "game_id", "") == "skyrim_se"
+                    and (together_choice is not False if exe_path is None
+                         else skyrim_together.is_launcher(game, exe_path))):
+                self._find_together(game, entry, together_choice)
+                return
+            together_exe = None
         if exe_path is None and together_choice is not False:
-            together_exe = skyrim_together.find_launcher(game)
             if together_exe is not None:
                 if together_choice is None:
                     from gui_qt.dialogs.confirm import ConfirmOverlay
@@ -13948,11 +14029,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     def _choose_together(choice):
                         if (self._gs.game is game and self._gs.profile == profile
                                 and self._play_exe_selector.current() == label):
-                            try:
-                                self._do_play(together_choice=choice)
-                            except Exception as exc:
-                                self._append_log(f"Play error: {exc!r}")
-                                self._play_failed(str(exc))
+                            self._try_play(together_choice=choice)
 
                     ConfirmOverlay.show_over(
                         self, self.tr("Skyrim Together detected"),
@@ -13971,7 +14048,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         together_launch = (exe_path is not None
                            and skyrim_together.is_launcher(game, exe_path))
         if together_launch:
-            exe_path = skyrim_together.find_launcher(game) or exe_path
+            exe_path = together_exe or exe_path
         if companions and (exe_path is None or exe_launch.is_game_launch_exe(game, exe_path)):
             if any(name == game.name or (
                     (path := self._play_exe_paths.get(name)) is not None
