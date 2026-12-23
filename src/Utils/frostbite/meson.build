@@ -9,5 +9,6 @@ py.install_sources(
   'index.py',
   'merge.py',
   'mods.py',
+  'texttable.py',
   subdir: 'Utils/frostbite',
 )

@@ -32,7 +32,9 @@ from Utils.frostbite.cas import Catalogue, unpack_payload  # noqa: E402
 from Utils.frostbite.game import GameData, read_toc, write_toc  # noqa: E402
 from Utils.frostbite.index import GameIndex, fingerprint  # noqa: E402
 from Utils.frostbite.merge import build_patch  # noqa: E402
-from Utils.frostbite.mods import read_patch_mod  # noqa: E402
+from Utils.frostbite.mods import patch_mod_members, read_patch_mod  # noqa: E402
+from Utils.frostbite import texttable  # noqa: E402
+from Utils.frostbite.texttable import TextTable, read_text_table, write_text_table  # noqa: E402
 
 _GUID = uuid.UUID("223ddc49-6335-49db-92b8-f29cf82ed74d")
 _MESH_GUID = uuid.UUID("5a97057b-9304-59af-9ba4-64c116ae2ec5")
@@ -572,6 +574,125 @@ def test_merge_replaces_resources_in_every_bundle_holding_them() -> None:
         assert archive[:4] == b"\xfa\xce\x0f\xf0" and len(archive) == 3 * 32 + len(plot + mesh + chunk)
 
 
+def _text_table(texts: dict[int, str], declensions: tuple = ()) -> bytes:
+    table = TextTable(unknown=(1, 2, 3), node_offset=40 + 8 * (2 + len(declensions)),
+                      nodes=[], texts=dict(texts), blocks=[b"\x01" * 8, b""],
+                      declensions=[dict(forms) for forms in declensions])
+    return write_text_table(table)[0]
+
+
+def _text_edits(index: int, name: str, rid: int, texts: dict[int, str],
+                adjectives: dict[int, list[str]] | None = None) -> tuple[bytes, bytes]:
+    """A text mod's record and payload, as Frosty's localization plugin writes them."""
+    def text(value: str) -> bytes:
+        raw = value.encode("utf-8")
+        return bytes([len(raw)]) + raw
+
+    payload = _cstr("BiowareLocalizationPlugin.LocalizedResources.ModifiedLocalizationResource, "
+                    "BiowareLocalizationPlugin, Version=1.0.0.0, Culture=neutral")
+    payload += struct.pack("<IQi", 2 if adjectives else 1, rid, len(texts))
+    payload += b"".join(struct.pack("<I", number) + text(value) for number, value in texts.items())
+    if adjectives:
+        payload += struct.pack("<i", len(adjectives))
+        for number, forms in adjectives.items():
+            payload += struct.pack("<Ii", number, len(forms)) + b"".join(map(text, forms))
+    record = (_base(2, index, name, payload, 5)[:-4 - 5 - 4] + struct.pack("<i", texttable.HANDLER)
+              + _cstr("user") + struct.pack("<i", 0)
+              + struct.pack("<IQi", texttable.RES_TYPE, rid, 0))
+    return record, payload
+
+
+def test_text_table_keeps_its_layout_and_takes_new_characters() -> None:
+    plain, flagged = 0x10, 0x80000010
+    data = _text_table({0x20: "Hello", plain: "Hello", flagged: "Maker", 0x05: ""},
+                       declensions=({0x2000002A: "red", 0x40000029: "old"},))
+    table = read_text_table(data)
+    assert table.texts == {0x05: "", plain: "Hello", flagged: "Maker", 0x20: "Hello"}
+    # Ids are ordered by their low 29 bits, a flagged one after its twin.
+    assert list(table.texts) == [0x05, plain, flagged, 0x20]
+    assert list(table.declensions[0]) == [0x40000029, 0x2000002A]
+    assert table.blocks == [b"\x01" * 8, b""] and table.unknown == (1, 2, 3)
+    # The header gives the longest text in UTF-8 bytes.
+    assert struct.unpack_from("<I", data, 20)[0] == 5
+    # Equal texts are stored once.
+    assert table.order.count("Hello") == 1
+    assert write_text_table(table) == (data, data[8:12] + bytes(12))
+
+    # A changed line keeps the tree while it needs no new character ...
+    table.texts[plain] = "Hole"
+    kept, meta = write_text_table(table)
+    assert read_text_table(kept).nodes == table.nodes
+    assert meta == kept[8:12] + bytes(12) and len(kept) % 4 == 0
+    # ... and gets a new one otherwise, also past the Basic Multilingual Plane.
+    table.texts[0x21] = "Żółć \U0001F600"
+    grown_data = write_text_table(table)[0]
+    assert struct.unpack_from("<I", grown_data, 20)[0] == len("Żółć \U0001F600".encode("utf-8"))
+    grown = read_text_table(grown_data)
+    assert grown.nodes != table.nodes
+    assert grown.texts == {**table.texts} and grown.declensions == table.declensions
+    assert grown.texts[plain] == "Hole" and grown.texts[0x20] == "Hello"
+
+    empty = _text_table({})
+    assert len(empty) == 64 and read_text_table(empty).texts == {}
+    try:
+        read_text_table(b"\0" * 64)
+    except FormatError as exc:
+        assert "not a text table" in str(exc)
+    else:
+        raise AssertionError("a table without the magic was accepted")
+
+
+def test_merge_applies_the_lines_of_every_text_mod() -> None:
+    old = _text_table({1: "Start", 2: "Options", 3: "Quit"},
+                      declensions=({0x20000007: "sharp"}, {0x20000007: "sharper"}))
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "game"
+        _merge_game(root, inline_res=_block(old))
+        first = _write_fbmod(Path(tmp) / "first.fbmod", [
+            _text_edits(0, "da3/mesh", 1, {1: "Begin", 2: "Settings"}),
+            _text_edits(1, "da3/nothere", 1, {1: "lost"}),
+        ])
+        second = _write_fbmod(Path(tmp) / "second.fbmod", [
+            _text_edits(0, "da3/Mesh", 9, {2: "Préférences", 4: "New line"},
+                        {0x20000007: ["keen", "keener", "keenest"]}),
+        ])
+        game = GameData(root, ignore_update_folders=("Patch_Merged",))
+        index = GameIndex.open(game, Path(tmp) / "index.sqlite")
+        output = root / "Update/Patch_Merged"
+        try:
+            report = build_patch(game, index, [read_patch_mod(first), read_patch_mod(second)], output)
+        finally:
+            index.close()
+
+        assert report.resources == 1, report
+        assert any("da3/nothere" in warning and "no such text table" in warning
+                   for warning in report.warnings), report.warnings
+        assert any("another version" in warning for warning in report.warnings)
+        assert any("3 forms" in warning for warning in report.warnings)
+        assert not any("handler" in warning for warning in report.warnings)
+        # Each changed line is a conflict entry of its own, not the whole table.
+        assert patch_mod_members(first) == [
+            "text/da3/mesh/00000001", "text/da3/mesh/00000002", "text/da3/nothere/00000001"]
+        assert patch_mod_members(second) == [
+            "text/da3/mesh/00000002", "text/da3/mesh/00000004",
+            "text/da3/mesh/adjective/20000007"]
+
+        merged = GameData(root, patch_folder="Patch_Merged")
+        found = {sb.name: sb for sb in merged.superbundles()}
+        shared = {entry["id"]: bundle for entry, bundle in merged.bundles(found["win32/globals"])}
+        res = shared["win32/shared"]["res"][0]
+        stored = res["idata"]
+        table = read_text_table(binary_bundle.unpack_blocks(stored))
+        # Both mods' lines are in; the later mod wins the line both change.
+        assert table.texts == {1: "Begin", 2: "Préférences", 3: "Quit", 4: "New line"}
+        assert table.declensions == [{0x20000007: "keen"}, {0x20000007: "keener"}]
+        assert res["sha1"] == Sha1(hashlib.sha1(stored).digest())
+        assert res["resType"] == 7 and res["resRid"] == Long(1)
+        raw = binary_bundle.unpack_blocks(stored)
+        assert res["originalSize"] == Long(len(raw)) and res["resMeta"] == raw[8:12] + bytes(12)
+        assert Catalogue(merged.patch_dir).read(hashlib.sha1(stored).digest()) == stored
+
+
 def test_merge_daimod_adds_chunks_and_keeps_removed_ones() -> None:
     mesh, added = _block(b"daimod mesh"), _block(b"streamed")
     other = uuid.UUID("11111111-2222-3333-4444-555555555555")
@@ -950,6 +1071,8 @@ def main() -> None:
         test_game_layout_resolves_base_patch_and_dlc_files,
         test_index_lookups_and_cache_reuse,
         test_merge_replaces_resources_in_every_bundle_holding_them,
+        test_text_table_keeps_its_layout_and_takes_new_characters,
+        test_merge_applies_the_lines_of_every_text_mod,
         test_merge_daimod_adds_chunks_and_keeps_removed_ones,
         test_merge_daimod_swaps_a_texture_chunk_and_drops_losing_variants,
         test_merge_gives_a_replaced_base_chunk_a_new_id,

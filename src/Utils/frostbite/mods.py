@@ -18,12 +18,14 @@ as the game's archives hold them (already compressed).
 from __future__ import annotations
 
 import mmap
+import struct
 import uuid
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .binary import FormatError, Reader, fnv1
+from . import texttable
 from .db import read_db
 
 _FBMOD_MAGIC = b"FROSTY\x00\x01"
@@ -117,16 +119,28 @@ def patch_mod_members(path) -> list[str]:
     ``chunk/<guid>``: two mods naming the same entry replace the same game
     resource, and the merge lets only the later one through. A file that
     cannot be read lists nothing.
+
+    A text mod changes single lines of a text table, and the merge combines
+    them, so each line is an entry of its own: ``text/<table>/<line id>``.
     """
     try:
         mod = read_patch_mod(Path(path))
     except (FormatError, OSError, ValueError):
         return []
-    members = {
-        f"{res.kind}/{res.name.lower()}"
-        for res in mod.resources
-        if res.data is not None and res.kind in ("ebx", "res", "chunk")
-    }
+    members = set()
+    for res in mod.resources:
+        if res.data is None or res.kind not in ("ebx", "res", "chunk"):
+            continue
+        name = res.name.lower()
+        if not res.handler:
+            members.add(f"{res.kind}/{name}")
+        elif res.kind == "res" and res.handler == texttable.HANDLER:
+            try:
+                edits = texttable.read_text_edits(res.read_data())
+            except (FormatError, OSError, struct.error):
+                continue
+            members.update(f"text/{name}/{number:08x}" for number in edits.texts)
+            members.update(f"text/{name}/adjective/{number:08x}" for number in edits.adjectives)
     return sorted(members)
 
 

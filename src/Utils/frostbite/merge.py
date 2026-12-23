@@ -11,7 +11,9 @@ are hard-linked from the official patch; only these are written:
   ``package.mft``.
 
 Mods are applied in list order; when two replace the same resource the later
-one wins. Binary superbundles (see ``bundle``) are rewritten too: a changed
+one wins. Text mods are the exception: each brings single lines for a text
+table, and the table is rebuilt with the lines of all of them, see
+``_apply_text_edits``. Binary superbundles (see ``bundle``) are rewritten too: a changed
 bundle becomes a delta against the base game's copy. A replaced chunk that
 the base game lists outside any bundle is stored under a new id, see
 ``_reissue_listed_chunks``.
@@ -36,6 +38,8 @@ from .db import Long, Sha1, read_db, write_db
 from .game import GameData, SuperBundle, read_toc, write_toc
 from .index import GameIndex
 from .mods import PatchMod, PatchResource
+from .texttable import (HANDLER as _TEXT_HANDLER, TextEdits, apply_text_edits,
+                        read_text_edits, read_text_table, write_text_table)
 
 _ARCHIVE_LIMIT = 1 << 30
 _ARCHIVE_ENTRY_MAGIC = b"\xfa\xce\x0f\xf0"
@@ -79,6 +83,10 @@ class _Plan:
     chunk_h32: dict[str, int] = field(default_factory=dict)
     # Payloads the merge rewrote itself, in place of the mod's own bytes.
     rewritten: dict[Key, bytes] = field(default_factory=dict)
+    # Lines text mods change in a text table, and the last mod bringing any.
+    text_edits: dict[Key, tuple[TextEdits, int]] = field(default_factory=dict)
+    # The table ids (res rid) those mods were made against.
+    text_rids: dict[Key, set[int]] = field(default_factory=dict)
     bundles: dict[str, _BundleOps] = field(default_factory=dict)
     # Chunks a superbundle lists itself: replace wherever listed, and list
     # the ones in toc_add if nothing lists them yet.
@@ -148,8 +156,20 @@ def _plan(mods: list[PatchMod], index: GameIndex) -> _Plan:
             if res.kind == "chunk" and res.h32:
                 plan.chunk_h32[key[1]] = res.h32
             if res.handler:
-                plan.warnings.append(
-                    f"{mod.path.name}: {res.name!r} needs a merge handler and was skipped")
+                edits = _text_edits(mod, res, plan) if res.data is not None else None
+                if edits is None:
+                    continue
+                merged = plan.text_edits.get(key, (TextEdits(), number))[0]
+                merged.update(edits)
+                if edits.res_rid:
+                    plan.text_rids.setdefault(key, set()).add(edits.res_rid)
+                plan.text_edits[key] = (merged, number)
+                for bundle in index.bundles_of(*key):
+                    plan.ops(bundle).modify.add(key)
+                for value in res.add_bundles:
+                    bundle = bundle_name(mod, value)
+                    if bundle is not None:
+                        plan.ops(bundle).add.add(key)
                 continue
             if res.data is not None and res.sha1 is None:
                 # Early legacy .fbmod files do not record the payload's hash.
@@ -162,6 +182,8 @@ def _plan(mods: list[PatchMod], index: GameIndex) -> _Plan:
             if res.data is not None:
                 plan.payloads[key] = res
                 plan.owners[key] = number
+                # A whole new table replaces the lines of the mods before it.
+                plan.text_edits.pop(key, None)
             if mod.format != "fbmod":
                 if res.kind == "chunk" and res.data is not None:
                     if mod.format == "daimod" and res.first_mip != -1:
@@ -218,6 +240,24 @@ def _plan(mods: list[PatchMod], index: GameIndex) -> _Plan:
     _drop_orphaned_chunks(plan)
     _reissue_listed_chunks(plan, index)
     return plan
+
+
+def _text_edits(mod: PatchMod, res: PatchResource, plan: _Plan) -> TextEdits | None:
+    """The lines a text mod's entry changes, or None with a warning."""
+    if res.kind != "res" or res.handler != _TEXT_HANDLER:
+        plan.warnings.append(
+            f"{mod.path.name}: {res.name!r} needs a merge handler and was skipped")
+        return None
+    try:
+        data = res.read_data()
+        try:
+            return read_text_edits(data)
+        except FormatError:
+            return read_text_edits(unpack_blocks(data))
+    except (FormatError, OSError, struct.error) as exc:
+        plan.warnings.append(
+            f"{mod.path.name}: text changes for {res.name!r} are unreadable ({exc}); skipped")
+        return None
 
 
 def _drop_orphaned_chunks(plan: _Plan) -> None:
@@ -315,6 +355,8 @@ def _write(game: GameData, index: GameIndex, plan: _Plan, scratch: Path,
     payloads = _PayloadCache(plan)
     originals = _Originals(game, index, superbundles)
     rewritten: dict[str, bytes] = {}   # lowercase relative path -> new content
+    _apply_text_edits(plan, originals)
+    report.resources = len(plan.payloads)
 
     affected: set[str] = set()
     for bundle in plan.bundles:
@@ -379,6 +421,47 @@ def _write(game: GameData, index: GameIndex, plan: _Plan, scratch: Path,
 
     report.version = _write_manifest(official.parent / "package.mft",
                                      scratch / "package.mft", version)
+
+
+def _apply_text_edits(plan: _Plan, originals: "_Originals") -> None:
+    """Rebuild each text table that text mods change lines of.
+
+    The lines go into the game's own table, or into the table of a mod that
+    replaced it as a whole earlier in the list. The result is planned like
+    any replaced resource.
+    """
+    for key, (edits, owner) in sorted(plan.text_edits.items()):
+        try:
+            if key in plan.payloads:
+                res = plan.payloads[key]
+                stored = _planned_data(plan, key)
+                res_type, res_rid = res.res_type, res.res_rid
+            else:
+                item = originals.entry(key)
+                stored = originals.payload(item) if item is not None else None
+                if stored is None:
+                    raise FormatError("the game has no such text table")
+                res_type, res_rid = item.get("resType", 0), int(item.get("resRid", 0))
+            table = read_text_table(unpack_blocks(stored))
+            problems = apply_text_edits(table, edits)
+            raw, meta = write_text_table(table)
+        except (FormatError, OSError, struct.error) as exc:
+            plan.warnings.append(f"text changes for {key[1]!r} were not applied: {exc}")
+            for ops in plan.bundles.values():
+                if key not in plan.payloads:
+                    ops.add.discard(key)
+                    ops.modify.discard(key)
+            continue
+        if plan.text_rids.get(key, set()) - {res_rid & 0xFFFFFFFFFFFFFFFF}:
+            plan.warnings.append(
+                f"text changes for {key[1]!r} were made for another version of the table")
+        plan.warnings.extend(f"{key[1]}: {problem}" for problem in problems)
+        packed = pack_blocks(raw)[0]
+        plan.rewritten[key] = packed
+        plan.payloads[key] = PatchResource(
+            kind="res", name=key[1], sha1=hashlib.sha1(packed).digest(),
+            original_size=len(raw), res_type=res_type, res_rid=res_rid, res_meta=meta)
+        plan.owners[key] = owner
 
 
 def _base_relative(game: GameData, path: Path) -> Path:
