@@ -84,6 +84,30 @@ def _read(path):
     return value
 
 
+@contextmanager
+def validate_once():
+    """Check a set of paths only once while several settings of a game are saved.
+
+    Use inside registry_lock(), which keeps the other games' paths unchanged.
+    """
+    previous = getattr(_registry_state, "validated", None)
+    _registry_state.validated = set() if previous is None else previous
+    try:
+        yield
+    finally:
+        _registry_state.validated = previous
+
+
+def _paths_key(kind, game):
+    """Identifies *kind* of work on these exact paths for validate_once()."""
+    paths = [game.get_game_path(), getattr(game, "get_prefix_path", lambda: None)(),
+             game.get_profile_root(), game.get_mod_staging_path(),
+             getattr(game, "get_effective_mod_staging_path", game.get_mod_staging_path)(),
+             getattr(game, "_active_profile_dir", None),
+             *getattr(game, "get_instance_write_targets", lambda: [])()]
+    return (kind, instance_id(game), *map(str, paths))
+
+
 def validate_name(name, games=(), *, draft=None):
     from Utils.config_paths import get_config_dir, get_default_game_staging_root, get_profiles_dir
     from Utils.downloads.cache import CLEAR_ALL_PRESERVE
@@ -313,17 +337,46 @@ def normalized_path(path, *, prefix=False):
     return path.resolve()
 
 
-def paths_overlap(left, right):
-    left, right = normalized_path(left), normalized_path(right)
-    try:
-        if left.exists() and right.exists() and left.samefile(right):
+class PathOverlap:
+    """Compares folders while looking each one up on disk only once.
+
+    A lookup releases the GIL, so thousands of them freeze the UI for as long
+    as any other thread is busy.
+    """
+
+    def __init__(self):
+        self._normalized = {}
+        self._identities = {}
+
+    def normalize(self, path, *, prefix=False):
+        key = str(path), prefix
+        if key not in self._normalized:
+            self._normalized[key] = normalized_path(path, prefix=prefix)
+        return self._normalized[key]
+
+    def _identity(self, path):
+        if path not in self._identities:
+            try:
+                info = path.stat()
+                self._identities[path] = info.st_dev, info.st_ino
+            except (OSError, ValueError):
+                self._identities[path] = None
+        return self._identities[path]
+
+    def __call__(self, left, right):
+        left, right = self.normalize(left), self.normalize(right)
+        if left == right or left in right.parents or right in left.parents:
             return True
         for child, ancestor in ((left, right), (right, left)):
-            if ancestor.exists() and any(parent.exists() and parent.samefile(ancestor) for parent in child.parents):
+            identity = self._identity(ancestor)
+            if identity is not None and any(
+                    self._identity(path) == identity for path in (child, *child.parents)):
                 return True
-    except OSError:
-        pass
-    return left == right or left in right.parents or right in left.parents
+        return False
+
+
+def paths_overlap(left, right):
+    return PathOverlap()(left, right)
 
 
 def write_targets(game):
@@ -340,7 +393,7 @@ def write_targets(game):
     return result
 
 
-def _saved_targets(folder, games, *, staging_only=False):
+def _saved_targets(folder, games, *, staging_only=False, normalize=normalized_path):
     from Utils.config_paths import get_profiles_dir
     from Utils.profiles.state import read_profile_settings, read_only_profile_state
 
@@ -352,7 +405,7 @@ def _saved_targets(folder, games, *, staging_only=False):
     root = Path(data.get("staging_path") or get_profiles_dir() / folder.name)
     source = games.get(folder.name)
     if staging_only and data.get("game_path"):
-        yield "default", [("staging", str(normalized_path(root)))]
+        yield "default", [("staging", str(normalize(root)))]
     profiles = [] if staging_only else [None, *sorted((root / "profiles").glob("*"))]
     unavailable = source is None or isinstance(source, UnavailableInstance)
     if unavailable and not staging_only:
@@ -379,7 +432,7 @@ def _saved_targets(folder, games, *, staging_only=False):
         result = []
         for label, path in targets:
             if path:
-                result.append((str(label), str(normalized_path(path, prefix=label == "prefix"))))
+                result.append((str(label), str(normalize(path, prefix=label == "prefix"))))
         yield profile_name, result
     if state.get("deploy_active"):
         context = state.get("recovery_context") or {}
@@ -406,6 +459,12 @@ def validate_paths(game, games=None, *, staging_only=False):
     validator = getattr(game, "validate_instance_configuration", None)
     if not staging_only and callable(validator):
         validator()
+    done = getattr(_registry_state, "validated", None)
+    batch_key = (_paths_key("validated", game)
+                 if done is not None and games is None and not staging_only else None)
+    if batch_key is not None and batch_key in done:
+        return
+    overlaps = PathOverlap()
     games = games if games is not None else (_GAMES or _known_games)
     targets = [("staging", str(normalized_path(game.get_profile_root())))] if staging_only else write_targets(game)
     game_root = game.get_game_path()
@@ -414,16 +473,16 @@ def validate_paths(game, games=None, *, staging_only=False):
     staging_data = [staging / name for name in ("mods", "profiles", "overwrite", "Root_Folder", "Root_Backup")]
     staging_data.append(game.get_mod_staging_path())
     staging_data.append(getattr(game, "get_effective_mod_staging_path", game.get_mod_staging_path)())
-    if game_root and any(paths_overlap(game_root, path) for path in staging_data):
+    if game_root and any(overlaps(game_root, path) for path in staging_data):
         raise InstanceError("instance_path_overlap", "The game folder must be separate from mod, profile, and deployment storage.")
-    if prefix and paths_overlap(prefix, staging):
+    if prefix and overlaps(prefix, staging):
         raise InstanceError("instance_path_overlap", "The staging folder must be separate from the game and prefix folders.")
     staging_targets = [(label, path) for label, path in targets if label == "staging"]
     for key, record in _read(get_config_dir() / "instance_reservations.json").items():
         if key == instance_id(game) or not Path(record["staging"]).exists():
             continue
         for label, path in staging_targets:
-            if paths_overlap(path, record["staging"]):
+            if overlaps(path, record["staging"]):
                 raise InstanceError("instance_path_conflict", f"{path} overlaps retained storage for {record['name']}: {record['staging']}.",
                                     {"instance": record["name"], "profile": "retained storage", "path": path,
                                      "target": label, "conflicting_path": record["staging"], "conflicting_target": "staging"})
@@ -438,13 +497,16 @@ def validate_paths(game, games=None, *, staging_only=False):
         other_reference = handler_reference(other) if other is not None else descriptor.get("handler")
         same_handler = other_reference == reference and not staging_only
         checked_targets = targets if same_handler else staging_targets
-        for profile, other_targets in _saved_targets(folder, games, staging_only=not same_handler):
+        for profile, other_targets in _saved_targets(
+                folder, games, staging_only=not same_handler, normalize=overlaps.normalize):
             for label, path in checked_targets:
                 for other_label, other_path in other_targets:
-                    if paths_overlap(path, other_path):
+                    if overlaps(path, other_path):
                         details = {"instance": folder.name, "profile": profile, "path": path,
                                    "target": label, "conflicting_path": str(other_path), "conflicting_target": other_label}
                         raise InstanceError("instance_path_conflict", f"{path} overlaps {folder.name} ({profile}): {other_path}. Choose independent locations.", details)
+    if batch_key is not None:
+        done.add(batch_key)
 
 
 def validate_removal_storage(game, root):
@@ -533,7 +595,12 @@ def guard_path_save(function):
                 if write_targets(previous) != write_targets(game):
                     raise InstanceError("game_deployed", "Restore this instance before changing its deployment locations.")
             result = function(game, *args, **kwargs)
-            save_target_record(game)
+            done = getattr(_registry_state, "validated", None)
+            key = _paths_key("recorded", game) if done is not None else None
+            if key is None or key not in done:
+                save_target_record(game)
+                if key is not None:
+                    done.add(key)
             return result
     return save
 

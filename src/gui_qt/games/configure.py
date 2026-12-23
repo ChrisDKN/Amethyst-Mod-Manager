@@ -2302,12 +2302,12 @@ class ConfigureGameView(QWidget):
         )
 
     def _on_save(self):
-        from Utils.games.instances import InstanceError, registry_lock
+        from Utils.games.instances import InstanceError, registry_lock, validate_once
         try:
             if getattr(self._game, "_instance_draft", False):
                 self._save_configuration()
                 return
-            with registry_lock():
+            with registry_lock(), validate_once():
                 self._save_configuration()
         except (InstanceError, OSError, RuntimeError) as exc:
             self._game_status.setText(str(exc))
