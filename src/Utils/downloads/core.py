@@ -130,18 +130,16 @@ def build_installed_index_for_staging(staging: Path | None) -> InstalledIndex:
     return idx
 
 
-def build_installed_index(game, profile_dir: Path | None = None) -> InstalledIndex:
-    """Build current and historical archive identity for a game profile."""
-    try:
-        if game is None or not game.is_configured():
-            return InstalledIndex()
-        idx = build_installed_index_for_staging(
-            game.get_effective_mod_staging_path())
-    except Exception:
-        return InstalledIndex()
-    if profile_dir is None:
-        profile_dir = getattr(game, "_active_profile_dir", None)
-    if profile_dir is not None:
+def build_installed_index(staging: Path | None,
+                          profile_dir: Path | None) -> InstalledIndex:
+    """Build current and historical archive identity for a profile.
+
+    Takes resolved paths, not the game: this runs on a worker and saves history,
+    so a profile switch must not pair one profile's mods with another's history.
+    """
+    idx = build_installed_index_for_staging(staging)
+    # Saving recreates missing folders, which would revive a removed profile.
+    if staging is not None and profile_dir is not None and Path(profile_dir).is_dir():
         try:
             from Utils.profiles.state import (
                 reconcile_download_install_history,
@@ -219,6 +217,12 @@ class DownloadEntry:
     size: int = 0
     mtime: float = 0.0
     src_dir: Optional[Path] = None
+    path_key: str = ""                # archive_path_key(path), "" = not resolved
+
+
+def entry_path_key(entry: DownloadEntry) -> str:
+    """The entry's resolved path, reusing the one stored by the scan."""
+    return entry.path_key or archive_path_key(entry.path)
 
 
 def get_scan_dirs(game_name: Optional[str]) -> list[Path]:
@@ -331,7 +335,7 @@ def scan_download_dirs(game_name: Optional[str]) -> list[DownloadEntry]:
         for p, mt, sz in bucket:
             entries.append(DownloadEntry(
                 path=p, size_str=fmt_size(sz), size=sz, mtime=mt,
-                src_dir=dl_dir))
+                src_dir=dl_dir, path_key=archive_path_key(p)))
     return entries
 
 
@@ -403,21 +407,26 @@ def filter_entries(entries: list[DownloadEntry], installed: InstalledIndex, *,
     if not user_filter_active and not hide_archives:
         return list(entries)
 
+    location_keys: dict[Path | None, str] = {}
+
     def _matches(arc: DownloadEntry) -> bool:
         if arc.path is None:
             return False
-        if hide_archives and archive_path_key(arc.path) in hidden_paths:
+        if hide_archives and entry_path_key(arc) in hidden_paths:
             return False
         ext = file_extension(arc.path.name)
         if filetypes and ext not in filetypes:
             return False
         if filetypes_exclude and ext in filetypes_exclude:
             return False
-        loc = _resolved(arc.src_dir)
-        if locations and loc not in locations:
-            return False
-        if locations_exclude and loc in locations_exclude:
-            return False
+        if locations or locations_exclude:
+            loc = location_keys.get(arc.src_dir)
+            if loc is None:
+                loc = location_keys[arc.src_dir] = _resolved(arc.src_dir)
+            if locations and loc not in locations:
+                return False
+            if loc in locations_exclude:
+                return False
         status = installed.archive_status(arc.path.name)
         inst = status == ARCHIVE_INSTALLED
         uninstalled = status == ARCHIVE_UNINSTALLED

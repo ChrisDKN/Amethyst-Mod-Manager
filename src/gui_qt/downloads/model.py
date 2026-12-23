@@ -22,9 +22,8 @@ from PySide6.QtCore import (
     Qt, QAbstractTableModel, QModelIndex, QT_TRANSLATE_NOOP)
 
 from Utils.downloads.core import (
-    ARCHIVE_NOT_INSTALLED, DownloadEntry, InstalledIndex,
+    ARCHIVE_NOT_INSTALLED, DownloadEntry, InstalledIndex, entry_path_key,
 )
-from Utils.downloads.locations import archive_path_key
 from Utils.downloads.cache import format_size
 from Utils.ui import config as uc
 
@@ -99,7 +98,7 @@ class DownloadsModel(QAbstractTableModel):
             frozenset(
                 e.path for e in rows
                 if e.path is not None
-                and archive_path_key(e.path) in hidden_paths)
+                and entry_path_key(e) in hidden_paths)
             if hidden_paths else frozenset()
         )
         # Drop checks for archives no longer present.

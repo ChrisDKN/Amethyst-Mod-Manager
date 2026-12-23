@@ -7,7 +7,9 @@ only (re)scans when the sub-tab is visible.
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from pathlib import Path
+import threading
 import time
 
 from PySide6.QtCore import Qt, QTimer, Signal
@@ -39,11 +41,65 @@ _COLUMN_STATE_SECTION = "qt_columns_downloads"
 _INSTALL_PAIR_WIDTH = 170
 
 
+@dataclass
+class _ScanResult:
+    """Everything the tab reads from disk, gathered off the UI thread."""
+    cache_names: list[str] = field(default_factory=list)
+    game_name: str | None = None
+    watch_dirs: set[str] = field(default_factory=set)
+    hidden_paths: set[str] = field(default_factory=set)
+    entries: list = field(default_factory=list)
+    interrupted: list = field(default_factory=list)
+    installed: dc.InstalledIndex = field(default_factory=dc.InstalledIndex)
+
+
+def _cache_game_names(active: str | None) -> list[str]:
+    if not active or is_cache_default_disabled():
+        return []
+    names = [active]
+    try:
+        active_cache = get_download_cache_dir_for_game(active).resolve()
+        names.extend(path.name for path in enumerate_game_caches()
+                     if path.name not in {active, ".amethyst", "wabbajack"}
+                     and path.resolve() != active_cache)
+    except (OSError, RuntimeError):
+        pass
+    return names
+
+
+def _watch_dirs(game_name: str | None, staging: Path | None) -> set[str]:
+    """The scan dirs, plus staging so a removed mod flips Reinstall to Install."""
+    wanted = {str(p) for p in dc.get_scan_dirs(game_name) if p.is_dir()}
+    if game_name and not is_cache_default_disabled():
+        try:
+            wanted.add(str(get_download_cache_dir()))
+        except OSError:
+            pass
+    if staging is not None and staging.is_dir():
+        wanted.add(str(staging))
+    return wanted
+
+
+def _scan(active: str | None, selected: str | None,
+          staging: Path | None, profile_dir: Path | None) -> _ScanResult:
+    from Nexus.nexus_download import list_resumable_downloads
+    names = _cache_game_names(active)
+    name = selected if selected in names else active
+    return _ScanResult(
+        cache_names=names, game_name=name,
+        watch_dirs=_watch_dirs(name, staging),
+        hidden_paths=load_hidden_archive_paths(),
+        entries=dc.scan_download_dirs(name),
+        interrupted=list_resumable_downloads(dc.get_scan_dirs(name)),
+        installed=dc.build_installed_index(staging, profile_dir))
+
+
 class DownloadsView(QWidget):
     """The Downloads tab. configure() once, then refresh()/mark_dirty()."""
 
     selection_changed = Signal()      # checked count changed (update footer)
     filetypes_changed = Signal()      # ext/location lists changed (filter panel)
+    _scan_done = Signal(object, object)   # context, _ScanResult | None
 
     def __init__(self, parent=None, *, selection_source_id=None):
         super().__init__(parent)
@@ -72,6 +128,11 @@ class DownloadsView(QWidget):
         self._is_visible = False
         self._all_entries: list = []      # unfiltered scan result
         self._interrupted_downloads: list = []
+        self._installed = dc.InstalledIndex()
+        self._scan_running = False
+        self._scan_again = False
+        self._shown_game_name = None      # game whose archives are listed
+        self._local_changes = 0           # hides made since a scan read the disk
         self._search = ""
         self._only_installed = 0
         self._only_not_installed = 0
@@ -93,7 +154,8 @@ class DownloadsView(QWidget):
         self._watch_timer.timeout.connect(self._rescan)
         self._uninstalled_timer = QTimer(self)
         self._uninstalled_timer.setSingleShot(True)
-        self._uninstalled_timer.timeout.connect(self._apply)
+        self._uninstalled_timer.timeout.connect(self._rescan)
+        self._scan_done.connect(self._on_scan_done)
         self._build()
 
     # -- context ------------------------------------------------------------
@@ -109,7 +171,7 @@ class DownloadsView(QWidget):
         self._dirty = True
         # Start watching immediately so files added before the tab is first
         # opened still mark it dirty (it'll rebuild on show).
-        self._update_watch_dirs(self._cache_game_name())
+        self._set_watch_dirs(_watch_dirs(self._cache_game_name(), self._paths()[0]))
 
     def set_visible_tab(self, visible: bool):
         self._is_visible = visible
@@ -529,18 +591,8 @@ class DownloadsView(QWidget):
     def _cache_game_name(self):
         return self._selected_cache_game or self._game_name()
 
-    def _refresh_cache_games(self):
+    def _show_cache_games(self, names: list[str]):
         active = self._game_name()
-        names = []
-        if active and not is_cache_default_disabled():
-            names.append(active)
-            try:
-                active_cache = get_download_cache_dir_for_game(active).resolve()
-                names.extend(path.name for path in enumerate_game_caches()
-                             if path.name not in {active, ".amethyst", "wabbajack"}
-                             and path.resolve() != active_cache)
-            except (OSError, RuntimeError):
-                pass
         if self._selected_cache_game not in names:
             self._selected_cache_game = None
         combo = self._cache_combo
@@ -561,13 +613,59 @@ class DownloadsView(QWidget):
     def _rescan(self):
         if not isValid(self._tree) or not isValid(self._model):
             return
-        self._refresh_cache_games()
         name = self._cache_game_name()
-        self._update_watch_dirs(name)
-        self._hidden_paths = load_hidden_archive_paths()
-        self._all_entries = dc.scan_download_dirs(name)
-        from Nexus.nexus_download import list_resumable_downloads
-        self._interrupted_downloads = list_resumable_downloads(dc.get_scan_dirs(name))
+        if name != self._shown_game_name:
+            # Don't offer the previous game's archives while this one is read.
+            self._shown_game_name = name
+            self._all_entries = []
+            self._interrupted_downloads = []
+            self._installed = dc.InstalledIndex()
+            self._show_entries()
+        if self._scan_running:
+            self._scan_again = True
+            return
+        self._scan_running = True
+        self._scan_again = False
+        context = self._scan_context()
+        scan_args = context[:4]
+
+        def worker():
+            from gui_qt.runtime.safe_emit import safe_emit
+            result = None
+            try:
+                result = _scan(*scan_args)
+            finally:
+                safe_emit(self._scan_done, context, result)
+
+        threading.Thread(target=worker, daemon=True, name="downloads-scan").start()
+
+    def _scan_context(self) -> tuple:
+        """What a scan depends on; a result for any other context is stale."""
+        return (self._game_name(), self._selected_cache_game, *self._paths(),
+                self._local_changes)
+
+    def _on_scan_done(self, context, result):
+        self._scan_running = False
+        if not isValid(self._tree) or not isValid(self._model):
+            return
+        if context != self._scan_context():
+            self._rescan()
+            return
+        if result is not None:
+            self._show_cache_games(result.cache_names)
+            self._shown_game_name = result.game_name
+            self._set_watch_dirs(result.watch_dirs)
+            self._hidden_paths = result.hidden_paths
+            self._all_entries = result.entries
+            self._interrupted_downloads = result.interrupted
+            self._installed = result.installed
+            self._show_entries()
+        else:
+            self._dirty = True
+        if self._scan_again:
+            self._rescan()
+
+    def _show_entries(self):
         self._model.set_interrupted_downloads(self._interrupted_downloads)
         self._update_download_buttons_width()
         self.filetypes_changed.emit()
@@ -576,7 +674,7 @@ class DownloadsView(QWidget):
     def _apply(self):
         if not isValid(self._tree) or not isValid(self._model):
             return
-        installed = dc.build_installed_index(self.game, self.profile_dir)
+        installed = self._installed
         rows = dc.filter_entries(
             self._all_entries, installed,
             only_installed=self._only_installed,
@@ -603,32 +701,24 @@ class DownloadsView(QWidget):
         self._uninstalled_timer.start(min(delay_ms, 2_147_483_647))
 
     # -- auto-refresh (filesystem watch) ------------------------------------
-    def _staging_dir(self):
-        """The active game's mod staging folder (so a mod added/removed there
-        flips Install↔Reinstall), or None."""
-        if self.game is None:
-            return None
+    def _paths(self) -> tuple[Path | None, Path | None]:
+        """(staging, profile dir) for this tab's profile, or (None, None)."""
         try:
-            p = self.game.get_effective_mod_staging_path()
-            return p if p and p.is_dir() else None
+            if self.game is None or not self.game.is_configured():
+                return None, None
+            profile_dir = self.profile_dir or getattr(
+                self.game, "_active_profile_dir", None)
+            if profile_dir is None:
+                return Path(self.game.get_effective_mod_staging_path()), None
+            from Utils.mods.copy import resolve_target_staging
+            profile_dir = Path(profile_dir)
+            return Path(resolve_target_staging(self.game, profile_dir)), profile_dir
         except Exception:
-            return None
+            return None, None
 
-    def _update_watch_dirs(self, game_name):
-        """Point the watcher at the current scan dirs PLUS the game's staging dir
-        (it may change with the game / locations settings). Only existing dirs
-        can be watched. Watching staging makes Reinstall revert to Install when a
-        mod is removed (in-app or externally)."""
+    def _set_watch_dirs(self, wanted: set[str]):
+        """Watch exactly *wanted* (existing dirs only)."""
         watched = set(self._watcher.directories())
-        wanted = {str(p) for p in dc.get_scan_dirs(game_name) if p.is_dir()}
-        if game_name and not is_cache_default_disabled():
-            try:
-                wanted.add(str(get_download_cache_dir()))
-            except OSError:
-                pass
-        staging = self._staging_dir()
-        if staging is not None:
-            wanted.add(str(staging))
         stale = watched - wanted
         if stale:
             self._watcher.removePaths(list(stale))
@@ -696,6 +786,7 @@ class DownloadsView(QWidget):
         self._update_download_buttons_width()
 
     def hide_interrupted_download(self, metadata_path: Path):
+        self._local_changes += 1
         self._interrupted_downloads = [
             item for item in self._interrupted_downloads
             if item.metadata_path != metadata_path]
@@ -817,6 +908,7 @@ class DownloadsView(QWidget):
             updated.difference_update(keys)
             changed = before - len(updated)
         save_hidden_archive_paths(updated)
+        self._local_changes += 1
         self._hidden_paths = updated
         self._model.clear_checks()
         self._apply()
