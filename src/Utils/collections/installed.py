@@ -9,11 +9,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from Utils.atomic_write import write_atomic_text
+from Utils.diagnostics.expected import ExpectedProblem
 from Utils.mods.modlist import read_modlist, write_modlist, modlist_lock
 from Utils.profiles.state import read_profile_settings, read_collection_revision
 from .ownership import read_ownership, write_ownership
 
 INSTALLED_COLLECTIONS_DIR = "installed_collections"
+
+
+class CollectionBlockedError(ExpectedProblem, ValueError):
+    """The profile must be unlocked or restored before its mods can change."""
 
 
 class CollectionStateChanged(ValueError):
@@ -260,11 +265,11 @@ def toggle_appended_collection_mods(game, profile_dir: Path, record: dict,
     with coordinated_game_mutation(
             game, "collections.set_enabled", owner=operation_owner):
         if profile_is_locked(profile_dir) or is_group(profile_dir):
-            raise ValueError("Unlock the collection profile before changing its mods")
+            raise CollectionBlockedError("Unlock the collection profile before changing its mods")
         if game.get_deploy_active():
             affected = {profile_dir.name, *member_of_groups(game, profile_dir.name)}
             if game.get_last_deployed_profile() in affected:
-                raise ValueError("Restore the deployed profile or group before changing this collection")
+                raise CollectionBlockedError("Restore the deployed profile or group before changing this collection")
         path = Path(record.get("path") or "")
         if (not record.get("path") or path.is_symlink()
                 or path.parent.resolve() != (profile_dir / INSTALLED_COLLECTIONS_DIR).resolve()):
@@ -500,11 +505,11 @@ def remove_collection_members(game, profile_dir: Path, record: dict, *, candidat
                     game, "collections.remove", owner=operation_owner))
     with mutation:
         if profile_is_locked(profile_dir) or is_group(profile_dir):
-            raise ValueError("Unlock the collection profile before removing mods")
+            raise CollectionBlockedError("Unlock the collection profile before removing mods")
         if game.get_deploy_active():
             affected = {profile_dir.name, *member_of_groups(game, profile_dir.name)}
             if game.get_last_deployed_profile() in affected:
-                raise ValueError("Restore the deployed profile or group before removing this collection")
+                raise CollectionBlockedError("Restore the deployed profile or group before removing this collection")
         if record.get("path"):
             path = Path(record["path"])
             records_dir = profile_dir / INSTALLED_COLLECTIONS_DIR

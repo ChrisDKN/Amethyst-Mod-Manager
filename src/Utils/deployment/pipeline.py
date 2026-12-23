@@ -27,7 +27,7 @@ from Utils.deployment import (
 from Utils.deployment.missing_installation import (
     MissingInstallation, archive_if_missing, path_is_missing,
 )
-from Utils.deployment.shared import DeploymentValidationError, RestoreIncompleteError, _FILEMAP_SNAPSHOT_NAME
+from Utils.deployment.shared import DeploymentValidationError, RestoreIncompleteError, RestoreUnavailableError, _FILEMAP_SNAPSHOT_NAME
 from Utils.diagnostics.crash_reports import (
     Failure, mark_reporting_stage, record_reporting_warning,
     report_failure, reporting_workflow,
@@ -149,11 +149,13 @@ def _recover_restore_profile(profile_dir, context, staging, log_fn, *, missing_p
         elif root in missing_paths and path_is_missing(root):
             continue
         if root is None or not root.is_dir() or not _root_identity_matches(record, root):
-            raise RestoreIncompleteError(
+            raise RestoreUnavailableError(
                 f"Restore cannot recover the deleted profile until its original "
                 f"{label} is available: {root}. Check that its drive is mounted.")
     if not storage.is_dir() or not (storage / "filegraph.sqlite3").is_file():
-        raise RestoreIncompleteError(
+        # A folder that is still there without its catalogue needs looking into.
+        error_type = RestoreIncompleteError if storage.is_dir() else RestoreUnavailableError
+        raise error_type(
             f"Restore cannot recover the deleted profile because its original "
             f"mod storage or recovery catalogue is missing at {storage}. "
             "Recover that folder, including its deployment journals and original-file "
@@ -314,12 +316,12 @@ def _apply_recorded_restore_paths(game, *, missing_paths=()):
             roots[attr] = root
             continue
         if root is None or not root.is_absolute() or not root.is_dir():
-            raise RestoreIncompleteError(
+            raise RestoreUnavailableError(
                 f"Restore needs the original {label}: {raw or '(not recorded)'}. "
                 "Reconnect its drive or recover the original folder from backup "
                 "before trying again. The deployment record has been kept.")
         if isinstance(record.get("identity"), dict) and not _root_identity_matches(record, root):
-            raise RestoreIncompleteError(
+            raise RestoreUnavailableError(
                 f"The original {label} has been replaced: {root}. "
                 "Recover the original folder before restoring. "
                 "The deployment record has been kept.")
@@ -352,7 +354,7 @@ def prepare_restore_profile(game, *, profile_dir=None, log_fn: LogFn,
     def require_root(label, record, current):
         if not matches(record, current):
             saved = record.get("path") if isinstance(record, dict) else None
-            raise RestoreIncompleteError(
+            raise RestoreUnavailableError(
                 f"Restore needs the original {label}: {saved or '(not configured)'}. "
                 f"The current {label} is {current or '(not configured)'}. "
                 "Re-select the original deployment's staging folder, game and "
@@ -377,7 +379,7 @@ def prepare_restore_profile(game, *, profile_dir=None, log_fn: LogFn,
         _recover_restore_profile(profile_dir, context, staging, log_fn,
                                  missing_paths=missing_paths)
     if (context or game.get_deploy_active()) and not profile_dir.is_dir():
-        raise RestoreIncompleteError(
+        raise RestoreUnavailableError(
             f"Restore needs the deployed profile folder: {profile_dir}. "
             "It is missing or unavailable. If you renamed or moved this "
             "profile, return it to that location before running Restore. "
@@ -406,7 +408,7 @@ def prepare_restore_profile(game, *, profile_dir=None, log_fn: LogFn,
         prefix = game.get_prefix_path()
         if (prefix is not None and not prefix.is_dir()
                 and prefix not in missing_paths):
-            raise RestoreIncompleteError(
+            raise RestoreUnavailableError(
                 f"Restore prefix not found: {prefix}. Check that its drive is mounted."
             )
         if game.get_effective_filemap_path().resolve() != expected_filemap.resolve():
@@ -424,7 +426,7 @@ def prepare_restore_profile(game, *, profile_dir=None, log_fn: LogFn,
     error = check_paths_mounted(game, check_game=game_root not in missing_paths,
                                 allow_empty_game=allow_empty_game)
     if error:
-        raise RestoreIncompleteError(f"Restore aborted: {error}")
+        raise RestoreUnavailableError(f"Restore aborted: {error}")
     from Utils.deployment.vortex_deploy import validate_restore
     if not missing_paths:
         validate_restore(game, log_fn)

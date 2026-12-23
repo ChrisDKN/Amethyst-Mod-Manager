@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 from Utils.atomic_write import write_atomic, write_atomic_text
+from Utils.deployment.shared import DeploymentValidationError
 from Utils.kcd.mods import child_path, game_version, inspect_mod, mod_folders
 from Utils.mods.modlist import read_modlist
 
@@ -83,7 +84,7 @@ def build_order(game, mods_dir: Path, profile_dir: Path, log_fn,
             game.add_deploy_warning(warning)
         if not mod.identifier:
             if mod in selected or (old_order is None and mod in unmanaged):
-                raise RuntimeError(
+                raise DeploymentValidationError(
                     f"Cannot determine the KCD2 mod ID for {mod.folder}. "
                     "Correct its mod.manifest or disable the mod before deploying. "
                     "No load-order file was written.")

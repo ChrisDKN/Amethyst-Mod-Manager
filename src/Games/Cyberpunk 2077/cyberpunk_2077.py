@@ -20,6 +20,7 @@ from pathlib import Path
 from Games.base_game import BaseGame, MODERN_DIRECTX_DEPS
 from Utils.vfs import ProfileVFSGameMixin
 from Utils.deployment import (
+    DeploymentValidationError,
     CustomRule,
     LinkMode,
     RestoreWhitelistRule,
@@ -622,7 +623,7 @@ class Cyberpunk2077(ProfileVFSGameMixin, BaseGame):
                 tool_planned = source is not None and source.is_file()
         if (needs_redmod and not tool_planned
                 and resolve_file_ci(self._game_path, _REDMOD_TOOL) is None):
-            raise RuntimeError(_REDMOD_MISSING)
+            raise DeploymentValidationError(_REDMOD_MISSING)
         if needs_redmod:
             from Utils.launchers.steam import proton_run_command
             proton, env = self._redmod_runtime(read_only=True)
@@ -635,14 +636,14 @@ class Cyberpunk2077(ProfileVFSGameMixin, BaseGame):
         )
         proton, env = build_proton_env_for_game(self, read_only=read_only)
         if proton is None or env is None:
-            raise RuntimeError(
+            raise DeploymentValidationError(
                 "REDmod could not find the game's Proton prefix and runner. "
                 "Launch Cyberpunk once through its launcher, then deploy again."
             )
         mismatch = prefix_downgrade_warning(
             proton, env.get("STEAM_COMPAT_DATA_PATH"))
         if mismatch:
-            raise RuntimeError(f"REDmod cannot use this Proton prefix: {mismatch}")
+            raise DeploymentValidationError(f"REDmod cannot use this Proton prefix: {mismatch}")
         return proton, env
 
     def _run_redmod_deploy(self, root: Path, *, private: bool,
@@ -655,7 +656,7 @@ class Cyberpunk2077(ProfileVFSGameMixin, BaseGame):
         from Utils.games.frameworks import resolve_file_ci
         tool = resolve_file_ci(root, _REDMOD_TOOL)
         if tool is None:
-            raise RuntimeError(_REDMOD_MISSING)
+            raise DeploymentValidationError(_REDMOD_MISSING)
 
         proton, env = self._redmod_runtime()
 
@@ -687,6 +688,12 @@ class Cyberpunk2077(ProfileVFSGameMixin, BaseGame):
             timeout=600, proton_script=proton,
             compat_data=env.get("STEAM_COMPAT_DATA_PATH"),
         )
+        if rc != 0 and "wine client error" in output and "version mismatch" in output:
+            log_fn(f"REDmod: {output}")
+            raise DeploymentValidationError(
+                "REDmod could not start because a different Proton version is still "
+                "running in the game's prefix. Close the game and any tools using "
+                "it, then deploy again.")
         if rc != 0:
             from Utils.diagnostics.crash_reports import _path_status, operation_details
             reason = "compiler_failed"

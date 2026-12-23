@@ -23,6 +23,7 @@ from pathlib import Path
 
 from Utils.app_log import safe_log as _safe_log
 from Utils.atomic_write import atomic_writer, rename_new, write_atomic_text
+from Utils.diagnostics.expected import ExpectedProblem
 from Utils.environment.paths import has_path_traversal as _has_traversal
 from Utils.filegraph.link_changes import link as _tracked_link
 
@@ -45,7 +46,11 @@ class RestoreIncompleteError(RuntimeError):
     """
 
 
-class DeploymentValidationError(RuntimeError):
+class RestoreUnavailableError(ExpectedProblem, RestoreIncompleteError):
+    """A folder the restore needs was moved, replaced or disconnected."""
+
+
+class DeploymentValidationError(ExpectedProblem, RuntimeError):
     """An expected problem with the selected deployment inputs."""
 
 
@@ -2518,7 +2523,7 @@ __all__ = [
     "LinkMode",
     "CustomRule",
     "RestoreWhitelistRule",
-    "RestoreIncompleteError", "DeploymentValidationError",
+    "RestoreIncompleteError", "RestoreUnavailableError", "DeploymentValidationError",
     "GLOBAL_RESTORE_IGNORE_FILES",
     "GLOBAL_RESTORE_IGNORE_FOLDERS",
     "build_global_restore_ignore_matcher",

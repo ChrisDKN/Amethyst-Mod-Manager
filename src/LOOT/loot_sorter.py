@@ -1068,7 +1068,7 @@ def _load_plugins(game, paths, log_fn=None, progress_fn=None, enabled_set=None):
             if missing:
                 filename = Path(by_name[name]).name
                 if enabled is None or name in enabled:
-                    raise RuntimeError(
+                    raise LootPluginError(
                         f"Cannot sort {filename}: unavailable masters: {', '.join(missing)}.")
                 unavailable.add(name)
                 skipped.append(filename)

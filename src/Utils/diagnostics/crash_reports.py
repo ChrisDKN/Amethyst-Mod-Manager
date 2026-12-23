@@ -25,6 +25,7 @@ from uuid import uuid4
 from Utils.atomic_write import write_atomic_text
 from Utils.config_paths import LOG_RETENTION_DAYS, get_config_dir, get_logs_dir
 from Utils.diagnostics import stderr
+from Utils.diagnostics.expected import is_expected_problem
 from Utils.diagnostics.privacy import redact_paths
 from Utils.diagnostics.report_logs import (
     LOG_FILENAME, MAX_BREADCRUMBS, MAX_LOG_BYTES, MAX_LOG_LINES, automatic_warning_lines,
@@ -708,7 +709,8 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
     if sink is None:
         return
     try:
-        if is_filegraph_lock_contention(error) or isinstance(error, FileGraphModsMissing):
+        if (is_filegraph_lock_contention(error) or isinstance(error, FileGraphModsMissing)
+                or is_expected_problem(error)):
             return
         if game is not None:
             component = component or built_in_component(game, "Games")

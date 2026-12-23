@@ -14,6 +14,7 @@ from Games.Bethesda.bethesda_ini import (
 from Utils.atomic_write import write_atomic, write_atomic_text
 from Utils.config_paths import get_profiles_dir
 from Utils.deployment import (
+    DeploymentValidationError,
     LinkMode,
     RestoreIncompleteError,
     cleanup_custom_deploy_dirs,
@@ -1344,6 +1345,10 @@ class BethesdaBase(ProfileVFSGameMixin, BaseGame):
         staging  = self.get_effective_mod_staging_path()
 
         if not data_dir.is_dir():
+            if not (self._game_path / "Data_Core").exists():
+                raise DeploymentValidationError(
+                    f"Data directory not found: {data_dir}. Check that the game "
+                    "folder is set correctly and its drive is connected.")
             raise RuntimeError(f"Data directory not found: {data_dir}")
         from Utils.filegraph.deploy import input_ready
         if not input_ready():

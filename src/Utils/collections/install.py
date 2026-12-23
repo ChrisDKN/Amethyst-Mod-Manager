@@ -41,6 +41,7 @@ from Utils.diagnostics.crash_reports import (
     Failure, built_in_component, mark_reporting_stage, record_reporting_warning,
     report_failure, reporting_log, reporting_operation,
 )
+from Utils.diagnostics.expected import is_expected_problem
 from Utils.diagnostics.performance import InstallerTrace
 from Utils.config_paths import get_download_cache_dir_for_game, list_all_cache_dirs
 from Utils.downloads.locations import (
@@ -507,7 +508,7 @@ def run_collection_install(
     reportable_stages = ["preinstall"] if preinstall_failures else []
 
     def record_failure(stage, message, *, error=None):
-        if not is_filegraph_lock_contention(error):
+        if not (is_filegraph_lock_contention(error) or is_expected_problem(error)):
             reportable_stages.append(stage)
         report.failed_stages.append(message)
         record_reporting_warning(f"Collection {stage} failed: {message}")
@@ -850,11 +851,11 @@ def run_collection_install(
     # download_failed/stage_empty/error/no_file_id.
     _mod_outcomes: "dict[int, dict]" = {}
 
-    def _record_outcome(mod, status, detail=""):
+    def _record_outcome(mod, status, detail="", *, expected=False):
         fid = getattr(mod, "file_id", 0) or 0
         _mod_outcomes[fid] = {"name": getattr(mod, "mod_name", "") or "",
                               "mod_id": getattr(mod, "mod_id", 0) or 0,
-                              "status": status, "detail": detail}
+                              "status": status, "detail": detail, "expected": expected}
 
     # Bundle-source entries ship inside the collection archive and have no Nexus
     # file ID - Step 2c installs + counts them (or, for local .amethyst imports,
@@ -1408,7 +1409,8 @@ def run_collection_install(
             log(f"Collection install: download failed for '{mod.mod_name}' "
                 f"(mod_id={mod.mod_id}, file_id={mod.file_id}): {_reason}")
             with _install_lock:
-                _record_outcome(mod, "download_failed", _reason)
+                _record_outcome(mod, "download_failed", _reason,
+                                expected=result is not None and result.expected_problem)
                 _install_counters["skipped"] += 1
                 _install_counters["done"] += 1
             cb.on_extract_remove(mod.file_id)
@@ -1851,7 +1853,7 @@ def run_collection_install(
             if archive is None:
                 log(f"Manual install: skipped '{mod.mod_name}'")
                 with _install_lock:
-                    _record_outcome(mod, "skipped_manual")
+                    _record_outcome(mod, "skipped_manual", expected=True)
                     _install_counters["skipped"] += 1
                     _install_counters["done"] += 1
                     if getattr(mod, "optional", False) and skipped_fids is not None:
@@ -2322,6 +2324,7 @@ def run_collection_install(
     if not _col_cancel.is_set() and not _col_pause.is_set():
         mark_reporting_stage("verify_required_files")
         missing_file_ids = set()
+        expected_missing = 0
         required_file_folders = {}
         if update_context is not None and ownership is not None:
             update_context["retire"] = _retirement_candidates(
@@ -2348,6 +2351,7 @@ def run_collection_install(
                         required_file_folders[fid] = folder
             elif not getattr(mod, "optional", False):
                 report.missing_required.append(name)
+                expected_missing += bool(outcome.get("expected"))
                 if type(fid) is int and fid > 0:
                     missing_file_ids.add(fid)
                 log(f"Collection install warning: required mod missing: {name} "
@@ -2419,9 +2423,10 @@ def run_collection_install(
                   else "complete" if report.ready else "incomplete")
         ownership.finish(status, report=report.to_dict())
 
-    if report.verified and (report.missing_required or reportable_stages) and not _col_stop.is_set():
+    # Skipped downloads and Nexus outages are shown, but aren't worth a report.
+    missing = report.verified and len(report.missing_required) > expected_missing
+    if report.verified and (missing or reportable_stages) and not _col_stop.is_set():
         from Utils.collections.installed import collection_diagnostics
-        missing = bool(report.missing_required)
         mode = "append" if _is_append_run else "install"
         if update_context is not None:
             mode = "update"
