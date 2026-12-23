@@ -270,3 +270,97 @@ game folder), merges them in mod-list order with the higher mod winning, and
 writes `Update/Patch_Amethyst/` with the official version plus one. Restore
 deletes that folder. Files the merge does not change are hard links to the
 official patch.
+
+### Chunks the base game lists
+
+Some chunks are not held by a bundle but listed by a superbundle's own index:
+the three most detailed levels of a mesh, and every texture chunk as a whole.
+A patch cannot replace such a chunk under its own id. The game keeps reading
+the base game's copy, so a replaced mesh is drawn with the old vertices
+(stray triangles) and a replaced texture shows the old picture at the highest
+texture quality. The official patch never re-lists a base chunk either: of the
+1,932 chunks its `chunks0.toc` lists, none has an id the base game lists.
+
+A `.daimod` already works that way, removing the old chunk and adding one
+with a new id. A `.fbmod` keeps the id, so the merge gives each such chunk a
+new one, derived from the old id and the payload's hash, and rewrites the id
+inside the mesh or texture header that names it. The new chunk is listed in
+`chunks0` as an addition, and bundles holding the old chunk hold the new one
+in its place. A chunk whose header the mod does not bring keeps its id, with
+a warning.
+
+## Binary superbundles
+
+Most of the game's superbundles are catalogue-backed: a bundle is a tagged
+object naming payloads that live in the `cas_NN.cas` archives. The DLC and
+multiplayer levels are stored the other way (no `cas` flag in the `.toc`): the
+`.sb` file is bundles laid end to end, each carrying its own payloads. The
+code is in `src/Utils/frostbite/bundle.py`.
+
+### Bundle
+
+Everything in the header is big-endian.
+
+| Field | Size | Notes |
+|---|---|---|
+| header length | 4 | bytes that follow, up to the first payload; with this field it ends on a 16-byte boundary |
+| magic | 4 | `9D798ED5` |
+| member count | 4 | ebx + res + chunks |
+| ebx, res, chunk counts | 3 × 4 | |
+| strings offset | 4 | from the magic |
+| chunk meta offset, size | 2 × 4 | from the magic; both 0 without chunks |
+| SHA-1 | 20 each | one per member, in table order |
+| ebx table | 8 each | name offset into the strings, unpacked size |
+| res table | 8 each | as for ebx |
+| res types | 4 each | |
+| res meta | 16 each | |
+| res ids | 8 each | |
+| chunk table | 24 each | GUID, logical offset, logical size. The GUID's 16 bytes are in the order of its text form, unlike the little-endian layout the tagged format uses |
+| chunk meta | | the tagged list `chunkMeta`, one `{h32, meta}` per chunk, but not in the chunk table's order: an entry belongs to the texture or mesh its `h32` names |
+| strings | | NUL-terminated names |
+
+The payloads follow in table order, each a run of the blocks described under
+*Payloads*. A member's SHA-1 covers those stored blocks. A chunk stores
+`(logical offset & 0xFFFF) | logical size` unpacked bytes: for a texture that
+is only the smaller mips, and the whole chunk is found through a chunk list.
+
+### Delta bundle
+
+In a patched superbundle the `.toc` marks each bundle `base` (unchanged, read
+from the base game's file) or `delta` (stored in the patch's file as a change
+to the base copy, or to nothing when the base game has no such bundle).
+
+| Field | Size | Notes |
+|---|---|---|
+| | 8 | `00000001 00000000` |
+| payload offset | 4 | of the payload instructions, counted from byte 16 |
+| payload size | 4 | |
+| header length | 4 | of the rebuilt bundle |
+| header instructions | | up to the payload offset |
+| payload instructions | | to the end |
+
+Header instructions are a 32-bit word, top byte the kind and the rest a byte
+count: `00` copies that many bytes of the base header, `40` skips them, `80`
+takes them from the delta itself. They must walk the whole base header.
+
+Payload instructions are a word with the kind in the top four bits and a
+count in the rest, applied to the base bundle's blocks in order:
+
+| Kind | Meaning |
+|---|---|
+| 0 | take *count* base blocks as they are |
+| 1 | rebuild one base block: *count* times (offset, skip, block): copy up to *offset*, insert the block, skip *skip* bytes |
+| 2 | rebuild one base block from *count* bytes of edits: new size minus one (2), then (offset 2, skip 1, add 1, bytes) |
+| 3 | *count* blocks stored in the delta |
+| 4 | skip *count* base blocks |
+
+Base blocks left over when the instructions end are appended. Blocks in a
+delta are plain or LZ4 (compression byte `09`), never zlib.
+
+### What the merge writes
+
+A changed bundle becomes a delta whose header is given whole, with unchanged
+members taken from the base file by block count and replaced ones stored as
+plain blocks. The patch's other deltas are copied as they are. A chunk listed
+by a binary superbundle's `.toc` (`id`, `offset`, `size`) is appended to the
+patch's `.sb` and listed with its new place.
