@@ -11,7 +11,10 @@ are hard-linked from the official patch; only these are written:
   ``package.mft``.
 
 Mods are applied in list order; when two replace the same resource the later
-one wins. Only catalogue-backed superbundles are rewritten.
+one wins. Binary superbundles (see ``bundle``) are rewritten too: a changed
+bundle becomes a delta against the base game's copy. A replaced chunk that
+the base game lists outside any bundle is stored under a new id, see
+``_reissue_listed_chunks``.
 """
 
 from __future__ import annotations
@@ -23,10 +26,11 @@ import re
 import shutil
 import struct
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .binary import FormatError, Reader, fnv1
+from .bundle import Bundle, Member, pack_blocks, read_bundle, unpack_blocks, write_delta
 from .cas import Catalogue
 from .db import Long, Sha1, read_db, write_db
 from .game import GameData, SuperBundle, read_toc, write_toc
@@ -59,6 +63,8 @@ class _BundleOps:
     modify: set[Key] = field(default_factory=set)
     # What to drop, and which mods (by position) asked for it.
     remove: dict[Key, set[int]] = field(default_factory=dict)
+    # Chunks that get a new id where the bundle holds them: old key -> new.
+    rename: dict[Key, Key] = field(default_factory=dict)
 
 
 @dataclass
@@ -69,6 +75,10 @@ class _Plan:
     # A chunk's h32 is the name hash of the texture or mesh it belongs to;
     # this maps that hash to the mod whose copy of the resource won.
     res_owners: dict[int, int] = field(default_factory=dict)
+    # Every chunk a mod names, with the h32 the mod gives for it.
+    chunk_h32: dict[str, int] = field(default_factory=dict)
+    # Payloads the merge rewrote itself, in place of the mod's own bytes.
+    rewritten: dict[Key, bytes] = field(default_factory=dict)
     bundles: dict[str, _BundleOps] = field(default_factory=dict)
     # Chunks a superbundle lists itself: replace wherever listed, and list
     # the ones in toc_add if nothing lists them yet.
@@ -135,6 +145,8 @@ def _plan(mods: list[PatchMod], index: GameIndex) -> _Plan:
                         f"{mod.path.name}: adds the {res.kind} {res.name!r}, which is not supported")
                 continue
             key = (res.kind, res.name.lower())
+            if res.kind == "chunk" and res.h32:
+                plan.chunk_h32[key[1]] = res.h32
             if res.handler:
                 plan.warnings.append(
                     f"{mod.path.name}: {res.name!r} needs a merge handler and was skipped")
@@ -204,6 +216,7 @@ def _plan(mods: list[PatchMod], index: GameIndex) -> _Plan:
             elif action.action in ("add", "modify"):
                 (ops.add if action.action == "add" else ops.modify).add(key)
     _drop_orphaned_chunks(plan)
+    _reissue_listed_chunks(plan, index)
     return plan
 
 
@@ -230,6 +243,64 @@ def _drop_orphaned_chunks(plan: _Plan) -> None:
         ops.modify -= orphans
 
 
+def _reissue_listed_chunks(plan: _Plan, index: GameIndex) -> None:
+    """Give a new id to every replaced chunk that the base game lists.
+
+    A patch cannot replace a chunk a base index lists under the same id: the
+    game goes on reading the base copy, which shows as a torn mesh or as the
+    old texture at full detail. The official patch never does it either; a
+    changed chunk always comes under a new id. So the chunk is stored under
+    an id of its own, and the mesh or texture header that names it is
+    rewritten to match.
+    """
+    for key in sorted(k for k in plan.payloads if k[0] == "chunk"):
+        if not index.base_lists_chunk(key[1]):
+            continue
+        chunk = plan.payloads[key]
+        owner = plan.owners[key]
+        header_key = next(
+            (k for k, number in plan.owners.items()
+             if k[0] == "res" and number == owner and fnv1(k[1]) == chunk.h32), None)
+        old = uuid.UUID(key[1])
+        try:
+            header = unpack_blocks(_planned_data(plan, header_key)) if header_key else b""
+        except (FormatError, OSError):
+            header = b""
+        if header.count(old.bytes_le) != 1:
+            plan.warnings.append(
+                f"{chunk.name}: replaces a chunk of the base game, but the mod has no "
+                "mesh or texture naming it; the game may keep using the original")
+            continue
+        new = uuid.UUID(bytes=hashlib.sha1(old.bytes + bytes(chunk.sha1)).digest()[:16])
+        new_key = ("chunk", str(new))
+
+        packed = pack_blocks(header.replace(old.bytes_le, new.bytes_le))[0]
+        plan.rewritten[header_key] = packed
+        plan.payloads[header_key] = replace(
+            plan.payloads[header_key], sha1=hashlib.sha1(packed).digest())
+
+        plan.payloads[new_key] = replace(chunk, name=str(new))
+        plan.owners[new_key] = owner
+        plan.chunk_h32[new_key[1]] = chunk.h32
+        del plan.payloads[key], plan.owners[key]
+        # The old id stays listed by the base game; the new one is listed anew.
+        plan.toc_modify.discard(key[1])
+        plan.toc_add.discard(key[1])
+        plan.toc_add.add(new_key[1])
+        for ops in plan.bundles.values():
+            for group in (ops.modify, ops.add):
+                if key in group:
+                    group.discard(key)
+                    group.add(new_key)
+                    ops.rename[key] = new_key
+
+
+def _planned_data(plan: _Plan, key: Key) -> bytes:
+    if key in plan.rewritten:
+        return plan.rewritten[key]
+    return plan.payloads[key].read_data()
+
+
 # ---------------------------------------------------------------------------
 # Writing
 # ---------------------------------------------------------------------------
@@ -245,20 +316,18 @@ def _write(game: GameData, index: GameIndex, plan: _Plan, scratch: Path,
     originals = _Originals(game, index, superbundles)
     rewritten: dict[str, bytes] = {}   # lowercase relative path -> new content
 
-    affected: dict[str, list[str]] = {}
+    affected: set[str] = set()
     for bundle in plan.bundles:
-        owners = index.superbundles_of_bundle(bundle)
-        for owner in owners:
-            if superbundles[owner].catalogue_backed:
-                affected.setdefault(owner, []).append(bundle)
-            else:
-                report.warnings.append(
-                    f"bundle {bundle!r} is stored in a binary superbundle and was not changed")
+        affected.update(index.superbundles_of_bundle(bundle))
 
     for name in sorted(affected):
         superbundle = superbundles[name]
-        toc, blob, changed = _rewrite_superbundle(
-            game, superbundle, plan, payloads, originals, used, report)
+        if superbundle.catalogue_backed:
+            toc, blob, changed = _rewrite_superbundle(
+                game, superbundle, plan, payloads, originals, used, report)
+        else:
+            toc, blob, changed = _rewrite_binary_superbundle(
+                game, superbundle, plan, payloads, originals, report)
         if not changed:
             continue
         rewritten[name + ".toc"] = write_toc(toc)
@@ -268,7 +337,8 @@ def _write(game: GameData, index: GameIndex, plan: _Plan, scratch: Path,
 
     for name, content in _rewrite_chunk_lists(superbundles, plan, payloads, used, report).items():
         rewritten[name] = content
-        report.superbundles.append(name[:-4])
+        if name.endswith(".toc"):
+            report.superbundles.append(name[:-4])
 
     layout = copy.deepcopy(game.layout)
     changed_names = {name.rsplit(".", 1)[0] for name in rewritten}
@@ -352,9 +422,15 @@ class _PayloadCache:
     def res_owner(self, h32: int) -> int | None:
         return self._plan.res_owners.get(h32)
 
+    def owner(self, key: Key) -> int | None:
+        return self._plan.owners.get(key)
+
+    def chunk_h32(self, guid: str) -> int | None:
+        return self._plan.chunk_h32.get(guid)
+
     def data(self, key: Key) -> bytes:
         if key not in self._data:
-            self._data[key] = self._plan.payloads[key].read_data()
+            self._data[key] = _planned_data(self._plan, key)
         return self._data[key]
 
 
@@ -364,17 +440,44 @@ class _Originals:
     def __init__(self, game: GameData, index: GameIndex,
                  superbundles: dict[str, SuperBundle]) -> None:
         self._game, self._index, self._superbundles = game, index, superbundles
+        self._catalogues: list[Catalogue] | None = None
 
     def entry(self, key: Key) -> dict | None:
+        found = self.entry_and_meta(key)
+        return found[0] if found else None
+
+    def entry_and_meta(self, key: Key) -> tuple[dict, dict | None] | None:
+        """The entry, and for a chunk its place in the bundle's chunk meta."""
         kind, name = key
         for bundle_name in self._index.bundles_of(kind, name):
             for owner in self._index.superbundles_of_bundle(bundle_name):
                 for entry, bundle in self._game.bundles(self._superbundles[owner]):
                     if entry["id"].lower() != bundle_name:
                         continue
-                    for item in bundle.get(_LISTS[kind], []):
-                        if _entry_key(kind, item) == key:
-                            return copy.deepcopy(item)
+                    items = bundle.get(_LISTS[kind], [])
+                    metas = bundle.get("chunkMeta") or []
+                    for position, item in enumerate(items):
+                        if _entry_key(kind, item) != key:
+                            continue
+                        paired = kind == "chunk" and len(metas) == len(items)
+                        return (copy.deepcopy(item),
+                                copy.deepcopy(metas[position]) if paired else None)
+        return None
+
+    def payload(self, item: dict) -> bytes | None:
+        """The stored payload a catalogue-backed bundle entry points at."""
+        if "idata" in item:
+            return bytes(item["idata"])
+        if self._catalogues is None:
+            self._catalogues = []
+            for folder in (self._game.patch_dir, self._game.base_dir):
+                try:
+                    self._catalogues.append(Catalogue(folder))
+                except (OSError, FormatError):
+                    continue
+        for catalogue in self._catalogues:
+            if item.get("sha1") in catalogue:
+                return catalogue.read(item["sha1"])
         return None
 
 
@@ -438,6 +541,10 @@ def _apply(bundle: dict, ops: _BundleOps, payloads: _PayloadCache,
     changed = False
     for kind, field_name in _LISTS.items():
         items = bundle.get(field_name)
+        for item in items or []:
+            renamed = ops.rename.get(_entry_key(kind, item))
+            if renamed is not None:
+                item["id"] = uuid.UUID(renamed[1])
         present = {_entry_key(kind, item): item for item in items or []}
 
         doomed = {key for key in ops.remove if key[0] == kind and key in present}
@@ -565,6 +672,213 @@ def _fill(kind: str, item: dict, res: PatchResource, data: bytes, bundle: dict,
         item.pop("deltaSha1", None)
 
 
+# ---------------------------------------------------------------------------
+# Binary superbundles
+# ---------------------------------------------------------------------------
+
+def _rewrite_binary_superbundle(game: GameData, superbundle: SuperBundle, plan: _Plan,
+                                payloads: _PayloadCache, originals: _Originals,
+                                report: MergeReport):
+    """Return (index object, .sb content, number of bundles changed).
+
+    The file is the patch's bundles one after another. A changed bundle is
+    written as a delta against the base game's copy; the patch's other deltas
+    are carried over, and the rest stay in the base file.
+    """
+    body = bytearray()
+    entries = []
+    changed = 0
+    for entry, base, delta in game.binary_bundles(superbundle):
+        entry = dict(entry)
+        entries.append(entry)
+        ops = plan.bundles.get(entry["id"].lower())
+        stored = delta
+        if ops is not None and (base is not None or delta is not None):
+            try:
+                bundle = read_bundle(base, delta)
+                if _apply_binary(bundle, base, ops, payloads, originals, report):
+                    stored = write_delta(bundle, base)
+                    changed += 1
+            except FormatError as exc:
+                report.warnings.append(f"bundle {entry['id']!r} was not changed: {exc}")
+                stored = delta
+        if stored is None:
+            if not entry.get("delta"):
+                entry["base"] = True
+            continue
+        entry.pop("base", None)
+        entry["delta"] = True
+        entry["offset"] = Long(len(body))
+        entry["size"] = len(stored)
+        body += stored
+    if not changed:
+        return {}, b"", 0
+    chunks = copy.deepcopy(superbundle.toc.get("chunks", [])) if superbundle.patched else []
+    return {"bundles": entries, "chunks": chunks}, bytes(body), changed
+
+
+def _apply_binary(bundle: Bundle, base: bytes | None, ops: _BundleOps,
+                  payloads: _PayloadCache, originals: _Originals,
+                  report: MergeReport) -> bool:
+    """Apply *ops* to a binary bundle in place. True when something changed."""
+    changed = False
+    for kind in _LISTS:
+        members = bundle.of(kind)
+        for member in members:
+            renamed = ops.rename.get(member.key)
+            if renamed is not None:
+                member.name = renamed[1]
+        present = {member.key: member for member in members}
+
+        doomed = {key for key in ops.remove if key[0] == kind and key in present}
+        if doomed and kind == "chunk":
+            # The chunk meta is not in the chunks' order here, so a chunk's
+            # entry is found by the h32 of its texture or mesh. As in a
+            # catalogue-backed bundle, a chunk stays when the mod that won
+            # that texture or mesh did not ask for the removal; it also
+            # stays when nothing tells which entry is its own.
+            for key in sorted(doomed):
+                h32 = _removed_h32(key, ops, payloads, originals)
+                position = next((i for i, meta in enumerate(bundle.chunk_meta)
+                                 if meta.get("h32") == h32), -1)
+                owner = payloads.res_owner(h32) if h32 is not None else None
+                if position < 0 or (owner is not None and owner not in ops.remove[key]):
+                    doomed.discard(key)
+                    continue
+                del bundle.chunk_meta[position]
+        if doomed:
+            bundle.members = [member for member in bundle.members if member.key not in doomed]
+            changed = True
+
+        for key in sorted(k for k in ops.modify | ops.add if k[0] == kind):
+            if key in doomed:
+                continue
+            member = present.get(key)
+            res = payloads.resource(key)
+            if member is not None:
+                if res is None:
+                    continue  # already a member, nothing to replace it with
+                _fill_member(member, res, payloads.data(key), replacing=True)
+                if kind == "chunk" and res.first_mip != -1:
+                    for meta in bundle.chunk_meta:
+                        if meta.get("h32") == res.h32:
+                            meta.setdefault("meta", {})["firstMip"] = res.first_mip
+            elif key in ops.add:
+                if res is not None:
+                    member = Member(kind, res.name if kind != "chunk" else key[1], b"", 0)
+                    _fill_member(member, res, payloads.data(key), replacing=False)
+                    meta = {"firstMip": res.first_mip} if res.first_mip != -1 else {}
+                    h32 = res.h32
+                else:
+                    member, meta, h32 = _member_from_entry(key, originals)
+                    if member is None:
+                        report.warnings.append(
+                            f"{key[1]!r} is added to a bundle but exists nowhere in the game")
+                        continue
+                bundle.members.append(member)
+                if kind == "chunk":
+                    bundle.chunk_meta.append({"h32": h32, "meta": meta})
+            else:
+                continue
+            changed = True
+    return changed
+
+
+def _removed_h32(key: Key, ops: _BundleOps, payloads: _PayloadCache,
+                 originals: _Originals) -> int | None:
+    """The h32 of a chunk that a mod removes from a binary bundle."""
+    h32 = payloads.chunk_h32(key[1])
+    if h32 is not None:
+        return h32
+    # A catalogue-backed bundle holding the chunk pairs it with its entry.
+    found = originals.entry_and_meta(key)
+    if found is not None and found[1] is not None:
+        return found[1].get("h32")
+    # A mod swapping a texture's chunk adds the new one under the same h32.
+    swapped = {
+        res.h32 for added in ops.add if added[0] == "chunk"
+        for res in (payloads.resource(added),)
+        if res is not None and payloads.owner(added) in ops.remove[key]}
+    return swapped.pop() if len(swapped) == 1 else None
+
+
+def _fill_member(member: Member, res: PatchResource, data: bytes, replacing: bool) -> None:
+    """Give a binary bundle's member a mod's payload.
+
+    The patch's own deltas hold plain or LZ4 blocks, never the zlib ones a
+    mod brings, so the payload is stored plain.
+    """
+    member.sha1 = bytes(res.sha1)
+    if member.kind == "res":
+        if not replacing:
+            member.res_type = res.res_type & 0xFFFFFFFF
+        member.res_meta = bytes(res.res_meta).ljust(16, b"\0")[:16]
+        member.res_rid = res.res_rid & 0xFFFFFFFFFFFFFFFF
+    if member.kind != "chunk":
+        raw = unpack_blocks(data)
+        member.size = len(raw)
+        member.source = ("raw", raw)
+        return
+    # A texture's bundle holds only the mips the chunk's range covers; the
+    # whole chunk is found through a superbundle's chunk list.
+    start, end = res.range_start, res.range_end
+    logical_offset = res.logical_offset & 0xFFFFFFFF
+    logical_size = res.logical_size & 0xFFFFFFFF
+    raw = None
+    if res.first_mip != -1 and 0 <= start < end <= len(data):
+        try:
+            raw = unpack_blocks(data[start:end])
+        except FormatError:
+            raw = None
+    if raw is None:
+        raw = unpack_blocks(data)
+    if len(raw) != (logical_offset & 0xFFFF) | logical_size:
+        # The mod's figures are for something else than what is stored.
+        raw = unpack_blocks(data)
+        logical_offset, logical_size = 0, len(raw)
+    member.logical_offset, member.logical_size = logical_offset, logical_size
+    member.size = len(raw)
+    member.source = ("raw", raw)
+
+
+def _member_from_entry(key: Key, originals: _Originals):
+    """A member copied from the resource's entry in a catalogue-backed bundle.
+
+    Returns (member, chunk meta, h32), or three times None when the game has
+    no whole copy of the resource to take.
+    """
+    nothing = (None, None, None)
+    found = originals.entry_and_meta(key)
+    if found is None or found[0].get("casPatchType") == 2:
+        return nothing
+    item, meta = found
+    kind = key[0]
+    if kind == "chunk" and meta is None:
+        return nothing
+    data = originals.payload(item)
+    if data is None:
+        return nothing
+    try:
+        if kind == "chunk" and "rangeEnd" in item:
+            data = data[item.get("rangeStart", 0):item["rangeEnd"]]
+        raw = unpack_blocks(data)
+    except FormatError:
+        return nothing
+    member = Member(kind, key[1] if kind == "chunk" else item["name"],
+                    bytes(item["sha1"]), len(raw), source=("raw", raw))
+    if kind == "res":
+        member.res_type = item.get("resType", 0) & 0xFFFFFFFF
+        member.res_meta = bytes(item.get("resMeta", b"")).ljust(16, b"\0")[:16]
+        member.res_rid = int(item.get("resRid", 0)) & 0xFFFFFFFFFFFFFFFF
+    if kind == "chunk":
+        member.logical_offset = item.get("logicalOffset", 0) & 0xFFFFFFFF
+        member.logical_size = item.get("logicalSize", 0) & 0xFFFFFFFF
+        if len(raw) != (member.logical_offset & 0xFFFF) | member.logical_size:
+            return nothing
+        return member, meta.get("meta", {}), meta.get("h32", 0)
+    return member, None, None
+
+
 def _rewrite_chunk_lists(superbundles: dict[str, SuperBundle], plan: _Plan,
                          payloads: _PayloadCache, used: dict[bytes, bytes],
                          report: MergeReport) -> dict[str, bytes]:
@@ -606,6 +920,32 @@ def _rewrite_chunk_lists(superbundles: dict[str, SuperBundle], plan: _Plan,
         out[name + ".toc"] = write_toc({"bundles": [], "chunks": chunks, "cas": True})
         if not superbundle.patched:
             out[name + ".sb"] = write_db({"bundles": []})
+
+    # A binary superbundle keeps its listed chunks in its own file. The patch
+    # lists the ones it replaces, each with its place in the patch's file.
+    for name, superbundle in superbundles.items():
+        if superbundle.catalogue_backed or superbundle.toc.get("bundles"):
+            continue
+        wanted = pending & {str(guid) for guid in superbundle.chunk_ids()}
+        if not wanted:
+            continue
+        chunks, blob = [], bytearray()
+        if superbundle.patched:
+            chunks = copy.deepcopy(superbundle.toc.get("chunks", []))
+            if superbundle.patch_sb is not None:
+                blob += superbundle.patch_sb.read_bytes()
+        by_id = {str(chunk["id"]): chunk for chunk in chunks}
+        for guid in sorted(wanted):
+            data = payloads.data(("chunk", guid))
+            chunk = by_id.get(guid)
+            if chunk is None:
+                chunk = {"id": uuid.UUID(guid)}
+                chunks.append(chunk)
+            chunk["offset"] = Long(len(blob))
+            chunk["size"] = len(data)
+            blob += data
+        out[name + ".toc"] = write_toc({"bundles": [], "chunks": chunks})
+        out[name + ".sb"] = bytes(blob)
     return out
 
 

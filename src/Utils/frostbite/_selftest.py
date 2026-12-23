@@ -25,6 +25,8 @@ if str(_SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(_SRC_ROOT))
 
 from Utils.frostbite.binary import FormatError, Reader, fnv1  # noqa: E402
+from Utils.frostbite import bundle as binary_bundle  # noqa: E402
+from Utils.frostbite.bundle import Bundle, Member, read_bundle, write_delta  # noqa: E402
 from Utils.frostbite.db import Double, Long, Sha1, read_db, write_db  # noqa: E402
 from Utils.frostbite.cas import Catalogue, unpack_payload  # noqa: E402
 from Utils.frostbite.game import GameData, read_toc, write_toc  # noqa: E402
@@ -33,6 +35,7 @@ from Utils.frostbite.merge import build_patch  # noqa: E402
 from Utils.frostbite.mods import read_patch_mod  # noqa: E402
 
 _GUID = uuid.UUID("223ddc49-6335-49db-92b8-f29cf82ed74d")
+_MESH_GUID = uuid.UUID("5a97057b-9304-59af-9ba4-64c116ae2ec5")
 _BUNDLE = "win32/da3/actors/hero/models/hero_bundle"
 
 
@@ -428,7 +431,7 @@ def test_index_lookups_and_cache_reuse() -> None:
             assert index.superbundles_listing_chunk(str(_GUID)) == ["win32/globals"]
             assert index.superbundles_of_bundle("win32/level") == ["win32/untouched"]
             assert index.superbundles_of_bundle("win32/binary_bundle") == ["win32/binary"]
-            assert index.unread_superbundles() == ["win32/binary"]
+            assert index.binary_superbundles() == ["win32/binary"]
             assert index.counts() == {"ebx": 3, "res": 1, "chunk": 1,
                                       "bundles": 6, "superbundles": 5}
         finally:
@@ -616,6 +619,60 @@ def test_merge_daimod_adds_chunks_and_keeps_removed_ones() -> None:
             index.close()
 
 
+def test_merge_gives_a_replaced_base_chunk_a_new_id() -> None:
+    h32 = fnv1("da3/mesh")
+    header = _block(b"mesh " + _MESH_GUID.bytes_le + b" end")
+    chunk = _block(b"vertices")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "game"
+        _merge_game(root, chunks=({"id": _MESH_GUID, "sha1": Sha1(bytes(20)), "size": 5,
+                                   "logicalOffset": 0, "logicalSize": 5},),
+                    chunk_meta=({"h32": h32, "meta": {}},))
+        # The base game lists the chunk itself, outside any bundle.
+        _superbundle(root / "Data", "Win32/chunks0", [], chunks=(_MESH_GUID,))
+        layout = read_toc(root / "Update/Patch/Data/layout.toc")
+        layout["superBundles"].append({"name": "Win32/chunks0", "same": True})
+        (root / "Update/Patch/Data/layout.toc").write_bytes(write_toc(layout))
+        mod = _write_fbmod(Path(tmp) / "mod.fbmod", [
+            (_base(2, 0, "da3/mesh", header, 5) + struct.pack("<IQi", 7, 1, 1) + b"\x00", header),
+            (_base(3, 1, str(_MESH_GUID), chunk, 5)
+             + struct.pack("<IIIIii", 0, 0, 0, 8, h32, -1), chunk),
+        ])
+        game = GameData(root, ignore_update_folders=("Patch_Merged",))
+        index = GameIndex.open(game, Path(tmp) / "index.sqlite")
+        output = root / "Update/Patch_Merged"
+        try:
+            assert index.base_lists_chunk(str(_MESH_GUID))
+            # The patch's own list is not the base game's.
+            assert not index.base_lists_chunk(str(_GUID))
+            report = build_patch(game, index, [read_patch_mod(mod)], output)
+        finally:
+            index.close()
+        assert not report.warnings, report.warnings
+
+        new_id = uuid.UUID(bytes=hashlib.sha1(
+            _MESH_GUID.bytes + hashlib.sha1(chunk).digest()).digest()[:16])
+        merged = GameData(root, patch_folder="Patch_Merged")
+        found = {sb.name: sb for sb in merged.superbundles()}
+        shared = {entry["id"]: bundle
+                  for entry, bundle in merged.bundles(found["win32/globals"])}["win32/shared"]
+        # The bundle holds the chunk under its new id, in its old place.
+        assert shared["chunks"] == [{
+            "id": new_id, "sha1": Sha1(hashlib.sha1(chunk).digest()), "size": len(chunk),
+            "logicalOffset": 0, "logicalSize": 8, "casPatchType": 1}]
+        assert shared["chunkMeta"] == [{"h32": h32, "meta": {}}]
+        # The mesh names the new id and nothing else about it changed.
+        catalogue = Catalogue(merged.patch_dir)
+        stored = catalogue.read(bytes(shared["res"][0]["sha1"]))
+        assert unpack_payload(stored) == b"mesh " + new_id.bytes_le + b" end"
+        assert shared["res"][0]["size"] == Long(len(stored))
+        # The patch lists the new chunk and leaves the base game's entry alone.
+        assert found["win32/chunks0"].patched
+        assert read_toc(output / "Data/Win32/chunks0.toc")["chunks"] == [
+            {"id": new_id, "sha1": Sha1(hashlib.sha1(chunk).digest())}]
+        assert catalogue.read(hashlib.sha1(chunk).digest()) == chunk
+
+
 def _texture_daimod(path: Path, new_chunk: uuid.UUID, label: bytes,
                     range_end: int | None = None) -> Path:
     """A daimod that swaps the chunk of the texture ``da3/mesh`` for a new one."""
@@ -684,6 +741,198 @@ def test_merge_daimod_swaps_a_texture_chunk_and_drops_losing_variants() -> None:
             index.close()
 
 
+# ---------------------------------------------------------------------------
+# Binary superbundles
+# ---------------------------------------------------------------------------
+
+def _member(kind: str, name: str, raw: bytes, **fields) -> Member:
+    if kind == "chunk":
+        fields.setdefault("logical_size", len(raw))
+    return Member(kind, name, hashlib.sha1(raw).digest(), len(raw),
+                  source=("packed", _block(raw)), **fields)
+
+
+def _plain(bundle: Bundle) -> bytes:
+    """A bundle as the base game stores it: header, then every payload."""
+    return binary_bundle._build_header(bundle) + b"".join(
+        binary_bundle.member_blocks(member, None) for member in bundle.members)
+
+
+def _level_bundle() -> Bundle:
+    return Bundle(
+        members=[
+            _member("ebx", "da3/plot", b"old plot " * 30),
+            _member("ebx", "da3/other", b"other"),
+            _member("res", "da3/mesh", b"mesh data", res_type=7, res_meta=b"\x01" * 16, res_rid=9),
+            _member("chunk", str(_GUID), b"chunk data"),
+            _member("chunk", str(_MESH_GUID), b"mesh chunk"),
+        ],
+        # Not in the chunks' order: an entry goes with its h32.
+        chunk_meta=[{"h32": 5, "meta": {}}, {"h32": 77, "meta": {"firstMip": 1}}])
+
+
+def _facts(bundle: Bundle, base: bytes | None) -> list:
+    return [(m.kind, m.name, m.sha1, m.res_type, m.res_meta, m.res_rid, m.logical_offset,
+             m.logical_size, binary_bundle.member_data(m, base)) for m in bundle.members]
+
+
+def test_binary_bundle_reads_back_what_it_writes() -> None:
+    made = _level_bundle()
+    base = _plain(made)
+    read = read_bundle(base)
+    assert _facts(read, base) == _facts(made, None) and read.chunk_meta == made.chunk_meta
+    assert [m.source for m in read.members] == [("base", n, 1) for n in range(5)]
+    # A chunk's GUID is stored in the order it is written out as text.
+    assert _GUID.bytes != _GUID.bytes_le and _GUID.bytes in base and _GUID.bytes_le not in base
+    assert [m.key for m in read_bundle(base, payloads=False).members] == [m.key for m in made.members]
+    # The header is rebuilt byte for byte, ending on a 16-byte boundary.
+    head = binary_bundle._build_header(read)
+    assert base.startswith(head) and len(head) % 16 == 0
+
+    # Replace one member, drop another, add a third: only those are spelled out.
+    read.members[0].source = ("raw", b"new plot")
+    read.members[0].size = 8
+    del read.members[1]
+    read.members.insert(1, Member("ebx", "da3/added", bytes(20), 3, source=("raw", b"add")))
+    delta = write_delta(read, base)
+    assert delta[:8] == struct.pack(">II", 1, 0) and len(delta) < len(base)
+    again = read_bundle(base, delta)
+    assert _facts(again, base) == _facts(read, base) and again.chunk_meta == made.chunk_meta
+    assert [m.source[0] for m in again.members] == ["packed", "packed", "base", "base", "base"]
+    # A bundle the base game does not have is a delta against nothing.
+    wanted = _facts(read, base)
+    for member in again.members:
+        member.source = ("raw", binary_bundle.member_data(member, base))
+    assert _facts(read_bundle(None, write_delta(again, None)), None) == wanted
+
+    for junk in (b"", b"\0" * 40, base[:30], struct.pack(">I", 28) + b"\xff" * 28):
+        try:
+            read_bundle(junk)
+            raise AssertionError("junk was read as a bundle")
+        except (FormatError, struct.error):
+            pass
+
+
+def test_binary_delta_instructions_of_the_official_patch() -> None:
+    """Forms the patch uses and the writer never does: partial header copies,
+    blocks merged with the base copy, LZ4 blocks, implied trailing blocks."""
+    made = Bundle(members=[_member("ebx", "da3/a", b"0123456789" * 3),
+                           _member("ebx", "da3/b", b"abcdefghij"),
+                           _member("ebx", "da3/c", b"tail")])
+    base = _plain(made)
+    want = Bundle(members=[_member("ebx", "da3/a", b"0123XY89" + b"0123456789" * 2),
+                           _member("ebx", "da3/b", b"abZZZhij"),
+                           _member("ebx", "da3/c", b"tail")])
+    head = binary_bundle._build_header(want)
+    old_head = binary_bundle._build_header(made)
+    assert len(head) == len(old_head)
+    # Header: keep the first 32 bytes after the length, replace the rest.
+    keep = 32
+    instructions = (struct.pack(">I", keep) + struct.pack(">I", (0x40 << 24) | (len(head) - 4 - keep))
+                    + struct.pack(">I", (0x80 << 24) | (len(head) - 4 - keep)) + head[4 + keep:])
+    # "XY" as an LZ4 block: one sequence of two literals.
+    lz4 = struct.pack(">IBBH", 2, 0x09, 0x70, 3) + b"\x20XY"
+    body = (struct.pack(">I", (1 << 28) | 1) + struct.pack(">HH", 4, 4) + lz4
+            + struct.pack(">I", (2 << 28) | 7) + struct.pack(">H", 8 - 1)
+            + struct.pack(">HBB", 2, 5, 3) + b"ZZZ")
+    delta = (struct.pack(">IIII", 1, 0, 4 + len(instructions), len(body)) + head[:4]
+             + instructions + body)
+    read = read_bundle(base, delta)
+    assert _facts(read, base) == _facts(want, None)
+    assert read.members[2].source == ("base", 2, 1)
+    # A long match that overlaps its own output.
+    assert binary_bundle._unlz4(b"\x1fa\x01\x00\x05", 24) == b"a" * 25
+
+
+def _binary_game(root: Path) -> tuple[bytes, bytes]:
+    """The merge game plus a DLC level stored the binary way, half patched."""
+    _merge_game(root)
+    dlc, patch = root / "Update/Story_DLC/Data", root / "Update/Patch/Data"
+    level, extra = _plain(_level_bundle()), _plain(Bundle(members=[_member("ebx", "da3/plot", b"x")]))
+    (dlc / "Win32/dlc/level.sb").write_bytes(level + extra)
+    (dlc / "Win32/dlc/level.toc").write_bytes(write_toc({"bundles": [
+        {"id": "Win32/dlc/Area", "offset": Long(0), "size": Long(len(level))},
+        {"id": "win32/dlc/extra", "offset": Long(len(level)), "size": Long(len(extra))},
+        {"id": "win32/dlc/patched", "offset": Long(0), "size": Long(len(level))},
+    ], "chunks": [], "name": "Win32/dlc/level"}))
+    # The patch replaces "patched" with a bundle of its own and keeps the rest.
+    patched = write_delta(Bundle(members=[_member("ebx", "da3/unrelated", b"patched")]), level)
+    (patch / "win32/dlc").mkdir(parents=True)
+    (patch / "win32/dlc/level.sb").write_bytes(patched)
+    (patch / "win32/dlc/level.toc").write_bytes(write_toc({"bundles": [
+        {"id": "Win32/dlc/Area", "offset": Long(0), "size": len(level), "base": True},
+        {"id": "win32/dlc/extra", "offset": Long(len(level)), "size": len(extra), "base": True},
+        {"id": "win32/dlc/patched", "offset": Long(0), "size": len(patched), "delta": True},
+    ], "chunks": []}))
+    # Chunks listed by a binary superbundle sit in its file.
+    (dlc / "Win32/dlc/chunks.sb").write_bytes(b"old chunk")
+    (dlc / "Win32/dlc/chunks.toc").write_bytes(write_toc({"bundles": [], "chunks": [
+        {"id": _GUID, "offset": Long(0), "size": 9}]}))
+    layout = read_toc(patch / "layout.toc")
+    layout["superBundles"] += [{"name": "Win32/dlc/level", "delta": True},
+                               {"name": "Win32/dlc/chunks", "same": True}]
+    (patch / "layout.toc").write_bytes(write_toc(layout))
+    return level, patched
+
+
+def test_merge_rewrites_binary_superbundles() -> None:
+    plot, mesh, chunk = _block(b"new plot"), _block(b"new mesh"), _block(b"new chunk")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "game"
+        level, patched = _binary_game(root)
+        mod = _write_fbmod(Path(tmp) / "mod.fbmod", [
+            (_base(1, 0, "da3/Plot", plot, 5), plot),
+            (_base(2, 1, "da3/mesh", mesh, 5) + struct.pack("<IQi", 7, 2 ** 64 - 3, 2) + b"\x09\x08", mesh),
+            (_base(3, 2, str(_GUID), chunk, 5) + struct.pack("<IIIIii", 0, 0, 0, 9, 77, 2), chunk),
+        ])
+        game = GameData(root, ignore_update_folders=("Patch_Merged",))
+        index = GameIndex.open(game, Path(tmp) / "index.sqlite")
+        output = root / "Update/Patch_Merged"
+        try:
+            assert "win32/dlc/area" in index.bundles_of("ebx", "da3/plot")
+            assert index.bundles_of("ebx", "da3/unrelated") == ["win32/dlc/patched"]
+            report = build_patch(game, index, [read_patch_mod(mod)], output)
+        finally:
+            index.close()
+        # The mod brings no mesh or texture for the listed chunk, so it keeps its id.
+        assert len(report.warnings) == 1 and "keep using the original" in report.warnings[0]
+        assert {"win32/dlc/level", "win32/dlc/chunks"} <= set(report.superbundles)
+
+        toc = read_toc(output / "Data/win32/dlc/level.toc")
+        blob = (output / "Data/win32/dlc/level.sb").read_bytes()
+        area, extra, kept = toc["bundles"]
+        assert set(toc) == {"bundles", "chunks"}
+        assert (area["id"], area.get("delta"), "base" in area) == ("Win32/dlc/Area", True, False)
+        assert (extra["delta"], kept["delta"]) == (True, True)
+        # The patch's own delta is carried over as it is.
+        assert blob[kept["offset"]:kept["offset"] + kept["size"]] == patched
+
+        merged = read_bundle(level, blob[area["offset"]:area["offset"] + area["size"]])
+        by_key = {member.key: member for member in merged.members}
+        new_plot = by_key[("ebx", "da3/plot")]
+        assert binary_bundle.member_data(new_plot, level) == b"new plot"
+        assert (new_plot.sha1, new_plot.size) == (hashlib.sha1(plot).digest(), 8)
+        new_mesh = by_key[("res", "da3/mesh")]
+        assert (new_mesh.res_type, new_mesh.res_rid, new_mesh.res_meta) == (
+            7, 2 ** 64 - 3, b"\x09\x08" + bytes(14))
+        new_chunk = by_key[("chunk", str(_GUID))]
+        assert binary_bundle.member_data(new_chunk, level) == b"new chunk"
+        assert (new_chunk.logical_offset, new_chunk.logical_size) == (0, 9)
+        # The texture's own entry gets the new first mip, wherever it sits.
+        assert merged.chunk_meta == [{"h32": 5, "meta": {}}, {"h32": 77, "meta": {"firstMip": 2}}]
+        # What the mod left alone still comes from the base file.
+        assert by_key[("ebx", "da3/other")].source == ("base", 1, 1)
+
+        # The replaced chunk is listed with its place in the patch's own file.
+        chunks = read_toc(output / "Data/Win32/dlc/chunks.toc")
+        assert chunks == {"bundles": [], "chunks": [
+            {"id": _GUID, "offset": Long(0), "size": len(chunk)}]}
+        assert (output / "Data/Win32/dlc/chunks.sb").read_bytes() == chunk
+        layout = {entry["name"]: entry for entry in
+                  read_toc(output / "Data/layout.toc")["superBundles"]}
+        assert layout["Win32/dlc/chunks"] == {"name": "Win32/dlc/chunks", "delta": True}
+
+
 def main() -> None:
     for check in (
         test_fnv1_matches_known_bundle_hash,
@@ -694,6 +943,7 @@ def main() -> None:
         test_legacy_fbmod_reads_archive_and_actions,
         test_daimod_reads_manifest_payloads_and_bundle_entries,
         test_configurable_daimod_exposes_its_script,
+        test_members_list_only_replaced_resources,
         test_unknown_file_is_rejected,
         test_catalogue_reads_and_unpacks_payloads,
         test_toc_header_forms,
@@ -702,6 +952,10 @@ def main() -> None:
         test_merge_replaces_resources_in_every_bundle_holding_them,
         test_merge_daimod_adds_chunks_and_keeps_removed_ones,
         test_merge_daimod_swaps_a_texture_chunk_and_drops_losing_variants,
+        test_merge_gives_a_replaced_base_chunk_a_new_id,
+        test_binary_bundle_reads_back_what_it_writes,
+        test_binary_delta_instructions_of_the_official_patch,
+        test_merge_rewrites_binary_superbundles,
     ):
         try:
             check()

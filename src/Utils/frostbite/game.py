@@ -9,8 +9,8 @@ point individual bundles back at the base file (``base``).
 
 Two kinds of superbundle exist. In a catalogue-backed one (``cas`` set in the
 index) a bundle is a tagged object naming its members by SHA-1. In a binary
-one the bundle has a different layout with the data stored inline; those are
-recognised here but not read.
+one the bundle has a different layout with the data stored inline, see
+``bundle``.
 """
 
 from __future__ import annotations
@@ -69,10 +69,15 @@ class SuperBundle:
 
         A patched index only lists the chunks the patch adds or replaces.
         """
-        ids = {chunk["id"] for chunk in self.toc.get("chunks", [])}
-        if self.patched and self.base_toc_path is not None:
-            ids.update(chunk["id"] for chunk in read_toc(self.base_toc_path).get("chunks", []))
-        return ids
+        return {chunk["id"] for chunk in self.toc.get("chunks", [])} | self.base_chunk_ids()
+
+    def base_chunk_ids(self) -> set:
+        """Chunks the base game's index lists, whatever the patch adds."""
+        if not self.patched:
+            return {chunk["id"] for chunk in self.toc.get("chunks", [])}
+        if self.base_toc_path is None:
+            return set()
+        return {chunk["id"] for chunk in read_toc(self.base_toc_path).get("chunks", [])}
 
     @property
     def catalogue_backed(self) -> bool:
@@ -150,6 +155,46 @@ class GameData:
                 if not isinstance(bundle, dict):
                     raise FormatError(f"{path}: bundle {entry.get('id')!r} is not an object")
                 yield entry, bundle
+        finally:
+            for stream in handles.values():
+                stream.close()
+
+    def binary_bundles(self, superbundle: SuperBundle
+                       ) -> Iterator[tuple[dict, bytes | None, bytes | None]]:
+        """Yield (index entry, base copy, delta) for a binary superbundle.
+
+        A bundle the patch left alone has no delta; one the patch added has
+        no base copy. Both are given as stored, see ``bundle.read_bundle``,
+        and both are missing when the bundle's file is not installed.
+        """
+        if superbundle.catalogue_backed:
+            return
+        originals: dict[str, dict] = {}
+        if superbundle.patched and superbundle.base_toc_path is not None:
+            originals = {entry["id"].lower(): entry
+                         for entry in read_toc(superbundle.base_toc_path).get("bundles", [])}
+        handles: dict[Path, object] = {}
+
+        def piece(path: Path | None, entry: dict | None) -> bytes | None:
+            if path is None or entry is None:
+                return None
+            stream = handles.get(path)
+            if stream is None:
+                stream = handles[path] = path.open("rb")
+            stream.seek(entry["offset"])
+            return stream.read(entry["size"])
+
+        try:
+            for entry in superbundle.toc.get("bundles", []):
+                if entry.get("delta") and superbundle.patched:
+                    delta = piece(superbundle.patch_sb, entry)
+                    base = None if delta is None else piece(
+                        superbundle.base_sb, originals.get(entry["id"].lower()))
+                    yield entry, base, delta
+                    continue
+                from_base = entry.get("base") or not superbundle.patched
+                yield entry, piece(
+                    superbundle.base_sb if from_base else superbundle.patch_sb, entry), None
         finally:
             for stream in handles.values():
                 stream.close()
