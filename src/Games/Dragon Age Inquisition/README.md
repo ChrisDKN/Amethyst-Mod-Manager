@@ -192,8 +192,11 @@ The bundles it already lives in are not stored; the merge has to look them up
 in an index of the game's own data.
 
 A non-zero handler hash means the payload is not a plain replacement but
-input for a type-specific merge (for example combining two mods' edits of the
-same table). Neither sample uses one (*unverified*).
+input for a type-specific merge, so that several mods can change the same
+resource. The hash is the FNV-1 hash of the handler's name. The only handler
+that applies to this game is the one for text mods, see
+[Text mods](#text-mods); an entry with any other handler is skipped with a
+warning.
 
 ### Legacy layout
 
@@ -218,6 +221,68 @@ Each entry of `actions` has `resourceId` (index into `resources`), `type`
 
 This layout is covered only by a synthetic self-test (*unverified* against a
 real file).
+
+## Text mods
+
+The game's lines are in text tables: `res` entries of type
+`LocalizedStringResource` (`0x5E862E05`), one per language and level, in the
+`win32/loctext/<language>` superbundles. A text mod made with Frosty's BioWare
+localization plugin does not replace a table. Its `res` record has the handler
+hash of `localizedstringresource`, and its payload holds only the lines the
+mod changes. The merge reads the game's table, applies the lines of all mods
+in list order (the later mod wins a line two of them change) and stores the
+rebuilt table as an ordinary replaced `res`.
+
+### Payload of a text mod
+
+The payload is not block-compressed.
+
+| Field | Type | Notes |
+|---|---|---|
+| type name | NUL-terminated | .NET type name, contains `ModifiedLocalizationResource` |
+| version | uint32 | 1, or 2 when adjectives follow |
+| table id | uint64 | `resRid` of the table the mod was made against |
+| line count | int32 | |
+| lines | uint32 id + string | repeated |
+| adjective count | int32 | version 2 only |
+| adjectives | uint32 id + int32 count + strings | version 2 only; one string per declension |
+
+A string is its UTF-8 byte length as a varint (7 bits per byte, low group
+first) followed by the bytes.
+
+### Text table
+
+All values are little-endian.
+
+| Part | Content |
+|---|---|
+| header | 10 x uint32: magic `0xD78B40EB`, unknown, data offset, 2 x unknown, length of the longest text in UTF-8 bytes, node count, node offset, string count, string offset |
+| block list | (uint32 count, uint32 offset) pairs up to the node offset: two blocks of 8-byte records of unknown use, then one block per declension |
+| nodes | uint32 each, in pairs: the two branches of a tree node |
+| strings | (uint32 id, int32 bit position) |
+| blocks | the two unknown blocks, then (id, bit position) rows per declension |
+| data | the coded texts |
+
+- **Tree.** A node value below the pair count is the number of another pair.
+  Any other value is the bitwise complement of a UTF-16 unit. The last pair
+  is the root, and a pair only refers to pairs before it.
+- **Texts.** A text is a run of codes ending with the code of unit 0. Bits
+  are numbered from the low bit of each byte, and a position counts bits from
+  the data offset. Equal texts are stored once and share a position. The data
+  is padded to a multiple of four bytes.
+- **Ids.** The top three bits of an id are flags. The string rows and the
+  declension rows are sorted by the low 29 bits, a flagged id after its plain
+  twin.
+- **Declensions.** Languages that decline adjectives in crafted item names
+  have one block per form; all blocks list the same ids. The second unknown
+  block has one record per declension block.
+- **Res meta.** Its first four bytes repeat the data offset, and the game
+  reads the offset from there.
+
+Reading every table of the game (279 of them, all in superbundles with a
+catalogue) and writing it back gives the same bytes. When a changed line
+needs a character the table's tree does not have, a new tree is built from
+the texts.
 
 ## Tagged object format
 
