@@ -26,11 +26,13 @@ from PySide6.QtWidgets import (
 
 from gui_qt.appearance.theme import active_palette, _c
 from Utils.fomod.installer import (
-    get_visible_steps, update_flags,
+    evaluate_dependency, update_flags,
     validate_selections,
 )
 from Utils.fomod.parser import resolve_path_ci
-from Utils.fomod.session import initial_selections, option_states, constrain_group
+from Utils.fomod.session import (
+    FomodSession, constrain_group, initial_selections, option_states,
+)
 
 
 _WEB_URL_RE = re.compile(
@@ -184,6 +186,8 @@ class FomodWizardView(QWidget):
         bb.addStretch(1)
         self._back_btn = QPushButton(self.tr("Back")); self._back_btn.setObjectName("FormButton")
         self._back_btn.setCursor(Qt.PointingHandCursor)
+        self._back_btn.setStyleSheet(
+            f"#FormButton:disabled {{ color:{self._c('TEXT_FAINT')}; }}")
         self._back_btn.clicked.connect(self._on_back)
         bb.addWidget(self._back_btn)
         self._next_btn = QPushButton(self.tr("Next")); self._next_btn.setObjectName("PrimaryButton")
@@ -203,15 +207,36 @@ class FomodWizardView(QWidget):
                 return i
         return 0
 
-    def _refresh_visible_steps(self):
+    def _refresh_visible_steps(self, draft: dict | None = None):
+        """Predict the whole page path from the choices so far, filling pages
+        not reached yet with the selections they would open with."""
         try:
-            self._visible_steps = get_visible_steps(
-                self._config, self._flag_state, self._installed,
-                self._active, self._loose)
+            saved = {
+                str(i): (self._saved_selections.get(str(i))
+                         or self._saved_selections.get(step.name) or {})
+                for i, step in enumerate(self._config.steps)}
+            session = FomodSession(
+                self._config, saved=saved,
+                context=(self._installed, self._active, self._loose),
+                draft=self._all_selections if draft is None else draft)
+            self._visible_steps = [self._config.steps[i] for i in session.visible]
         except Exception:
             self._visible_steps = list(self._config.steps)
         if not self._visible_steps:
             self._visible_steps = list(self._config.steps)
+
+    def _refresh_progress(self):
+        """Update the step counter and Back/Next for the current selections."""
+        step = self._visible_steps[self._cur]
+        draft = dict(self._all_selections)
+        draft[str(self._config_step_idx(step))] = self._read_current_selections()
+        self._refresh_visible_steps(draft)
+        self._cur = next((i for i, s in enumerate(self._visible_steps)
+                          if s is step), 0)
+        total = len(self._visible_steps)
+        self._step_lbl.setText(self.tr("Step {0} of {1}").format(self._cur + 1, total))
+        self._back_btn.setEnabled(self._cur > 0)
+        self._next_btn.setText(self.tr("Finish") if self._cur >= total - 1 else self.tr("Next"))
 
     def _is_rerun(self) -> bool:
         """True when this install has prior saved selections - i.e. the user has
@@ -262,11 +287,8 @@ class FomodWizardView(QWidget):
                         break
         self._show_plugin(selected_plugin or first_plugin)
 
-        total = len(self._visible_steps)
         self._step_name.setText(step.name.strip())
-        self._step_lbl.setText(self.tr("Step {0} of {1}").format(self._cur + 1, total))
-        self._back_btn.setEnabled(self._cur > 0)
-        self._next_btn.setText(self.tr("Finish") if self._cur >= total - 1 else self.tr("Next"))
+        self._refresh_progress()
         self._err.setText("")
         self._opts_scroll.verticalScrollBar().setValue(0)
         self._desc_scroll.verticalScrollBar().setValue(0)
@@ -350,6 +372,9 @@ class FomodWizardView(QWidget):
                 bl.addWidget(cb)
                 controls.append((plugin, cb))
             self._group_state[group.name] = ("check", gtype, controls)
+        # Connected last, so the at-most-one handler has already run.
+        for _plugin, control in controls:
+            control.toggled.connect(lambda _checked: self._refresh_progress())
         self._opts_layout.addWidget(box)
 
     def _wire_at_most_one(self, controls):
@@ -464,6 +489,13 @@ class FomodWizardView(QWidget):
             if sels is None:
                 continue
             try:
+                # Skip pages hidden by a changed earlier choice, as
+                # resolve_files does, so their stale flags don't leak.
+                if step.visible_condition is not None and not evaluate_dependency(
+                        step.visible_condition, flag_state, self._installed,
+                        self._active, version_pass=True,
+                        loose_files=self._loose):
+                    continue
                 flag_state = update_flags(step, sels, flag_state)
             except Exception:
                 pass
@@ -510,13 +542,12 @@ class FomodWizardView(QWidget):
         self._rebuild_flags()
         self._refresh_visible_steps()
 
-        # Find where the current step now sits in the (possibly changed) list.
-        try:
-            new_idx = self._visible_steps.index(step)
-        except ValueError:
-            new_idx = self._cur
-        if new_idx >= len(self._visible_steps) - 1:
-            # Last visible step → finish.
-            self._on_finish(self._all_selections)
-            return
-        self._load_step(new_idx + 1)
+        # Advance to the first visible step after this one in config order. Not
+        # list.index(): steps compare by value, so an identical earlier page
+        # would match and send the wizard backwards forever.
+        cur_cfg = self._config_step_idx(step)
+        for idx, candidate in enumerate(self._visible_steps):
+            if self._config_step_idx(candidate) > cur_cfg:
+                self._load_step(idx)
+                return
+        self._on_finish(self._all_selections)
