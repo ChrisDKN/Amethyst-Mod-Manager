@@ -1,3 +1,42 @@
+- v2.6.7
+## Game Support
+- Added Tomb Raider (2013)
+- Added Rise of the Tomb Raider
+- Added Shadow of the Tomb Raider
+- Added Dragon Age: Inquisition (#933)
+## Bug Fixes
+- Fixed LOOT reporting conflicting locked plugin positions as application errors. These are now shown as warnings.
+- Fixed Windows dependency installation failures when Steam Flatpak could not access cached installers.
+- Fixed deployment failures caused by old ZIP archive directory markers being indexed as files.
+- Fixed Restore failing when a custom-routed file conflicts with a non-empty directory. The directory is now preserved when there is no original file to restore.
+- Fixed deployment proceeding when enabled mods provide conflicting file and directory paths. Amethyst now identifies the conflict before deployment.
+- Fixed a potential crash when FOMOD and BAIN installer tabs are destroyed during shutdown.
+- Fixed the interface freezing when enabling or disabling mods while checking Filegraph for plugin synchronization.
+- Fixed AppImage Sentry reports missing their source commit identifier.
+- Fixed deployment failures when a staging directory has been recreated while Amethyst is running
+- Fixed external tools and installers failing when their output contains invalid UTF-8 characters.
+- Fixed potential crashes when Change Version download callbacks update the Downloads tab during shutdown or after its widgets have been destroyed.
+- Fixed wizard status updates failing when passing themed colours through Qt signals.
+- Fixed the interface freezing while checking the Nexus account during Quick Update.
+- Fixed the interface freezing while removing mods, including their deployed files and Filegraph entries.
+- Fixed the interface freezing while refreshing Profile Groups after installing mods.
+- Fixed Root Folder deployment failures when files resolve to the same destination due to differences in directory capitalization.
+- Fixed Deploy failing when the Proton prefix used by the previous deployment is missing.
+- Fixed crashes when a language file is updated in the background while Amethyst is using it.
+- Fixed closing Amethyst during a deploy, restore or while a wizard tool such as xEdit is running leaving the game partly deployed.
+- Fixed profiles failing to load when the mods folder is missing.
+- Fixed the interface freezing while the Downloads tab scans archives and installed mods.
+- Fixed the interface freezing while saving a game's configuration.
+- Fixed the interface freezing when pressing Play for Skyrim SE or ignoring a requirement while mods are installing.
+- Fixed Restore failing when another program removes or renames a file in the game folder while it runs.
+- Fixed dependency installs and wizard tools failing or hanging when the Proton prefix is new, half built or its Proton version was removed.
+- Fixed crash reporting sending errors for problems outside Amethyst, such as a disconnected drive, a full disk or no internet connection.
+- Fixed the FOMOD installer looping endlessly or showing the wrong pages for some mods with conditional pages.
+- Fixed the FOMOD installer showing the wrong step count and "Finish" too early when later pages depend on your choices.
+- Fixed FOMOD choices from pages that are no longer shown affecting the install after going back and changing an earlier option.
+
+---
+
 - v2.6.6
 ## Additions
 - Added a keyboard-accessible Nexus Mods sign-in shortcut to the footer. Activate it again while waiting for browser approval to reopen the sign-in page. (#915)
