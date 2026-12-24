@@ -20301,9 +20301,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
             installed = self._plugin_model.all_lower()
         except Exception:
             return {}
-        # Narrow to FOMOD-installed mods when we know them (avoids reading meta for
-        # every mod); fall back to all mods if the set isn't populated yet.
-        candidates = getattr(self, "_mod_fomod", None) or self._modlist_model.mod_names()
+        # Only FOMOD-installed mods can carry these deps.
+        candidates = self._mod_fomod
         # A DISABLED mod isn't deployed, so "rerun to fix it" is meaningless - and
         # its own plugins leave the load order when disabled, which would break its
         # self-referential fomodActiveDeps and falsely raise the flag. Skip them.
@@ -20410,7 +20409,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
     def _refresh_rerun_fomod_flags(self) -> None:
         """Recompute + push the rerun-FOMOD overlay onto the modlist model."""
-        if hasattr(self, "_modlist_model"):
+        # Until the metadata worker reports, the FOMOD mods are unknown; its
+        # result calls this again.
+        if hasattr(self, "_modlist_model") and getattr(self, "_mod_fomod_known", False):
             self._modlist_model.set_rerun_fomod_mods(self._build_rerun_fomod_mods())
 
     def _build_disabled_plugins_mods(self) -> set:
@@ -20574,6 +20575,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._mod_nexus_file_ids: dict[str, int] = {}
         self._mod_updates: set[str] = set()
         self._mod_fomod: set[str] = set()
+        self._mod_fomod_known = False
         self._mod_bain: set[str] = set()
         self._mod_missing_reqs: set[str] = set()
         self._ignored_missing_reqs: frozenset[str] = frozenset()
@@ -20951,6 +20953,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._mod_nexus_file_ids = nexus_file_ids
         self._mod_updates = updates
         self._mod_fomod = fomod
+        self._mod_fomod_known = True
         self._mod_bain = bain
         self._mod_missing_reqs = missing_reqs
         with span("on_modlist_meta_ready(apply)"):

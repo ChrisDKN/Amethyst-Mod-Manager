@@ -670,9 +670,9 @@ class GameState:
         resolve to the wrong profile. Call this before reading any path that
         depends on the active profile so GameState stays the single authority.
         """
-        self._apply_active_profile()
+        self._apply_active_profile(force=False)
 
-    def _apply_active_profile(self) -> None:
+    def _apply_active_profile(self, *, force: bool = True) -> None:
         g = self.game
         if g is not None and self.profile:
             g.set_active_profile_dir(
@@ -685,6 +685,6 @@ class GameState:
             try:
                 from Utils.diagnostics.performance import span
                 with span("game.load_paths"):
-                    g.load_paths()
+                    g.refresh_paths(force=force)
             except Exception:
                 pass

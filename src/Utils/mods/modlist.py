@@ -15,6 +15,7 @@ Separators do not count toward priority numbering.
 
 from __future__ import annotations
 
+import os
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -366,6 +367,22 @@ def _wabbajack_user_mods(settings: dict, mods_dir: Path, candidates: set[str]) -
         return set()
 
 
+def _scan_mod_dirs(mods_dir: Path) -> tuple[list[str], list[str]]:
+    """(folder names, broken link names) from one directory read, without a stat per mod."""
+    folders: list[str] = []
+    broken: list[str] = []
+    with os.scandir(mods_dir) as entries:
+        for entry in entries:
+            try:
+                if entry.is_dir():
+                    folders.append(entry.name)
+                elif entry.is_symlink() and not os.path.exists(entry.path):
+                    broken.append(entry.name)
+            except OSError:
+                continue
+    return folders, broken
+
+
 def sync_modlist_with_mods_folder(
     modlist_path: Path,
     mods_dir: Path,
@@ -415,10 +432,11 @@ def sync_modlist_with_mods_folder(
     except Exception:
         sanitize_mod_folder_name = None
     renamed: dict[str, str] = {}
+    folders, broken = _scan_mod_dirs(mods_dir)
     if sanitize_mod_folder_name is not None:
         try:
-            for d in list(mods_dir.iterdir()):
-                if not d.is_dir() or d.name.endswith("_separator"):
+            for d in [mods_dir / name for name in folders]:
+                if d.name.endswith("_separator"):
                     continue
                 clean = sanitize_mod_folder_name(d.name)
                 # No change, or the sanitizer bailed to its placeholder fallback
@@ -444,11 +462,12 @@ def sync_modlist_with_mods_folder(
         except OSError:
             pass
 
+    if renamed:
+        folders, broken = _scan_mod_dirs(mods_dir)
     on_disk: set[str] = {
-        d.name for d in mods_dir.iterdir()
-        if (d.is_dir() or (d.is_symlink() and not d.exists()))
-        and not d.name.endswith("_separator")
-        and d.name.lower() not in _RESERVED_STAGING_NAMES
+        name for name in (*folders, *broken)
+        if not name.endswith("_separator")
+        and name.lower() not in _RESERVED_STAGING_NAMES
     }
 
     with modlist_lock(modlist_path):

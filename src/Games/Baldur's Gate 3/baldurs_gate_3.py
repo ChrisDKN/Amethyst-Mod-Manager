@@ -609,6 +609,10 @@ class BaldursGate3(BaseGame):
             self._prefix_path_cleared = True
         return loaded
 
+    def _paths_settled(self) -> bool:
+        """The runtime is inferred from the installed files, so keep rechecking."""
+        return False
+
     def _load_paths_extra(self, data: dict) -> None:
         try:
             pv = int(data.get("patch_version", 8))

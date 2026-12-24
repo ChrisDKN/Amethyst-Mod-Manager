@@ -260,6 +260,9 @@ class UnavailableInstance:
     def load_paths(self, **kwargs):
         return False
 
+    def refresh_paths(self, **kwargs):
+        pass
+
     def set_active_profile_dir(self, profile):
         self._active_profile_dir = profile
 
