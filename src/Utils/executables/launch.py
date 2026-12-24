@@ -3093,6 +3093,7 @@ def run_tool_logged(
     winedebug: str = "+err,+warn,fixme-all",
     game=None,
     owner=None,
+    cancel_codes: tuple[int, ...] = (),
 ) -> int:
     """Launch *exe* through Proton and stream its output to *log_fn*.
 
@@ -3112,6 +3113,8 @@ def run_tool_logged(
     so ``reap_live_tools`` can kill a tool that finishes its work and then
     refuses to exit (see the registry comment above). Pass *owner* - normally
     the wizard view - to let that wizard reap only its own tools.
+    *cancel_codes* are exit codes the tool returns when the user cancels it, so
+    they are not reported as a failed launch.
     """
     from Utils.launchers.steam import proton_run_command
 
@@ -3137,7 +3140,8 @@ def run_tool_logged(
                 proton_script, exe, Path(prefix), log_fn=log_fn,
                 extra_args=extra_args,
                 extra_env=extra_env,
-                cwd=cwd, label=label, game=game, owner=owner)
+                cwd=cwd, label=label, game=game, owner=owner,
+                cancel_codes=cancel_codes)
         log_fn(f"{label}: winetricks-style launch requested but no prefix "
                "path in env - falling back to Proton.")
 
@@ -3232,7 +3236,8 @@ def run_tool_logged(
     if not stopped:
         launch_report.wizard_failure(
             owner, "proton", started=started, status=rc, game=game,
-            runner_build=proton_script.parent.name, output=output)
+            runner_build=proton_script.parent.name, output=output,
+            cancel_codes=cancel_codes)
     if rc != 0:
         log_fn(f"{label}: exited with code {rc}")
     return rc
@@ -3250,6 +3255,7 @@ def run_tool_winetricks_style(
     label: str | None = None,
     game=None,
     owner=None,
+    cancel_codes: tuple[int, ...] = (),
 ) -> int:
     """Launch *exe* exactly the way winetricks' "Run an arbitrary executable"
     does: plain ``wine start.exe`` against WINEPREFIX, no ``proton`` script.
@@ -3380,7 +3386,8 @@ WINEPREFIX + Proton's bin on PATH, ``wine start.exe <exe>``), with only two
     launch_report.mark_exit(rep, started, rc, label)
     if rep is None and not stopped:
         launch_report.wizard_failure(owner, "wine", started=started, status=rc, game=game,
-                                     runner_build=script.parent.name, output=output)
+                                     runner_build=script.parent.name, output=output,
+                                     cancel_codes=cancel_codes)
     if rc != 0:
         log_fn(f"{label}: exited with code {rc}")
     return rc

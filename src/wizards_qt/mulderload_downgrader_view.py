@@ -25,7 +25,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QRadioButton
 
 from gui_qt.runtime.safe_emit import safe_emit
-from wizards_qt._view_base import GREEN, RED, WizardViewBase
+from wizards_qt._view_base import AMBER, GREEN, RED, WizardViewBase
 
 if TYPE_CHECKING:
     from Games.base_game import BaseGame
@@ -33,6 +33,9 @@ if TYPE_CHECKING:
 _GITHUB_RELEASES_API = "https://api.github.com/repos/Mulderland/MulderLoad/releases"
 
 _STAGING_DIR = "@mulderload"
+
+# Exit code of a Nullsoft (NSIS) installer the user cancelled.
+_NSIS_CANCELLED = 1
 
 _PG_CHOOSE, _PG_DOWNLOAD, _PG_PROTON, _PG_RUN = range(4)
 
@@ -377,18 +380,30 @@ class MulderLoadDowngraderView(WizardViewBase):
                 safe_emit(self._run_started_sig)
                 returncode = run_tool_logged(
                     proton_script, exe, env, log_fn=log, cwd=exe.parent,
-                    label=display_name, owner=self)
+                    label=display_name, owner=self,
+                    cancel_codes=(_NSIS_CANCELLED,))
+                # The restore-first step took the modlist down and nothing
+                # puts it back, so say so where the user will see it.
+                restored_note = (
+                    self.tr("\n\nYour modlist was restored before "
+                            "downgrading - use Deploy to put it back.")
+                    if self._did_restore else "")
                 if returncode == 0:
-                    # The restore-first step took the modlist down and nothing
-                    # puts it back, so say so where the user will see it.
-                    restored_note = (
-                        self.tr("\n\nYour modlist was restored before "
-                                "downgrading - use Deploy to put it back.")
-                        if self._did_restore else "")
                     safe_emit(
                         self._run_status_sig,
                         self.tr("{0} finished. Click Done to close.").format(
                             display_name) + restored_note, GREEN)
+                elif returncode == _NSIS_CANCELLED:
+                    safe_emit(
+                        self._run_status_sig,
+                        self.tr("{0} was closed before finishing.\n\n"
+                                "If it reported an unsupported version, it "
+                                "only works with the Steam version of {1} it "
+                                "was built for, usually the latest one. If "
+                                "you did not close it, see the log for "
+                                "details.").format(
+                                    display_name, self._game_label)
+                        + restored_note, AMBER)
                 else:
                     safe_emit(
                         self._run_status_sig,

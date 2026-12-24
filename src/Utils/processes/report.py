@@ -333,11 +333,13 @@ class WizardOutput:
         self.codes = set()
         self.context = {}
         self.has_output = False
+        self.has_traceback = False
 
     def add(self, text: str) -> None:
         if text.strip():
             self.has_output = True
             self.codes.update(process_failure_codes(text))
+            self.has_traceback |= "Traceback (most recent call last)" in text
             for line in automatic_warning_lines(text, process_output=True):
                 if len(self.first_lines) < 6:
                     self.first_lines.append(line)
@@ -379,7 +381,11 @@ def capture_wizard_output(owner, *, cmd=None, env=None, game=None,
 def wizard_failure(owner, runner: str, *, started: float | None = None, finished: float | None = None,
                    status: int | None = None, error: BaseException | None = None,
                    output: WizardOutput | None = None, game=None, runner_build: str = "",
-                   step: str = "") -> None:
+                   step: str = "", cancel_codes: tuple[int, ...] = ()) -> None:
+    # A code the tool uses for "user cancelled" is only a failure when the
+    # output shows a crash (the proton script also exits 1 on a traceback).
+    if status in cancel_codes and not (output is not None and (output.has_traceback or output.codes)):
+        return
     elapsed = None
     if started is not None:
         elapsed = (time.monotonic() if finished is None else finished) - started
