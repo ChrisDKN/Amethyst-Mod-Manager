@@ -8,10 +8,11 @@ from pathlib import Path
 
 from Utils.atomic_write import atomic_writer
 from Utils.mods.metadata import meta_file_lock
+from Utils.mods.saved_metadata import PercentEscapes
 
 
 def read_ownership(meta_path: Path) -> dict:
-    cp = configparser.ConfigParser()
+    cp = configparser.ConfigParser(interpolation=PercentEscapes())
     try:
         with Path(meta_path).open(encoding="utf-8-sig") as stream:
             cp.read_file(stream)
@@ -42,7 +43,7 @@ def _ini_identity(cp) -> list:
 
 def write_ownership(meta_path: Path, value: dict) -> None:
     with meta_file_lock(meta_path):
-        cp = configparser.ConfigParser()
+        cp = configparser.ConfigParser(interpolation=PercentEscapes())
         if meta_path.exists():
             with meta_path.open(encoding="utf-8-sig") as stream:
                 cp.read_file(stream)

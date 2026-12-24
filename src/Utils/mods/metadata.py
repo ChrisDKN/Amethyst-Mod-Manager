@@ -15,7 +15,7 @@ from functools import wraps
 from pathlib import Path
 
 from Utils.memory_cache import ByteLruCache
-from Utils.mods.saved_metadata import IniSections, active_saved_metadata
+from Utils.mods.saved_metadata import IniSections, PercentEscapes, active_saved_metadata
 
 
 # A fixed stripe table avoids an unbounded path-to-lock cache. Hash collisions
@@ -102,7 +102,8 @@ def read_meta_ini(path):
                 _META_INI_CACHE.put(path, result, _parser_cost(sections, signature[2]))
                 return result
 
-        parser = configparser.ConfigParser(allow_no_value=True, strict=False)
+        parser = configparser.ConfigParser(
+            allow_no_value=True, strict=False, interpolation=PercentEscapes())
         error = False
         try:
             loaded = bool(parser.read(path, encoding="utf-8"))

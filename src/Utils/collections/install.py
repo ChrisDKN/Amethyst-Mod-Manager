@@ -56,6 +56,7 @@ from Utils.mods.install import (
     install_collection_archive, FOMOD_DEFERRED, BAIN_DEFERRED,
     _extract_archive)
 from Utils.mods.modlist import read_modlist, write_modlist, ModEntry
+from Utils.mods.saved_metadata import PercentEscapes
 from Utils.plugins import (
     read_plugins, read_loadorder, write_plugins, write_loadorder, PluginEntry,
     enforce_primary_plugin_order,
@@ -677,7 +678,7 @@ def run_collection_install(
             if not meta_ini.is_file():
                 continue
             try:
-                _parser = _cp.ConfigParser()
+                _parser = _cp.ConfigParser(interpolation=PercentEscapes())
                 _parser.read(str(meta_ini), encoding="utf-8")
                 fid_str = _parser.get("General", "fileid", fallback="").strip()
                 mid_str = _parser.get("General", "modid", fallback="").strip()
@@ -3734,7 +3735,7 @@ def _installed_bundled_meta_map(staging_path: Path, slug: str,
         meta_path = mod_dir / "meta.ini"
         if not mod_dir.is_dir() or not meta_path.is_file():
             continue
-        cp = _cpi.ConfigParser()
+        cp = _cpi.ConfigParser(interpolation=PercentEscapes())
         try:
             cp.read(meta_path, encoding="utf-8")
             if not cp.has_section("General"):

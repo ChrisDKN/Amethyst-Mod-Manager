@@ -20,8 +20,15 @@ _UNSET = object()
 _active = threading.local()
 
 
+class PercentEscapes(configparser.Interpolation):
+    """Read ``%%`` as ``%`` and keep any other ``%``, as other tools do not escape it."""
+
+    def before_get(self, parser, section, option, value, defaults):
+        return value.replace("%%", "%")
+
+
 class IniSections:
-    """Read-only stand-in for a parser whose values need no interpolation."""
+    """Read-only stand-in for a ``meta.ini`` parser."""
 
     __slots__ = ("_data", "_parser")
 
@@ -31,13 +38,10 @@ class IniSections:
 
     @classmethod
     def from_parser(cls, parser) -> "IniSections | None":
-        """Copy *parser*, or return None if it relies on defaults or interpolation."""
+        """Copy *parser*, or return None if it relies on defaults."""
         if parser.defaults():
             return None
-        data = {name: dict(parser.items(name, raw=True)) for name in parser.sections()}
-        if any(value and "%" in value for values in data.values() for value in values.values()):
-            return None
-        return cls(data)
+        return cls({name: dict(parser.items(name, raw=True)) for name in parser.sections()})
 
     @property
     def data(self) -> dict[str, dict[str, str | None]]:
@@ -46,7 +50,8 @@ class IniSections:
     def _full(self):
         """Build a real parser for anything the fast paths do not cover."""
         if self._parser is None:
-            parser = configparser.ConfigParser(allow_no_value=True, strict=False)
+            parser = configparser.ConfigParser(
+                allow_no_value=True, strict=False, interpolation=PercentEscapes())
             parser.read_dict(self._data)
             self._parser = parser
         return self._parser
@@ -69,7 +74,8 @@ class IniSections:
             values = self._data.get(section, {})
             key = option.lower()
             if key in values:
-                return values[key]
+                value = values[key]
+                return value if raw or value is None else value.replace("%%", "%")
             if fallback is not _UNSET:
                 return fallback
         extra = {} if fallback is _UNSET else {"fallback": fallback}
