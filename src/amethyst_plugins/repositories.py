@@ -10,7 +10,7 @@ import io
 import os
 from Utils import json_limits as json
 from Utils.memory_cache import ByteLruCache
-from Utils.mods.metadata import meta_file_signature
+from Utils.mods.metadata import meta_file_signature, read_meta_ini
 from pathlib import Path
 import re
 import sys
@@ -45,6 +45,7 @@ def lookup(game_id, plugin_id, provider_id):
 
 
 _PROVIDER_METADATA_CACHE = ByteLruCache(8 * 1024 * 1024)
+_PROVIDER_SECTIONS = ("ManagerPluginSource", "ManagerPluginUpdate")
 
 
 def _read_provider_metadata(path):
@@ -54,13 +55,19 @@ def _read_provider_metadata(path):
     if signature is not None and cached is not None and cached[0] == signature:
         return cached[1]
 
+    # Most mods have no provider; the shared parse shows that without a second one.
+    shared_signature, shared, malformed = read_meta_ini(path)
+    if not malformed and not any(map(shared.has_section, _PROVIDER_SECTIONS)):
+        if shared_signature is not None:
+            _PROVIDER_METADATA_CACHE.put(path, (shared_signature, None))
+        return None
+
     parser = configparser.ConfigParser(interpolation=None)
     try:
         loaded = parser.read(path, encoding="utf-8")
     except configparser.Error as exc:
         raise ValueError("The installed mod's metadata file is malformed.") from exc
-    if not (parser.has_section("ManagerPluginSource")
-            or parser.has_section("ManagerPluginUpdate")):
+    if not any(map(parser.has_section, _PROVIDER_SECTIONS)):
         parser = None
     if loaded and signature is not None and meta_file_signature(path) == signature:
         _PROVIDER_METADATA_CACHE.put(path, (signature, parser))
