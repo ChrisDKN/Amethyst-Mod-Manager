@@ -1,6 +1,9 @@
 use crate::error::{FileGraphError, Result};
 use crate::model::SCHEMA_VERSION;
 use rusqlite::Connection;
+use std::path::Path;
+
+const RECLAIM_MIN_BYTES: u64 = 8 * 1024 * 1024;
 
 pub const SCHEMA_SQL: &str = r#"
 PRAGMA foreign_keys = ON;
@@ -428,6 +431,42 @@ pub fn initialise(connection: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Delete unreferenced destinations and compact the file once at least half of
+/// it is free. The caller must hold the writer lock and have no graph loaded.
+pub fn reclaim_space(database_path: &Path) -> Result<bool> {
+    let connection = Connection::open(database_path)?;
+    connection.pragma_update(None, "busy_timeout", 1_000_i64)?;
+    let pragma = |name: &str| connection.pragma_query_value(None, name, |row| row.get::<_, i64>(0));
+    let free = pragma("freelist_count")?.max(0) as u64;
+    let pages = pragma("page_count")?.max(0) as u64;
+    let page_size = pragma("page_size")?.max(0) as u64;
+    if free * page_size < RECLAIM_MIN_BYTES || free * 2 < pages {
+        return Ok(false);
+    }
+    let active: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM operations WHERE state IN ('planned', 'mutating'))",
+        [],
+        |row| row.get(0),
+    )?;
+    if active {
+        return Ok(false);
+    }
+    // Enforcement would scan every winner for each deleted row, as winners has
+    // no index on destination_id. The query covers all referencing tables.
+    connection.pragma_update(None, "foreign_keys", "OFF")?;
+    connection.execute(
+        "DELETE FROM destinations WHERE destination_id NOT IN (
+             SELECT destination_id FROM candidates
+             UNION SELECT destination_id FROM winners
+             UNION SELECT destination_id FROM archive_members
+                   WHERE destination_id IS NOT NULL)",
+        [],
+    )?;
+    connection.execute_batch("VACUUM")?;
+    connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+    Ok(true)
+}
+
 pub fn read_u64_meta(connection: &Connection, key: &str) -> Result<u64> {
     let bytes: Vec<u8> =
         connection.query_row("SELECT value FROM meta WHERE key=?1", [key], |row| {
@@ -447,4 +486,130 @@ pub fn write_u64_meta(connection: &Connection, key: &str, value: u64) -> Result<
         rusqlite::params![key, value.to_le_bytes().as_slice()],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    struct TestDatabase(PathBuf);
+
+    impl TestDatabase {
+        /// Build a catalog with `used` referenced and `orphaned` unreferenced destinations.
+        fn new(used: i64, orphaned: i64) -> (Self, Connection) {
+            static NEXT: AtomicU32 = AtomicU32::new(0);
+            let root = std::env::temp_dir().join(format!(
+                "amethyst-schema-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&root).unwrap();
+            let connection = Connection::open(root.join("filegraph.sqlite3")).unwrap();
+            initialise(&connection).unwrap();
+            connection
+                .execute_batch(&format!(
+                    "BEGIN;
+                     INSERT INTO mods(mod_id, name_key, name_display) VALUES(1, 'a', 'A');
+                     INSERT INTO raw_files(file_id, mod_id, source_rel, source_display)
+                         VALUES(1, 1, X'61', 'a');
+                     INSERT INTO route_variants(variant_id, mod_id, variant_key)
+                         VALUES(1, 1, 'default');
+                     INSERT INTO targets(target_id, target_key) VALUES(1, 'game');
+                     WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n
+                                             WHERE i < {total})
+                     INSERT INTO destinations(destination_id, target_id, path_key, path_display)
+                         SELECT i, 1, CAST('path/' || i AS BLOB), 'Path/' || i FROM n;
+                     INSERT INTO candidates(candidate_id, variant_id, file_id, destination_id,
+                                            provider_kind, legacy_rel)
+                         SELECT destination_id, 1, 1, destination_id, 0, path_display
+                         FROM destinations WHERE destination_id <= {used};
+                     INSERT INTO archives(archive_id, file_id, archive_key) VALUES(1, 1, 'x');
+                     INSERT INTO archive_members(archive_id, destination_id, member_key,
+                                                 member_display)
+                         VALUES(1, {total}, X'62', 'b'), (1, NULL, X'63', 'c');
+                     COMMIT;",
+                    total = used + orphaned + 1,
+                ))
+                .unwrap();
+            (Self(root), connection)
+        }
+
+        fn path(&self) -> PathBuf {
+            self.0.join("filegraph.sqlite3")
+        }
+    }
+
+    impl Drop for TestDatabase {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn free_pages(connection: &Connection, megabytes: usize) {
+        connection
+            .execute_batch(&format!(
+                "CREATE TABLE filler(value BLOB);
+                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n
+                                         WHERE i < {megabytes})
+                 INSERT INTO filler SELECT zeroblob(1048576) FROM n;
+                 DROP TABLE filler;"
+            ))
+            .unwrap();
+    }
+
+    fn count(connection: &Connection, table: &str) -> i64 {
+        connection
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn reclaim_removes_only_unreferenced_destinations_and_shrinks_the_file() {
+        let (database, connection) = TestDatabase::new(100, 5_000);
+        free_pages(&connection, 12);
+        assert!(reclaim_space(&database.path()).unwrap());
+        // Every candidate keeps its destination, as does the archive member.
+        assert_eq!(count(&connection, "destinations"), 101);
+        assert_eq!(
+            count(
+                &connection,
+                "candidates JOIN destinations USING(destination_id)"
+            ),
+            100
+        );
+        assert_eq!(count(&connection, "pragma_foreign_key_check"), 0);
+        let check: String = connection
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(check, "ok");
+        assert!(std::fs::metadata(database.path()).unwrap().len() < 1024 * 1024);
+        assert!(!reclaim_space(&database.path()).unwrap());
+    }
+
+    #[test]
+    fn reclaim_skips_catalogs_with_little_free_space() {
+        let (database, connection) = TestDatabase::new(100, 5_000);
+        free_pages(&connection, 4);
+        assert!(!reclaim_space(&database.path()).unwrap());
+        assert_eq!(count(&connection, "destinations"), 5_101);
+    }
+
+    #[test]
+    fn reclaim_leaves_an_interrupted_deployment_alone() {
+        let (database, connection) = TestDatabase::new(100, 5_000);
+        free_pages(&connection, 12);
+        connection
+            .execute(
+                "INSERT INTO operations(operation_id, kind, state, created_ns, updated_ns)
+                 VALUES('x', 'deploy', 'mutating', 0, 0)",
+                [],
+            )
+            .unwrap();
+        assert!(!reclaim_space(&database.path()).unwrap());
+        assert_eq!(count(&connection, "destinations"), 5_101);
+    }
 }

@@ -6,7 +6,7 @@ use crate::model::{
     OperationRecord, ProfileIntent, ProviderKind, RawCatalogFile, RawFileRecord, ResolutionDelta,
     SCHEMA_VERSION, normalise_mod_key,
 };
-use crate::schema::{initialise, read_u64_meta, write_u64_meta};
+use crate::schema::{initialise, read_u64_meta, reclaim_space, write_u64_meta};
 use fs2::FileExt;
 use parking_lot::{Mutex, RwLock};
 use rusqlite::types::Value;
@@ -926,6 +926,12 @@ impl LibraryCore {
 
         let connection = Connection::open(&database_path)?;
         initialise(&connection)?;
+        // Compaction is optional: on failure SQLite leaves the catalog as it was.
+        match reclaim_space(&database_path) {
+            Ok(false) => {}
+            Ok(true) => eprintln!("[filegraph] reclaimed unused catalog space"),
+            Err(error) => eprintln!("[filegraph] catalog space not reclaimed: {error}"),
+        }
         let inventory_generation = read_u64_meta(&connection, "inventory_generation")?;
         let catalog_path_identity = catalog_path_identity(&database_path)?;
         let projection = match read_projection_cache(&database_path, catalog_path_identity.database)
