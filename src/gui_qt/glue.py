@@ -12,7 +12,7 @@ from PySide6.QtCore import QTimer
 
 
 def register_all(app, *, log, parent_window, ask_choice=None, warn=None,
-                 file_pickers=None) -> list[str]:
+                 file_pickers=None, ask_selection=None) -> list[str]:
     """Wire every glue point. Returns a list of human-readable status lines.
 
     *log* - callable(str) appending to the log surface (main thread).
@@ -59,6 +59,9 @@ def register_all(app, *, log, parent_window, ask_choice=None, warn=None,
                 log(f"[ui_hooks] WARN (stub): {title}")
         ui_hooks.set_choice_handler(ask_choice)
         ui_hooks.set_warning_handler(warn)
+        # No stub for this one: without a real window the caller keeps its
+        # own defaults.
+        ui_hooks.set_selection_handler(ask_selection)
         done.append("ui_hooks")
     except Exception as e:
         done.append(f"ui_hooks FAILED: {e!r}")

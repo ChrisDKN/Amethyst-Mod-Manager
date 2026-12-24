@@ -281,6 +281,7 @@ class ModListTab(QWidget):
             archive = "BA2" if ".ba2" in extensions else "PAK" if ".pak" in extensions else "BSA"
             builds_resources = callable(getattr(view.game, "filegraph_resource_claims", None))
             label = (win.tr("Mods with TIGER resources") if builds_resources
+                     else win.tr("Mods with patch files") if ".daimod" in extensions
                      else win.tr("Mods with {0} archives").format(archive))
             self.filters.set_check_label("filter_has_bsa", label)
             self.filters.set_check_enabled("filter_has_bsa", bool(extensions) or builds_resources)
