@@ -11,15 +11,16 @@ from dataclasses import dataclass
 from email.message import Message
 from email.utils import collapse_rfc2231_value
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 from urllib.parse import parse_qs, unquote, urlparse
-
-import requests
 
 from Thunderstore.ror2mm_handler import Ror2mmHandler
 from Utils.downloads import bandwidth
 from Utils.app_log import app_log
 from Utils.ca_bundle import resolve_ca_bundle
+
+if TYPE_CHECKING:
+    import requests
 
 _SCHEME = "modl"
 _FLAG = "--modl"
@@ -224,6 +225,8 @@ def download_modl_file(
     if requested_name is not None and (not requested_name or _safe_filename(requested_name) != requested_name):
         result.error = "Invalid download file name"
         return result
+    # Imported here because startup loads this module just to read modl:// links.
+    import requests
     from Utils.downloads.control import wait_if_paused
     if wait_if_paused(cancel):
         result.error = "Download cancelled"
