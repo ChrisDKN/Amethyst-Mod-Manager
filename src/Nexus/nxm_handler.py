@@ -527,23 +527,16 @@ class NxmHandler:
         canonical = cls._mimeapps_paths()[0]
         for path in cls._mimeapps_paths():
             try:
-                # Never *create* a DE-specific mimeapps.list - most desktops
-                # (Hyprland, XFCE, sway, …) never ship one and conjuring it
-                # surprises users (#187). Patch it only where the DE already
-                # maintains it (e.g. kde-mimeapps.list on KDE).
-                if path.name != "mimeapps.list" and not path.exists():
+                # Only ever *create* the canonical file. Most desktops
+                # (Hyprland, XFCE, sway, …) never ship a DE-specific one and
+                # conjuring it surprises users (#187), and the legacy
+                # ~/.local/share/applications one is deprecated, so patch
+                # those only where they already exist.
+                if path != canonical and not path.exists():
                     continue
+                path.parent.mkdir(parents=True, exist_ok=True)
 
-                if not path.parent.exists():
-                    # Only touch mimeapps.list in dirs that already exist -
-                    # we don't want to create ~/.local/share/applications
-                    # just to drop a mimeapps.list into it.
-                    if path == canonical:
-                        path.parent.mkdir(parents=True, exist_ok=True)
-                    else:
-                        continue
-
-                existing = path.read_text(encoding="utf-8") if path.exists() else ""
+                existing = path.read_text(encoding="utf-8-sig") if path.exists() else ""
                 updated = cls._patch_mimeapps_content(
                     existing, (previous or {}).get(path, ""))
                 if updated != existing:
@@ -629,6 +622,9 @@ class NxmHandler:
                         break
                 else:
                     insert_at = len(new_lines)
+                # Keep the blank line that separates it from the next section.
+                while insert_at > 0 and not new_lines[insert_at - 1].strip():
+                    insert_at -= 1
                 new_lines.insert(insert_at, f"{key}={values[section]}")
 
         return "\n".join(new_lines) + ("\n" if new_lines else "")
@@ -735,7 +731,7 @@ class NxmHandler:
                     continue
                 if not path.is_file():
                     return False
-                content = path.read_text(encoding="utf-8")
+                content = path.read_text(encoding="utf-8-sig")
                 if cls._patch_mimeapps_content(content) != content:
                     return False
         except OSError:
@@ -810,7 +806,7 @@ class NxmHandler:
             try:
                 if not path.exists():
                     continue
-                lines = path.read_text(encoding="utf-8").splitlines()
+                lines = path.read_text(encoding="utf-8-sig").splitlines()
                 filtered = []
                 for line in lines:
                     if "=" not in line or line.split("=", 1)[0].strip() != key:
@@ -855,7 +851,7 @@ class NxmHandler:
         previous = {}
         for path in cls._mimeapps_paths():
             try:
-                previous[path] = path.read_text(encoding="utf-8")
+                previous[path] = path.read_text(encoding="utf-8-sig")
             except OSError:
                 pass
         # Always scrub first. This removes any leftover .desktop from a
