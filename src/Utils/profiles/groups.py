@@ -215,17 +215,36 @@ def profile_is_locked(profile_dir: Path) -> bool:
     return bool(pset.get("profile_locked") or pset.get("original_default"))
 
 
-def _members_providing(group_dir: Path, name: str) -> list[str]:
+class MemberIndex:
+    """One-pass snapshot of the member folders behind each mod identity."""
+
+    def __init__(self, group_dir: Path):
+        self.identities = _read_identity_map(group_dir)
+        self.folders: dict[str, list[tuple[str, str]]] = {}
+        for member in dict.fromkeys(get_members(group_dir)):
+            member_dir = group_dir.parent / member
+            for entry in read_modlist(member_dir / "modlist.txt"):
+                if entry.is_separator:
+                    continue
+                key, _version = _mod_identity_and_version(
+                    member_dir / "mods", entry.name)
+                self.folders.setdefault(key, []).append((member, entry.name))
+
+
+def _members_providing(group_dir: Path, name: str,
+                       index: MemberIndex | None = None) -> list[str]:
     """Every member that provides the group entry *name* (its link owner plus
     any member listing the same identity)."""
     return list(dict.fromkeys(member for member, _folder
-                              in member_copies_for_entry(group_dir, name)))
+                              in member_copies_for_entry(group_dir, name, index)))
 
 
-def member_copies_for_entry(group_dir: Path, name: str) -> list[tuple[str, str]]:
+def member_copies_for_entry(group_dir: Path, name: str,
+                            index: MemberIndex | None = None) -> list[tuple[str, str]]:
     """Member folders removed with a group entry, in owner-first order."""
+    index = index or MemberIndex(group_dir)
     owner = owner_of(group_dir, name)
-    key = _read_identity_map(group_dir).get(name)
+    key = index.identities.get(name)
     if key is None:
         folder = group_dir / "mods" / name
         if folder.is_dir():
@@ -233,39 +252,29 @@ def member_copies_for_entry(group_dir: Path, name: str) -> list[tuple[str, str]]
         else:
             key = f"name:{name}"
     copies = [owner] if owner is not None else []
-    for member in get_members(group_dir):
-        member_dir = group_dir.parent / member
-        if not member_dir.is_dir() or member_dir.is_symlink():
-            continue
-        for entry in read_modlist(member_dir / "modlist.txt"):
-            pair = (member, entry.name)
-            if entry.is_separator or pair in copies:
-                continue
-            identity, _version = _mod_identity_and_version(
-                member_dir / "mods", entry.name)
-            if identity == key:
-                copies.append(pair)
+    for pair in index.folders.get(key, ()):
+        member_dir = group_dir.parent / pair[0]
+        if (pair not in copies and member_dir.is_dir()
+                and not member_dir.is_symlink()):
+            copies.append(pair)
     return copies
 
 
 def removal_targets(group_dir: Path, names) -> dict[str, list[Path]]:
-    identities = _read_identity_map(group_dir)
-    members = get_members(group_dir)
+    """Every folder deleted with each group entry, owner first."""
+    profiles_dir = group_dir.parent
+    index = None
     result = {}
     for name in names:
         owner = owner_of(group_dir, name)
-        targets = [group_dir / "mods" / name] if owner is None else [
-            group_dir.parent / owner[0] / "mods" / owner[1]]
-        if owner is not None:
-            key = identities.get(name, f"name:{name}")
-            for member in members:
-                profile = group_dir.parent / member
-                for entry in read_modlist(profile / "modlist.txt"):
-                    target = profile / "mods" / entry.name
-                    if (not entry.is_separator and target not in targets
-                            and _mod_identity_and_version(target.parent, entry.name)[0] == key):
-                        targets.append(target)
-        result[name] = targets
+        if owner is None:
+            result[name] = [group_dir / "mods" / name]
+            continue
+        if index is None:
+            index = MemberIndex(group_dir)
+        key = index.identities.get(name, f"name:{name}")
+        result[name] = [profiles_dir / member / "mods" / folder for member, folder
+                        in dict.fromkeys([owner, *index.folders.get(key, ())])]
     return result
 
 
@@ -273,11 +282,16 @@ def locked_owners(group_dir: Path, mod_names: list[str]) -> dict[str, str]:
     """{mod_name: locked member} for entries whose files live in - or are also
     provided by - a LOCKED member. Removing through the group would delete
     that profile's mod, which is exactly what the lock protects against."""
-    profiles_dir = group_dir.parent
+    if not mod_names:
+        return {}
+    index = MemberIndex(group_dir)
+    locks: dict[str, bool] = {}
     blocked: dict[str, str] = {}
     for name in mod_names:
-        for member in _members_providing(group_dir, name):
-            if profile_is_locked(profiles_dir / member):
+        for member in _members_providing(group_dir, name, index):
+            if member not in locks:
+                locks[member] = profile_is_locked(group_dir.parent / member)
+            if locks[member]:
                 blocked[name] = member
                 break
     return blocked

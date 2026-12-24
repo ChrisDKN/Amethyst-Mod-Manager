@@ -26,7 +26,7 @@ def plan_mod_rename(game: Any, profile_dir: Path, mod: str,
     from Utils.mods.modlist import read_modlist
     from Utils.mods.names import sanitize_mod_folder_name
     from Utils.profiles.groups import (
-        _members_providing, get_members, is_group, list_groups, owner_of,
+        MemberIndex, _members_providing, get_members, is_group, list_groups, owner_of,
     )
     from Utils.profiles.state import (
         profile_uses_specific_mods, read_profile_settings,
@@ -206,8 +206,9 @@ def plan_mod_rename(game: Any, profile_dir: Path, mod: str,
                     block("group_member_name_exists",
                           "Another group member already uses the target name.",
                           group=group_name, member=member)
+            index = MemberIndex(group_dir)
             preserve = [name for name in owned
-                        if set(_members_providing(group_dir, name))
+                        if set(_members_providing(group_dir, name, index))
                         == {profile_dir.name}]
             groups.append({"name": group_name, "path": group_dir,
                            "preserve": preserve})

@@ -15,7 +15,9 @@ from gui_qt.runtime.row_flags import row_flags
 from Utils.app_log import safe_print as print  # noqa: A004
 from Utils.diagnostics import performance as perftrace
 
-from PySide6.QtCore import Qt, QTimer, QRect, QPoint, QCoreApplication, QEvent
+from PySide6.QtCore import (
+    Qt, QTimer, QRect, QPoint, QCoreApplication, QEvent, Signal,
+)
 from PySide6.QtGui import QPainter, QColor, QPen, QAction
 from PySide6.QtWidgets import (
     QTreeView, QAbstractItemView, QToolButton,
@@ -98,6 +100,12 @@ _COL_TO_SORTKEY = {
 
 
 class ModListView(QTreeView):
+    _removal_checked = Signal(object)
+
+    def _on_removal_checked(self, result):
+        from gui_qt.modlist.menu import _on_removal_checked
+        _on_removal_checked(self, result)
+
     def _refresh_plugin_columns(self):
         self._restoring = True
         try:
@@ -118,6 +126,8 @@ class ModListView(QTreeView):
         self.persist_view = persist_view
         self.on_open_as_tab = None
         self.modlist_drag = None
+        self._removal_ready = None
+        self._removal_checked.connect(self._on_removal_checked)
         self.setModel(model)
         from gui_qt.runtime.plugin_selection import bind_selection
         bind_selection(self, self, "modlist", "modlist" if persist_view else "modlist_tab")

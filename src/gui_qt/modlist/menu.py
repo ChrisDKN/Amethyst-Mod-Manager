@@ -18,7 +18,9 @@ from Utils.app_log import safe_print as print  # noqa: A004
 
 from PySide6.QtWidgets import QMenu
 from PySide6.QtGui import QAction
-from PySide6.QtCore import QCoreApplication, QPersistentModelIndex, QT_TRANSLATE_NOOP, Qt
+from PySide6.QtCore import (
+    QCoreApplication, QPersistentModelIndex, QT_TRANSLATE_NOOP, Qt, QTimer,
+)
 
 from gui_qt.dialogs.confirm import ConfirmOverlay
 from gui_qt.i18n import profile_display
@@ -2038,10 +2040,9 @@ def _notify_mods_removed(view):
             print(f"[gui_qt] on_mods_removed failed: {exc}", flush=True)
 
 
-def _group_owners(view, names):
-    """{mod_name: member} when the active profile is a Profile Group, else
-    None. Used to route removal member-side and name owners in the confirm."""
-    profile_dir = getattr(view, "profile_dir", None)
+def _group_owners(profile_dir, names):
+    """{mod_name: member} when *profile_dir* is a Profile Group, else None.
+    Used to route removal member-side and name owners in the confirm."""
     if profile_dir is None:
         return None
     try:
@@ -2057,10 +2058,9 @@ def _group_owners(view, names):
         return None
 
 
-def _locked_group_mods(view, names):
+def _locked_group_mods(profile_dir, names):
     """{mod_name: locked member} for group entries owned by a locked profile
     (removal must be refused), else {}."""
-    profile_dir = getattr(view, "profile_dir", None)
     if profile_dir is None:
         return {}
     try:
@@ -2072,6 +2072,41 @@ def _locked_group_mods(view, names):
         return {}
 
 
+def _check_removal(view, names, ready):
+    """Look up locks, owners and links on a worker, then call ready(locked, owners, note)."""
+    from gui_qt.runtime.worker import run_in_worker
+    if view._removal_ready is not None:
+        return
+    view._removal_ready = ready
+    game, profile, staging = view.game, view.profile_dir, view.staging_dir
+
+    def check():
+        locked = _locked_group_mods(profile, names)
+        kept = [name for name in names if name not in locked]
+        if not kept:
+            return locked, None, ""
+        return (locked, _group_owners(profile, kept),
+                _removal_link_note(game, profile, staging, kept))
+
+    def still_checking():
+        if view._removal_ready is ready:
+            _notify(view, _mt("Checking the selected mods…"), "info")
+
+    QTimer.singleShot(400, view, still_checking)
+    run_in_worker(check, view._removal_checked, name="mod-removal-check")
+
+
+def _on_removal_checked(view, result):
+    ready, view._removal_ready = view._removal_ready, None
+    if ready is None:
+        return
+    if result is None:
+        _notify(view, _mt("Could not check the selected mods. See the log for details."),
+                "error")
+        return
+    ready(*result)
+
+
 def _notify(view, text, state="warning"):
     win = getattr(view, "window", lambda: None)()
     cb = getattr(win, "_notify", None)
@@ -2081,10 +2116,9 @@ def _notify(view, text, state="warning"):
         print(f"[gui_qt] {text}", flush=True)
 
 
-def _removal_link_note(view, names):
+def _removal_link_note(game, profile, staging, names):
     from Utils.mods.links import linked_source, operation_paths, dependency_warning
     from Utils.profiles.groups import is_group
-    game, profile, staging = view.game, view.profile_dir, view.staging_dir
     if game is None or profile is None or staging is None:
         return ""
     paths = operation_paths(profile, staging, names, removing=True)
@@ -2169,22 +2203,28 @@ def _remove(view, model, row):
     if e.is_group_header:
         model.ungroup_mods([e.name])
         return
+    name, display_name = e.name, e.display_name
+    current = _removal_guard(view, model, [row])
+    _check_removal(view, [name], lambda locked, owners, note: _confirm_remove(
+        view, model, name, display_name, current, locked, owners, note))
+
+
+def _confirm_remove(view, model, name, display_name, current, locked, owners, note):
+    """Confirm one removal once its owners and links are known."""
     # A mod belonging to a LOCKED member profile can't be removed through the
     # group (the lock protects that profile's mods); it can still be removed
     # from the member profile itself.
-    locked = _locked_group_mods(view, [e.name])
     if locked:
         _notify(view, _mt("'{0}' belongs to the locked profile '{1}' - switch "
                           "to that profile to remove it, or unlock it.")
-                .format(e.display_name, locked[e.name]))
+                .format(display_name, locked[name]))
         return
-    owners = _group_owners(view, [e.name])
-    current = _removal_guard(view, model, [row])
+    if not current():
+        return
 
     def _confirmed(ok):
         if not ok or not current():
             return
-        name = e.name
         game = getattr(view, "game", None)
         profile_dir = getattr(view, "profile_dir", None)
         remove = getattr(view, "on_remove_mods", None)
@@ -2201,17 +2241,16 @@ def _remove(view, model, row):
         _notify_mods_removed(view)
 
     if owners is not None:
-        owner = owners.get(e.name)
+        owner = owners.get(name)
         where = (f"the member profile '{owner}' and this group" if owner
                  else "this group")
-        msg = (f"Remove '{e.display_name}'?\n\nThis is a profile group - the "
+        msg = (f"Remove '{display_name}'?\n\nThis is a profile group - the "
                f"mod is removed from {where}, deleting its folder or link. This "
                f"cannot be undone.")
     else:
-        msg = (f"Remove '{e.display_name}'?\n\nThis deletes this profile's mod folder or link "
+        msg = (f"Remove '{display_name}'?\n\nThis deletes this profile's mod folder or link "
                "and cannot be undone.")
-    msg += _removal_link_note(view, [e.name])
-    ConfirmOverlay.show_over(view, "Remove mod", msg, _confirmed)
+    ConfirmOverlay.show_over(view, "Remove mod", msg + note, _confirmed)
 
 
 def _open_sep_settings(view, model, row):
@@ -2306,19 +2345,25 @@ def _remove_mods_multi(view, model, mod_rows):
         if headers:
             model.ungroup_mods(headers)
         return
+    names = [model.entry(r).name for r in rows]
+    current = _removal_guard(view, model, mod_rows)
+    _check_removal(view, names, lambda locked, owners, note: _confirm_remove_multi(
+        view, model, names, headers, current, locked, owners, note))
+
+
+def _confirm_remove_multi(view, model, names, headers, current, locked, owners, note):
+    """Confirm a multi-mod removal once owners and links are known."""
     # Drop mods owned by a LOCKED member profile - they stay removable from
     # that profile itself, just not through the group.
-    locked = _locked_group_mods(view, [model.entry(r).name for r in rows])
     if locked:
-        rows = [r for r in rows if model.entry(r).name not in locked]
+        names = [name for name in names if name not in locked]
         _notify(view, _mt("{0} mod(s) skipped - they belong to locked "
                           "profile(s): {1}.")
                 .format(len(locked), ", ".join(sorted(set(locked.values())))))
-        if not rows:
+        if not names:
             return
-    names = [model.entry(r).name for r in rows]
-    owners = _group_owners(view, names)
-    current = _removal_guard(view, model, mod_rows)
+    if not current():
+        return
 
     def _confirmed(ok):
         if not ok or not current():
@@ -2348,8 +2393,7 @@ def _remove_mods_multi(view, model, mod_rows):
     else:
         msg = (f"Remove {len(names)} mod(s)?\n\nThis deletes their local folders or links "
                "and cannot be undone.")
-    msg += _removal_link_note(view, names)
-    ConfirmOverlay.show_over(view, "Remove mods", msg, _confirmed)
+    ConfirmOverlay.show_over(view, "Remove mods", msg + note, _confirmed)
 
 
 # lupdate extraction anchors: every _mt/_mtf label above is translated at
@@ -2357,6 +2401,8 @@ def _remove_mods_multi(view, model, mod_rows):
 # cannot see through - so each literal is registered here explicitly.
 _TR_MARKERS = (
     QT_TRANSLATE_NOOP("ModListMenu", "The mod list changed. Select the entries again."),
+    QT_TRANSLATE_NOOP("ModListMenu", "Checking the selected mods…"),
+    QT_TRANSLATE_NOOP("ModListMenu", "Could not check the selected mods. See the log for details."),
     QT_TRANSLATE_NOOP("ModListMenu", "Link to source…"),
     QT_TRANSLATE_NOOP("ModListMenu", "Edit source link…"),
     QT_TRANSLATE_NOOP("ModListMenu", "Custom URL"),

@@ -119,7 +119,7 @@ def _plan(
     from Utils.mods.groups import expand_leaders
     from Utils.mods.modlist import modlist_lock, parse_modlist_text
     from Utils.profiles.groups import (
-        get_members, is_group, locked_owners,
+        MemberIndex, get_members, is_group, locked_owners,
         member_copies_for_entry, member_of_groups, owner_of,
     )
     from Utils.profiles.state import read_mod_groups
@@ -229,6 +229,7 @@ def _plan(
     target_staging = Path(resolve_target_staging(game, target))
     target_by_name = {entry.name: entry for entry in target_entries
                       if not entry.is_separator}
+    member_index = MemberIndex(source) if move and source_is_group else None
     seen_targets: set[str] = set()
     public: list[dict[str, Any]] = []
     private: list[dict[str, Any]] = []
@@ -277,7 +278,7 @@ def _plan(
                 raise JobError("profile_group_owner_stale",
                                "The group link points outside its members.",
                                {"mod": name, "owner": group_owner[0]})
-        group_copies = (member_copies_for_entry(source, name)
+        group_copies = (member_copies_for_entry(source, name, member_index)
                         if move and source_is_group else [])
         group_fingerprints = _member_copy_fingerprints(source, group_copies)
         source_users = _shared_users(source, name) if move else []
