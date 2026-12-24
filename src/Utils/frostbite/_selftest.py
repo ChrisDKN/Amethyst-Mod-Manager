@@ -32,7 +32,7 @@ from Utils.frostbite.cas import Catalogue, unpack_payload  # noqa: E402
 from Utils.frostbite.game import GameData, read_toc, write_toc  # noqa: E402
 from Utils.frostbite.index import GameIndex, fingerprint  # noqa: E402
 from Utils.frostbite.merge import build_patch  # noqa: E402
-from Utils.frostbite.mods import patch_mod_members, read_patch_mod  # noqa: E402
+from Utils.frostbite.mods import check_payloads, patch_mod_members, read_patch_mod  # noqa: E402
 from Utils.frostbite import texttable  # noqa: E402
 from Utils.frostbite.texttable import TextTable, read_text_table, write_text_table  # noqa: E402
 
@@ -794,6 +794,78 @@ def test_merge_gives_a_replaced_base_chunk_a_new_id() -> None:
         assert catalogue.read(hashlib.sha1(chunk).digest()) == chunk
 
 
+def test_merge_gives_a_replaced_sound_chunk_a_new_id() -> None:
+    other = uuid.UUID(int=77)
+    plot = _block(b"wave " + _MESH_GUID.bytes_le + other.bytes_le + _MESH_GUID.bytes_le)
+    sounds = {_MESH_GUID: _block(b"music"), other: _block(b"more music")}
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "game"
+        _merge_game(root)
+        _superbundle(root / "Data", "Win32/chunks0", [], chunks=tuple(sounds))
+        layout = read_toc(root / "Update/Patch/Data/layout.toc")
+        layout["superBundles"].append({"name": "Win32/chunks0", "same": True})
+        (root / "Update/Patch/Data/layout.toc").write_bytes(write_toc(layout))
+        # A sound's chunk has no h32; only the ebx names it.
+        mod = _write_fbmod(Path(tmp) / "mod.fbmod", [(_base(1, 0, "da3/plot", plot, 5), plot)] + [
+            (_base(3, number, str(guid), data, 5, flags=0x02, bundles=(fnv1("chunks"),))
+             + struct.pack("<IIIIii", 0, 0, 0, 8, 0, -1), data)
+            for number, (guid, data) in enumerate(sounds.items(), 1)])
+        game = GameData(root, ignore_update_folders=("Patch_Merged",))
+        index = GameIndex.open(game, Path(tmp) / "index.sqlite")
+        output = root / "Update/Patch_Merged"
+        try:
+            report = build_patch(game, index, [read_patch_mod(mod)], output)
+        finally:
+            index.close()
+        assert not report.warnings, report.warnings
+
+        first, second = (
+            uuid.UUID(bytes=hashlib.sha1(guid.bytes + hashlib.sha1(data).digest()).digest()[:16])
+            for guid, data in sounds.items())
+        merged = GameData(root, patch_folder="Patch_Merged")
+        catalogue = Catalogue(merged.patch_dir)
+        found = {sb.name: sb for sb in merged.superbundles()}
+        shared = {entry["id"]: bundle
+                  for entry, bundle in merged.bundles(found["win32/globals"])}["win32/shared"]
+        stored = catalogue.read(bytes(shared["ebx"][0]["sha1"]))
+        assert unpack_payload(stored) == (
+            b"wave " + first.bytes_le + second.bytes_le + first.bytes_le)
+        listed = read_toc(output / "Data/Win32/chunks0.toc")["chunks"]
+        assert {chunk["id"]: chunk["sha1"] for chunk in listed} == {
+            new: hashlib.sha1(data).digest()
+            for new, data in zip((first, second), sounds.values())}
+
+
+def test_damaged_payloads_are_noticed() -> None:
+    good = _block(b"a payload long enough to be damaged in the middle" * 4)
+    broken = good[:20] + b"\xff" * 8 + good[28:]
+    text = b"lines of a text mod, not stored as blocks"
+
+    def mod_with(tmp: str, record: bytes, payload: bytes):
+        return read_patch_mod(_write_fbmod(Path(tmp) / "mod.fbmod", [(record, payload)]))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        check_payloads(mod_with(tmp, _base(1, 0, "da3/a", good, 5), good))
+        # Recorded under some other hash, but the data is whole.
+        check_payloads(mod_with(tmp, _base(1, 0, "da3/a", b"other", 5), good))
+        handled = bytearray(_base(2, 0, "da3/a", b"other", 5) + struct.pack("<IQi", 7, 1, 0))
+        at = 1 + 4 + len(_cstr("da3/a")) + 20 + 9
+        handled[at:at + 4] = struct.pack("<i", 1234)
+        check_payloads(mod_with(tmp, bytes(handled), text))
+        try:
+            check_payloads(mod_with(tmp, _base(1, 0, "da3/a", good, 5), broken))
+        except FormatError as exc:
+            assert "da3/a" in str(exc)
+        else:
+            raise AssertionError("a damaged payload was accepted")
+    for unpack in (unpack_payload, binary_bundle.unpack_blocks):
+        try:
+            unpack(broken)
+        except FormatError:
+            continue
+        raise AssertionError(f"{unpack.__name__} accepted damaged data")
+
+
 def _texture_daimod(path: Path, new_chunk: uuid.UUID, label: bytes,
                     range_end: int | None = None) -> Path:
     """A daimod that swaps the chunk of the texture ``da3/mesh`` for a new one."""
@@ -1076,6 +1148,8 @@ def main() -> None:
         test_merge_daimod_adds_chunks_and_keeps_removed_ones,
         test_merge_daimod_swaps_a_texture_chunk_and_drops_losing_variants,
         test_merge_gives_a_replaced_base_chunk_a_new_id,
+        test_merge_gives_a_replaced_sound_chunk_a_new_id,
+        test_damaged_payloads_are_noticed,
         test_binary_bundle_reads_back_what_it_writes,
         test_binary_delta_instructions_of_the_official_patch,
         test_merge_rewrites_binary_superbundles,

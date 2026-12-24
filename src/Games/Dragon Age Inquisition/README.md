@@ -349,10 +349,11 @@ texture quality. The official patch never re-lists a base chunk either: of the
 A `.daimod` already works that way, removing the old chunk and adding one
 with a new id. A `.fbmod` keeps the id, so the merge gives each such chunk a
 new one, derived from the old id and the payload's hash, and rewrites the id
-inside the mesh or texture header that names it. The new chunk is listed in
-`chunks0` as an addition, and bundles holding the old chunk hold the new one
-in its place. A chunk whose header the mod does not bring keeps its id, with
-a warning.
+inside the mesh or texture header that names it. Sound has no such header: its
+chunk has an h32 of 0 and is named by the ebx object of the sound, which is
+rewritten instead. The new chunk is listed in `chunks0` as an addition, and
+bundles holding the old chunk hold the new one in its place. A chunk that
+nothing in the mods names keeps its id, with a warning.
 
 ## Binary superbundles
 

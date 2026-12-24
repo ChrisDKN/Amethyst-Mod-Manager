@@ -192,7 +192,10 @@ def _read_block(data, pos: int) -> tuple[bytes, int]:
     if len(raw) != stored - 8:
         raise FormatError("payload block is truncated")
     if code == _ZLIB:
-        raw = zlib.decompress(raw)
+        try:
+            raw = zlib.decompress(raw)
+        except zlib.error as exc:
+            raise FormatError(f"payload block is damaged ({exc})") from None
     elif code == _LZ4:
         raw = _unlz4(raw, size)
     if len(raw) != size:

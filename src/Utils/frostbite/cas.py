@@ -62,7 +62,10 @@ def unpack_payload(payload: bytes) -> bytes:
         size, kind, packed = _BLOCK.unpack_from(payload, pos)
         pos += _BLOCK.size
         if kind == _ZLIB:
-            block = zlib.decompress(payload[pos:pos + packed])
+            try:
+                block = zlib.decompress(payload[pos:pos + packed])
+            except zlib.error as exc:
+                raise FormatError(f"payload block is damaged ({exc})") from None
             pos += packed
         elif kind in _STORED:
             block = payload[pos:pos + size]

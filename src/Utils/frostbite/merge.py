@@ -290,9 +290,10 @@ def _reissue_listed_chunks(plan: _Plan, index: GameIndex) -> None:
     game goes on reading the base copy, which shows as a torn mesh or as the
     old texture at full detail. The official patch never does it either; a
     changed chunk always comes under a new id. So the chunk is stored under
-    an id of its own, and the mesh or texture header that names it is
-    rewritten to match.
+    an id of its own, and whatever names it is rewritten to match: the mesh
+    or texture header, or for sound the ebx object.
     """
+    ebx: dict[Key, bytes] | None = None        # unpacked, read when first needed
     for key in sorted(k for k in plan.payloads if k[0] == "chunk"):
         if not index.base_lists_chunk(key[1]):
             continue
@@ -306,18 +307,28 @@ def _reissue_listed_chunks(plan: _Plan, index: GameIndex) -> None:
             header = unpack_blocks(_planned_data(plan, header_key)) if header_key else b""
         except (FormatError, OSError):
             header = b""
-        if header.count(old.bytes_le) != 1:
+        if header.count(old.bytes_le) == 1:
+            naming = {header_key: header}
+        else:
+            if ebx is None:
+                ebx = _unpacked_ebx(plan)
+            naming = {k: raw for k, raw in ebx.items() if old.bytes_le in raw}
+        if not naming:
             plan.warnings.append(
                 f"{chunk.name}: replaces a chunk of the base game, but the mod has no "
-                "mesh or texture naming it; the game may keep using the original")
+                "mesh, texture or sound naming it; the game may keep using the original")
             continue
         new = uuid.UUID(bytes=hashlib.sha1(old.bytes + bytes(chunk.sha1)).digest()[:16])
         new_key = ("chunk", str(new))
 
-        packed = pack_blocks(header.replace(old.bytes_le, new.bytes_le))[0]
-        plan.rewritten[header_key] = packed
-        plan.payloads[header_key] = replace(
-            plan.payloads[header_key], sha1=hashlib.sha1(packed).digest())
+        for name_key, raw in naming.items():
+            raw = raw.replace(old.bytes_le, new.bytes_le)
+            if name_key[0] == "ebx":
+                ebx[name_key] = raw            # it may name further chunks
+            packed = pack_blocks(raw)[0]
+            plan.rewritten[name_key] = packed
+            plan.payloads[name_key] = replace(
+                plan.payloads[name_key], sha1=hashlib.sha1(packed).digest())
 
         plan.payloads[new_key] = replace(chunk, name=str(new))
         plan.owners[new_key] = owner
@@ -333,6 +344,18 @@ def _reissue_listed_chunks(plan: _Plan, index: GameIndex) -> None:
                     group.discard(key)
                     group.add(new_key)
                     ops.rename[key] = new_key
+
+
+def _unpacked_ebx(plan: _Plan) -> dict[Key, bytes]:
+    """The raw bytes of every ebx object the plan replaces."""
+    out = {}
+    for key in plan.payloads:
+        if key[0] == "ebx":
+            try:
+                out[key] = unpack_blocks(_planned_data(plan, key))
+            except (FormatError, OSError):
+                continue
+    return out
 
 
 def _planned_data(plan: _Plan, key: Key) -> bytes:

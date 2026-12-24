@@ -199,7 +199,7 @@ class DragonAgeInquisition(RootCustomGame):
         from Utils.frostbite.game import GameData
         from Utils.frostbite.index import GameIndex
         from Utils.frostbite.merge import build_patch
-        from Utils.frostbite.mods import read_patch_mod
+        from Utils.frostbite.mods import check_payloads, read_patch_mod
 
         files = self._patch_mod_files(profile_dir, staging)
         if not files:
@@ -209,9 +209,12 @@ class DragonAgeInquisition(RootCustomGame):
         mods = []
         for path in files:
             try:
-                mods.append(read_patch_mod(path))
+                mod = read_patch_mod(path)
+                check_payloads(mod)
             except (FormatError, OSError, ValueError) as exc:
-                log(f"WARNING: skipped {path.name}: {exc}")
+                log(f"WARNING: skipped {path.name}, try downloading it again: {exc}")
+                continue
+            mods.append(mod)
         if not mods:
             self._remove_merged_patch(log)
             return

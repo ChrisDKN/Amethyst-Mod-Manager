@@ -17,6 +17,7 @@ as the game's archives hold them (already compressed).
 
 from __future__ import annotations
 
+import hashlib
 import mmap
 import struct
 import uuid
@@ -26,6 +27,7 @@ from pathlib import Path
 
 from .binary import FormatError, Reader, fnv1
 from . import texttable
+from .bundle import unpack_blocks
 from .db import read_db
 
 _FBMOD_MAGIC = b"FROSTY\x00\x01"
@@ -142,6 +144,26 @@ def patch_mod_members(path) -> list[str]:
             members.update(f"text/{name}/{number:08x}" for number in edits.texts)
             members.update(f"text/{name}/adjective/{number:08x}" for number in edits.adjectives)
     return sorted(members)
+
+
+def check_payloads(mod: PatchMod) -> None:
+    """Raise FormatError when a payload of *mod* is damaged.
+
+    A payload that does not match the hash the mod records is only taken as
+    damaged when it does not unpack either, in case a tool recorded some other
+    hash. A text mod's lines are not stored as blocks; the merge checks them.
+    """
+    for res in mod.resources:
+        if (res.data is None or res.sha1 is None or res.handler
+                or res.kind not in ("ebx", "res", "chunk")):
+            continue
+        data = res.read_data()
+        if hashlib.sha1(data).digest() == res.sha1:
+            continue
+        try:
+            unpack_blocks(data)
+        except FormatError as exc:
+            raise FormatError(f"the data of {res.name!r} is damaged ({exc})") from None
 
 
 def read_patch_mod(path: Path) -> PatchMod:
