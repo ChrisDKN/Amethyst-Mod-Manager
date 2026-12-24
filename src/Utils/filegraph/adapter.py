@@ -507,12 +507,12 @@ class GameCandidateAdapter:
     def _scan_root(self, root: Path, cancel=None) -> list[RawFile]:
         """Byte-preserving, non-symlink-following manifest walk."""
         from Utils.filegraph.paths import EXCLUDE_NAMES, is_macos_junk
-        from Utils.unreal.archives import UE_ARCHIVE_EXTENSIONS
+        from Utils.filegraph.archives import RECURSIVE_ARCHIVE_EXTENSIONS
 
         started = time.perf_counter()
         archive_extensions = frozenset(
             str(ext).lower() for ext in (getattr(self.game, "archive_extensions", None) or ()))
-        recursive_archives = bool(archive_extensions & UE_ARCHIVE_EXTENSIONS)
+        recursive_archives = bool(archive_extensions & RECURSIVE_ARCHIVE_EXTENSIONS)
         excluded_dirs = {
             str(name).lower()
             for name in (getattr(self.game, "filemap_exclude_dirs", None) or ())

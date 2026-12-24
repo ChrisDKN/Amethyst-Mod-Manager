@@ -11,6 +11,7 @@ from pathlib import Path
 import time
 from typing import Optional
 
+from Utils.archives.identify import BARE_MOD_SUFFIXES
 from Utils.downloads.locations import (
     archive_path_key,
     is_default_downloads_disabled, is_cache_default_disabled,
@@ -18,7 +19,7 @@ from Utils.downloads.locations import (
 )
 
 _ARCHIVE_EXTS = {".zip", ".7z", ".rar", ".tar", ".tar.gz", ".tar.bz2", ".tar.xz",
-                 ".dazip", ".override", ".fomod", ".omod"}
+                 ".dazip", ".override", ".fomod", ".omod", *BARE_MOD_SUFFIXES}
 
 
 def is_archive(name: str) -> bool:
