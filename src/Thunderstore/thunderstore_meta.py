@@ -166,7 +166,10 @@ def read_meta(meta_ini_path: Path, source=None) -> ThunderstoreModMeta:
     meta.mod_name = meta_ini_path.parent.name
 
     if cp.has_section(section):
+        present = set(cp.options(section))
         for ini_key, attr in _KEY_MAP.items():
+            if ini_key.lower() not in present:
+                continue
             raw = cp.get(section, ini_key, fallback=None)
             if raw is None:
                 continue

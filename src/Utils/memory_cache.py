@@ -43,8 +43,10 @@ class ByteLruCache:
             self._items[key] = value
             return value
 
-    def put(self, key, value) -> None:
-        cost = retained_size(key) + retained_size(value)
+    def put(self, key, value, cost: int | None = None) -> None:
+        """Store *value*, measuring its size unless the caller supplies *cost*."""
+        if cost is None:
+            cost = retained_size(key) + retained_size(value)
         with self._lock:
             if key in self._items:
                 self._items.pop(key)

@@ -69,6 +69,11 @@ def meta_file_signature(path) -> tuple | None:
 _META_INI_CACHE = ByteLruCache(8 * 1024 * 1024)
 
 
+def _parser_cost(parser, file_size: int) -> int:
+    """Estimate a parser's memory use; walking its objects costs more than parsing."""
+    return 6000 + 1700 * len(parser.sections()) + 6 * file_size
+
+
 def read_meta_ini(path):
     """Return (signature, read-only parser, parse error) shared by metadata readers."""
     path = os.path.abspath(path)
@@ -77,29 +82,27 @@ def read_meta_ini(path):
     if signature is not None and cached is not None and cached[0] == signature:
         return cached
 
-    key = str(Path(path).resolve(strict=False))
-    with _lock_for(key):
+    # Writers replace the file atomically, so readers skip the cross-process lease.
+    with _lock_for(os.path.realpath(path)):
         signature = meta_file_signature(path)
         cached = _META_INI_CACHE.get(path)
         if signature is not None and cached is not None and cached[0] == signature:
             return cached
 
-        with _meta_file_lease(key):
-            signature = meta_file_signature(path)
-            parser = configparser.ConfigParser(allow_no_value=True, strict=False)
-            error = False
-            try:
-                loaded = bool(parser.read(path, encoding="utf-8"))
-            except configparser.Error as exc:
-                from Utils.app_log import app_log
-                app_log(f"read_meta: tolerating malformed metadata {path}: {exc}")
-                loaded = error = True
-            if not loaded or meta_file_signature(path) != signature:
-                signature = None
-            result = signature, parser, error
-            if signature is not None and signature[2] <= 128 * 1024:
-                _META_INI_CACHE.put(path, result)
-            return result
+        parser = configparser.ConfigParser(allow_no_value=True, strict=False)
+        error = False
+        try:
+            loaded = bool(parser.read(path, encoding="utf-8"))
+        except configparser.Error as exc:
+            from Utils.app_log import app_log
+            app_log(f"read_meta: tolerating malformed metadata {path}: {exc}")
+            loaded = error = True
+        if not loaded or meta_file_signature(path) != signature:
+            signature = None
+        result = signature, parser, error
+        if signature is not None and signature[2] <= 128 * 1024:
+            _META_INI_CACHE.put(path, result, _parser_cost(parser, signature[2]))
+        return result
 
 
 def locked_meta_write(func):

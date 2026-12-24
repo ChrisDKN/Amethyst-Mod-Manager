@@ -3775,14 +3775,17 @@ def _clear_meta_key(meta_path: Path, ini_key: str) -> None:
     (write_meta deliberately never writes empty values for that key)."""
     try:
         import configparser
-        if not meta_path.is_file():
-            return
-        cp = configparser.ConfigParser()
-        cp.read(str(meta_path), encoding="utf-8")
-        if cp.has_option("General", ini_key):
-            cp.remove_option("General", ini_key)
-            with open(meta_path, "w", encoding="utf-8") as f:
-                cp.write(f)
+        from Utils.atomic_write import atomic_writer
+        from Utils.mods.metadata import meta_file_lock
+        with meta_file_lock(meta_path):
+            if not meta_path.is_file():
+                return
+            cp = configparser.ConfigParser()
+            cp.read(str(meta_path), encoding="utf-8")
+            if cp.has_option("General", ini_key):
+                cp.remove_option("General", ini_key)
+                with atomic_writer(meta_path) as f:
+                    cp.write(f)
     except Exception:
         pass
 
