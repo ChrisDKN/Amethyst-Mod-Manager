@@ -424,13 +424,14 @@ def _tag_mod_xedit_modified(mod_dir: Path, plugin_name: str) -> None:
     containing a plugin modified in xEdit.  Preserves all other meta.ini
     content and is idempotent (a plugin already listed is not duplicated)."""
     import configparser
+    from Utils.mods.saved_metadata import PercentEscapes
     meta = mod_dir / "meta.ini"
-    cp = configparser.ConfigParser()
+    cp = configparser.ConfigParser(interpolation=PercentEscapes())
     if meta.is_file():
         try:
             cp.read(str(meta), encoding="utf-8")
         except Exception:
-            cp = configparser.ConfigParser()
+            cp = configparser.ConfigParser(interpolation=PercentEscapes())
     if not cp.has_section("General"):
         cp.add_section("General")
     existing = cp["General"].get("xeditModifiedPlugins", "")
@@ -439,7 +440,7 @@ def _tag_mod_xedit_modified(mod_dir: Path, plugin_name: str) -> None:
     lower = {n.lower() for n in names}
     if plugin_name.lower() not in lower:
         names.append(plugin_name)
-    cp["General"]["xeditModifiedPlugins"] = ";".join(names)
+    cp["General"]["xeditModifiedPlugins"] = ";".join(names).replace("%", "%%")
     try:
         with open(meta, "w", encoding="utf-8") as fh:
             cp.write(fh)

@@ -3667,7 +3667,8 @@ def _install_bundled_assets(game, api, profile_dir, staging_path, collection_sch
                         _bm_phase = 0
                     if _bm_phase:
                         general["collectionPhase"] = str(_bm_phase)
-                    cp["General"] = general
+                    cp["General"] = {
+                        key: value.replace("%", "%%") for key, value in general.items()}
                     meta_path = dest / "meta.ini"
                     if meta_path.exists() or meta_path.is_symlink():
                         meta_path.unlink()
@@ -3940,7 +3941,8 @@ def _install_bundled_from_extracted(archive_root, modlist_path, staging_path,
             general["collectionInstallType"] = _install_type
             if _install_type.lower() == "dinput":
                 general["rootFolder"] = "true"
-        cp["General"] = general
+        cp["General"] = {
+            key: value.replace("%", "%%") for key, value in general.items()}
         try:
             meta_path = dest / "meta.ini"
             if meta_path.exists() or meta_path.is_symlink():
