@@ -380,7 +380,7 @@ jobs:
 
       - name: Build AppImage
         run: |
-          revision=$(git rev-parse --verify HEAD)
+          revision=$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse --verify HEAD)
           printf "\n__commit__ = '%s'\n" "$revision" >> src/version.py
           bash src/appimage/make-appimage.sh
 
@@ -466,7 +466,7 @@ jobs:
 
       - name: Record source revision
         run: |
-          revision=$(git rev-parse --verify HEAD)
+          revision=$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse --verify HEAD)
           printf "\n__commit__ = '%s'\n" "$revision" >> src/version.py
 
       # Sign the export commits at BUILD time (the action passes --gpg-sign to
