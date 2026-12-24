@@ -15,6 +15,7 @@ from functools import wraps
 from pathlib import Path
 
 from Utils.memory_cache import ByteLruCache
+from Utils.mods.saved_metadata import IniSections, active_saved_metadata
 
 
 # A fixed stripe table avoids an unbounded path-to-lock cache. Hash collisions
@@ -67,10 +68,13 @@ def meta_file_signature(path) -> tuple | None:
 
 
 _META_INI_CACHE = ByteLruCache(8 * 1024 * 1024)
+_MAX_CACHED_FILE = 128 * 1024
 
 
 def _parser_cost(parser, file_size: int) -> int:
     """Estimate a parser's memory use; walking its objects costs more than parsing."""
+    if isinstance(parser, IniSections):
+        return 1000 + 600 * len(parser.sections()) + 6 * file_size
     return 6000 + 1700 * len(parser.sections()) + 6 * file_size
 
 
@@ -89,6 +93,15 @@ def read_meta_ini(path):
         if signature is not None and cached is not None and cached[0] == signature:
             return cached
 
+        saved = active_saved_metadata()
+        cacheable = signature is not None and signature[2] <= _MAX_CACHED_FILE
+        if saved is not None and cacheable:
+            sections = saved.lookup(path, signature)
+            if sections is not None:
+                result = signature, sections, False
+                _META_INI_CACHE.put(path, result, _parser_cost(sections, signature[2]))
+                return result
+
         parser = configparser.ConfigParser(allow_no_value=True, strict=False)
         error = False
         try:
@@ -99,8 +112,12 @@ def read_meta_ini(path):
             loaded = error = True
         if not loaded or meta_file_signature(path) != signature:
             signature = None
+        if not error:
+            parser = IniSections.from_parser(parser) or parser
         result = signature, parser, error
-        if signature is not None and signature[2] <= 128 * 1024:
+        if signature is not None and cacheable:
+            if saved is not None and isinstance(parser, IniSections):
+                saved.record(path, signature, parser)
             _META_INI_CACHE.put(path, result, _parser_cost(parser, signature[2]))
         return result
 

@@ -20852,8 +20852,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
             def meta_worker():
                 worker_started = _startup_time.perf_counter()
+                from Utils.mods.saved_metadata import SavedMetadata
+                saved = SavedMetadata(staging)
                 try:
-                    with span("modlist.meta_worker(read_meta)"):
+                    with span("modlist.meta_worker(read_meta)"), saved.reading():
                         payload = read_meta_for_entries(
                             meta_entries, staging, ignored,
                             profile_dir=pdir_meta, is_bg3=is_bg3,
@@ -20878,6 +20880,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     startup_meta_timings[meta_gen] = (
                         startup_meta, _startup_time.perf_counter())
                 safe_emit(meta_ready, meta_gen, payload)
+                saved.save()
 
             self._conflicts_after_meta = (
                 meta_gen, rescan_index, startup_timing)

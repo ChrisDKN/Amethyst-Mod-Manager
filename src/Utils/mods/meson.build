@@ -16,6 +16,7 @@ py.install_sources(
   'quick_update.py',
   'remove.py',
   'rename.py',
+  'saved_metadata.py',
   'separators.py',
   'source_link.py',
   'source_link_stores.py',
