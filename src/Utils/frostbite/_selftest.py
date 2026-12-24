@@ -27,7 +27,7 @@ if str(_SRC_ROOT) not in sys.path:
 from Utils.frostbite.binary import FormatError, Reader, fnv1  # noqa: E402
 from Utils.frostbite import bundle as binary_bundle  # noqa: E402
 from Utils.frostbite.bundle import Bundle, Member, read_bundle, write_delta  # noqa: E402
-from Utils.frostbite.db import Double, Long, Sha1, read_db, write_db  # noqa: E402
+from Utils.frostbite.db import Double, Long, Sha1, read_db, read_member_names, write_db  # noqa: E402
 from Utils.frostbite.cas import Catalogue, unpack_payload  # noqa: E402
 from Utils.frostbite.game import GameData, read_toc, write_toc  # noqa: E402
 from Utils.frostbite.index import GameIndex, fingerprint  # noqa: E402
@@ -95,6 +95,22 @@ def test_db_round_trip_keeps_field_types() -> None:
     assert type(decoded["offset"]) is Long and type(decoded["count"]) is int
     assert type(decoded["sha1"]) is Sha1 and type(decoded["exact"]) is Double
     assert write_db(decoded) == encoded
+
+
+def test_member_names_match_the_whole_bundle() -> None:
+    bundle = {"path": "Win32/A", "ebx": [{"size": 1, "name": "DA3/Plot"}, {"name": "da3/b"}],
+              "res": [], "chunks": [{"id": _GUID, "size": 3}], "chunkMeta": [{"h32": 1}],
+              "totalSize": Long(4)}
+    raw = write_db(bundle)
+    assert read_member_names(raw) == [
+        ("ebx", "da3/plot"), ("ebx", "da3/b"), ("chunk", str(_GUID))]
+    wrong_type = write_db({"chunks": [{"id": "not a guid"}]})
+    for damaged in (raw[:-20], wrong_type, write_db({"ebx": [{"size": 1}]}), write_db([1]), b""):
+        try:
+            read_member_names(damaged)
+        except FormatError:
+            continue
+        raise AssertionError(f"damaged bundle {damaged!r} was accepted")
 
 
 def test_binary_fbmod_current_version() -> None:
@@ -1130,6 +1146,7 @@ def main() -> None:
     for check in (
         test_fnv1_matches_known_bundle_hash,
         test_db_round_trip_keeps_field_types,
+        test_member_names_match_the_whole_bundle,
         test_binary_fbmod_current_version,
         test_binary_fbmod_payloads_are_read_by_reference,
         test_binary_fbmod_rejects_newer_version_and_bad_payload,

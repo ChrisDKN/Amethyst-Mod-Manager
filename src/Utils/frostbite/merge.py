@@ -557,9 +557,8 @@ class _Originals:
         kind, name = key
         for bundle_name in self._index.bundles_of(kind, name):
             for owner in self._index.superbundles_of_bundle(bundle_name):
-                for entry, bundle in self._game.bundles(self._superbundles[owner]):
-                    if entry["id"].lower() != bundle_name:
-                        continue
+                for _entry, bundle in self._game.bundles(
+                        self._superbundles[owner], names={bundle_name}):
                     items = bundle.get(_LISTS[kind], [])
                     metas = bundle.get("chunkMeta") or []
                     for position, item in enumerate(items):
@@ -794,7 +793,7 @@ def _rewrite_binary_superbundle(game: GameData, superbundle: SuperBundle, plan: 
     body = bytearray()
     entries = []
     changed = 0
-    for entry, base, delta in game.binary_bundles(superbundle):
+    for entry, base, delta in game.binary_bundles(superbundle, names=plan.bundles):
         entry = dict(entry)
         entries.append(entry)
         ops = plan.bundles.get(entry["id"].lower())

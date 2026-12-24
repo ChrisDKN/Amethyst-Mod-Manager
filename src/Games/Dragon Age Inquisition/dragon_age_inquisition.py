@@ -158,7 +158,7 @@ class DragonAgeInquisition(RootCustomGame):
         profile_dir = self.get_profile_root() / "profiles" / profile
         self._build_merged_patch(
             profile_dir, self.get_effective_mod_staging_path(),
-            log_fn or (lambda _: None))
+            log_fn or (lambda _: None), progress_fn)
 
     def restore(self, log_fn=None, progress_fn=None) -> None:
         super().restore(log_fn=log_fn, progress_fn=progress_fn)
@@ -194,7 +194,8 @@ class DragonAgeInquisition(RootCustomGame):
                 key=lambda p: str(p).lower()))
         return files
 
-    def _build_merged_patch(self, profile_dir: Path, staging: Path, log) -> None:
+    def _build_merged_patch(self, profile_dir: Path, staging: Path, log,
+                            progress_fn=None) -> None:
         from Utils.frostbite.binary import FormatError
         from Utils.frostbite.game import GameData
         from Utils.frostbite.index import GameIndex
@@ -229,8 +230,12 @@ class DragonAgeInquisition(RootCustomGame):
         cache = get_application_cache_dir("frostbite", self.game_id)
         cache.mkdir(parents=True, exist_ok=True)
         log("Reading the game's data index (slow the first time) ...")
-        index = GameIndex.open(game, cache / "index.sqlite")
+        progress = progress_fn or (lambda *_: None)
+        index = GameIndex.open(
+            game, cache / "index.sqlite",
+            lambda done, total: progress(done, total, "Indexing the game's data (first time only)…"))
         try:
+            progress(0, 0, "Merging patch mods…")
             log(f"Merging {len(mods)} patch mod(s) into "
                 f"Update/{_MERGED_PATCH_FOLDER} ...")
             report = build_patch(game, index, mods, self._merged_patch_dir())

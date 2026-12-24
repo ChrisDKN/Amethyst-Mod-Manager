@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import struct
-import uuid
 
 
 class FormatError(ValueError):
@@ -48,12 +47,6 @@ class Reader:
     def u64(self) -> int:
         return self._unpack("<Q", 8)
 
-    def f32(self) -> float:
-        return self._unpack("<f", 4)
-
-    def f64(self) -> float:
-        return self._unpack("<d", 8)
-
     def varint(self) -> int:
         """7 bits per byte, least significant group first."""
         result = shift = 0
@@ -74,9 +67,6 @@ class Reader:
 
     def sized_str(self, size: int) -> str:
         return self.bytes(size).replace(b"\0", b"").decode("latin-1")
-
-    def guid(self) -> uuid.UUID:
-        return uuid.UUID(bytes_le=self.bytes(16))
 
 
 def fnv1(text: str) -> int:

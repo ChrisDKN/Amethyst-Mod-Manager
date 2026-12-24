@@ -164,19 +164,14 @@ def _build(connection: sqlite3.Connection, game: GameData, stamp: str,
         if superbundle.catalogue_backed:
             members: list[tuple[int, int]] = []
             bundles: list[tuple[int, str, int]] = []
-            for entry, bundle in game.bundles(superbundle):
+            for entry, names in game.bundle_members(superbundle):
                 bundle_id += 1
                 bundles.append((bundle_id, entry["id"].lower(), number))
-                members += [(resource_id("ebx", item["name"].lower()), bundle_id)
-                            for item in bundle.get("ebx", [])]
-                members += [(resource_id("res", item["name"].lower()), bundle_id)
-                            for item in bundle.get("res", [])]
-                members += [(resource_id("chunk", str(item["id"])), bundle_id)
-                            for item in bundle.get("chunks", [])]
+                members += [(resource_id(*key), bundle_id) for key in names]
             connection.executemany("INSERT INTO bundle VALUES (?, ?, ?)", bundles)
             connection.executemany("INSERT OR IGNORE INTO member VALUES (?, ?)", members)
         else:
-            for entry, base, delta in game.binary_bundles(superbundle):
+            for entry, base, delta in game.binary_bundles(superbundle, headers_only=True):
                 bundle_id += 1
                 connection.execute("INSERT INTO bundle VALUES (?, ?, ?)",
                                    (bundle_id, entry["id"].lower(), number))

@@ -18,15 +18,17 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator
+from typing import Container, Iterator
 
 from .binary import FormatError, Reader
-from .db import read_db, write_db
+from .db import read_db, read_member_names, write_db
 
 _HEADER_SIZE = 0x22C
 _MAGIC_PLAIN = b"\x00\xd1\xce\x03"
 _MAGIC_XOR = b"\x00\xd1\xce\x01"
 PATCH_FOLDER = "Patch"
+# First read of a binary bundle's header; most headers fit in it.
+_BINARY_LEAD = 0x4000
 
 
 def read_toc(path: Path):
@@ -128,17 +130,40 @@ class GameData:
                 patch_sb=self._patch_files.get(name + ".sb") if patched else None,
                 toc=read_toc(toc_path))
 
-    def bundles(self, superbundle: SuperBundle) -> Iterator[tuple[dict, dict]]:
+    def bundles(self, superbundle: SuperBundle, names: Container[str] | None = None
+                ) -> Iterator[tuple[dict, dict]]:
         """Yield (index entry, bundle object) for a catalogue-backed superbundle.
 
         Bundles whose file is missing (uninstalled language data the patch
-        still lists) are skipped.
+        still lists) are skipped. *names*, in lowercase, limits what is read.
         """
+        for entry, path, raw in self._stored_bundles(superbundle, names):
+            try:
+                bundle = read_db(Reader(raw))
+            except FormatError as exc:
+                raise FormatError(f"{path}: bundle {entry.get('id')!r}: {exc}") from None
+            if not isinstance(bundle, dict):
+                raise FormatError(f"{path}: bundle {entry.get('id')!r} is not an object")
+            yield entry, bundle
+
+    def bundle_members(self, superbundle: SuperBundle
+                       ) -> Iterator[tuple[dict, list[tuple[str, str]]]]:
+        """Like :meth:`bundles`, but only the (kind, name) of each member."""
+        for entry, path, raw in self._stored_bundles(superbundle):
+            try:
+                yield entry, read_member_names(raw)
+            except FormatError as exc:
+                raise FormatError(f"{path}: bundle {entry.get('id')!r}: {exc}") from None
+
+    def _stored_bundles(self, superbundle: SuperBundle, names: Container[str] | None = None
+                        ) -> Iterator[tuple[dict, Path, bytes]]:
         if not superbundle.catalogue_backed:
             return
         handles: dict[Path, object] = {}
         try:
             for entry in superbundle.toc.get("bundles", []):
+                if names is not None and entry["id"].lower() not in names:
+                    continue
                 from_base = entry.get("base") or not superbundle.patched
                 path = superbundle.base_sb if from_base else superbundle.patch_sb
                 if path is None:
@@ -147,25 +172,23 @@ class GameData:
                 if stream is None:
                     stream = handles[path] = path.open("rb")
                 stream.seek(entry["offset"])
-                raw = stream.read(entry["size"])
-                try:
-                    bundle = read_db(Reader(raw))
-                except FormatError as exc:
-                    raise FormatError(f"{path}: bundle {entry.get('id')!r}: {exc}") from None
-                if not isinstance(bundle, dict):
-                    raise FormatError(f"{path}: bundle {entry.get('id')!r} is not an object")
-                yield entry, bundle
+                yield entry, path, stream.read(entry["size"])
         finally:
             for stream in handles.values():
                 stream.close()
 
-    def binary_bundles(self, superbundle: SuperBundle
+    def binary_bundles(self, superbundle: SuperBundle, names: Container[str] | None = None,
+                       headers_only: bool = False
                        ) -> Iterator[tuple[dict, bytes | None, bytes | None]]:
         """Yield (index entry, base copy, delta) for a binary superbundle.
 
         A bundle the patch left alone has no delta; one the patch added has
         no base copy. Both are given as stored, see ``bundle.read_bundle``,
         and both are missing when the bundle's file is not installed.
+
+        Every bundle is yielded, but the base copy of one not in *names*
+        (lowercase) is left out. With *headers_only* the data stops after the
+        header, which is all ``read_bundle`` needs with its payloads off.
         """
         if superbundle.catalogue_backed:
             return
@@ -175,22 +198,35 @@ class GameData:
                          for entry in read_toc(superbundle.base_toc_path).get("bundles", [])}
         handles: dict[Path, object] = {}
 
-        def piece(path: Path | None, entry: dict | None) -> bytes | None:
+        def piece(path: Path | None, entry: dict | None, delta: bool = False) -> bytes | None:
             if path is None or entry is None:
                 return None
             stream = handles.get(path)
             if stream is None:
                 stream = handles[path] = path.open("rb")
             stream.seek(entry["offset"])
-            return stream.read(entry["size"])
+            if not headers_only:
+                return stream.read(entry["size"])
+            data = stream.read(min(_BINARY_LEAD, entry["size"]))
+            if len(data) < 16:
+                return data
+            # A delta gives the length of its header part third, a plain
+            # bundle first; see ``bundle``.
+            size = (16 + int.from_bytes(data[8:12], "big") if delta
+                    else 4 + int.from_bytes(data[:4], "big"))
+            return data + stream.read(max(0, min(size, entry["size"]) - len(data)))
 
         try:
             for entry in superbundle.toc.get("bundles", []):
+                wanted = names is None or entry["id"].lower() in names
                 if entry.get("delta") and superbundle.patched:
-                    delta = piece(superbundle.patch_sb, entry)
-                    base = None if delta is None else piece(
+                    delta = piece(superbundle.patch_sb, entry, delta=True)
+                    base = None if delta is None or not wanted else piece(
                         superbundle.base_sb, originals.get(entry["id"].lower()))
                     yield entry, base, delta
+                    continue
+                if not wanted:
+                    yield entry, None, None
                     continue
                 from_base = entry.get("base") or not superbundle.patched
                 yield entry, piece(
