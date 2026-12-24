@@ -7,6 +7,7 @@ from pathlib import Path
 from Games.Custom.custom_game import RootCustomGame
 from Utils.config_paths import get_application_cache_dir
 from Utils.deployment import LinkMode
+from Utils.diagnostics.crash_reports import mark_reporting_stage, operation_details
 from Utils.mods.modlist import read_modlist
 
 
@@ -151,6 +152,17 @@ class DragonAgeInquisition(RootCustomGame):
     def _select_patch_files(self, dest_root, mod_name, log_fn, interactive=True) -> None:
         _select_patch_files(self.name, dest_root, mod_name, log_fn, interactive)
 
+    def deployment_preflight_error(self) -> str | None:
+        """Block the deploy when there is no official patch to merge into."""
+        layout = self._game_path and self._game_path / "Update" / "Patch" / "Data" / "layout.toc"
+        if not layout or layout.is_file() or self._active_profile_dir is None:
+            return None
+        if not self._patch_mod_files(
+                self._active_profile_dir, self.get_effective_mod_staging_path()):
+            return None
+        return ("Dragon Age: Inquisition's official patch (Update/Patch) is missing, and "
+                "mods are merged into it. Update or repair the game, then deploy again.")
+
     def deploy(self, log_fn=None, mode: LinkMode = LinkMode.HARDLINK,
                profile: str = "default", progress_fn=None) -> None:
         super().deploy(log_fn=log_fn, mode=mode, profile=profile,
@@ -207,6 +219,8 @@ class DragonAgeInquisition(RootCustomGame):
             self._remove_merged_patch(log)
             return
 
+        # Stages and details only go along with a failure that is reported anyway.
+        mark_reporting_stage("read_patch_mods")
         mods = []
         for path in files:
             try:
@@ -216,10 +230,17 @@ class DragonAgeInquisition(RootCustomGame):
                 log(f"WARNING: skipped {path.name}, try downloading it again: {exc}")
                 continue
             mods.append(mod)
+        formats = [mod.format for mod in mods]
+        operation_details(
+            patch_mods=len(mods), patch_mods_skipped=len(files) - len(mods),
+            daimods=formats.count("daimod"), fbmods=formats.count("fbmod"),
+            legacy_fbmods=formats.count("fbmod-legacy"))
         if not mods:
             self._remove_merged_patch(log)
+            mark_reporting_stage("deploy_game_files")
             return
 
+        mark_reporting_stage("index_game_data")
         game = GameData(
             self._game_path, ignore_update_folders=(_MERGED_PATCH_FOLDER,))
         for mod in mods:
@@ -227,20 +248,32 @@ class DragonAgeInquisition(RootCustomGame):
                 log(f"WARNING: {mod.path.name} was made for "
                     f"{mod.game_profile}, not Dragon Age: Inquisition.")
 
+        operation_details(game_patch_head=int(game.head), game_index_rebuilt=False)
+
         cache = get_application_cache_dir("frostbite", self.game_id)
         cache.mkdir(parents=True, exist_ok=True)
         log("Reading the game's data index (slow the first time) ...")
         progress = progress_fn or (lambda *_: None)
-        index = GameIndex.open(
-            game, cache / "index.sqlite",
-            lambda done, total: progress(done, total, "Indexing the game's data (first time only)…"))
+
+        def on_index_progress(done: int, total: int) -> None:
+            operation_details(game_index_rebuilt=True)
+            progress(done, total, "Indexing the game's data (first time only)…")
+
+        index = GameIndex.open(game, cache / "index.sqlite", on_index_progress)
         try:
+            unreadable = index.unreadable_bundles()
+            operation_details(unreadable_bundles=unreadable)
+            if unreadable:
+                log(f"WARNING: {unreadable} of the game's bundles could not be read; "
+                    "mods changing them may not work.")
+            mark_reporting_stage("merge_patch_mods")
             progress(0, 0, "Merging patch mods…")
             log(f"Merging {len(mods)} patch mod(s) into "
                 f"Update/{_MERGED_PATCH_FOLDER} ...")
             report = build_patch(game, index, mods, self._merged_patch_dir())
         finally:
             index.close()
+        mark_reporting_stage("deploy_game_files")
         for warning in report.warnings:
             log(f"WARNING: {warning}")
         log(f"Merged patch built: {report.resources} resource(s) in "

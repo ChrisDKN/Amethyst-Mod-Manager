@@ -472,7 +472,12 @@ def test_index_lookups_and_cache_reuse() -> None:
             index.close()
 
         cache.write_bytes(b"not a database")
-        GameIndex.open(game, cache).close()
+        # The test game's binary bundle is not a real one. The count is kept
+        # with the cached index.
+        for _ in range(2):
+            index = GameIndex.open(game, cache)
+            assert index.unreadable_bundles() == 1
+            index.close()
         assert not cache.with_name("index.sqlite.tmp").exists()
 
 

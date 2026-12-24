@@ -127,6 +127,12 @@ class GameIndex:
     def bundle_names(self) -> list[str]:
         return [row[0] for row in self._db.execute("SELECT DISTINCT name FROM bundle")]
 
+    def unreadable_bundles(self) -> int:
+        """How many bundles the build had to leave out."""
+        row = self._db.execute(
+            "SELECT value FROM meta WHERE key = 'unreadable_bundles'").fetchone()
+        return int(row[0]) if row else 0
+
     def binary_superbundles(self) -> list[str]:
         """Superbundles whose bundles carry their payloads themselves."""
         rows = self._db.execute(
@@ -146,7 +152,7 @@ def _build(connection: sqlite3.Connection, game: GameData, stamp: str,
            progress_fn: ProgressFn | None) -> None:
     connection.executescript(_SCHEMA)
     superbundles = list(game.superbundles())
-    bundle_id = 0
+    bundle_id = unreadable = 0
     resources: dict[tuple[str, str], int] = {}
 
     def resource_id(kind: str, name: str) -> int:
@@ -180,6 +186,7 @@ def _build(connection: sqlite3.Connection, game: GameData, stamp: str,
                 try:
                     found = read_bundle(base, delta, payloads=False)
                 except FormatError:
+                    unreadable += 1
                     continue
                 connection.executemany(
                     "INSERT OR IGNORE INTO member VALUES (?, ?)",
@@ -190,5 +197,6 @@ def _build(connection: sqlite3.Connection, game: GameData, stamp: str,
         "INSERT INTO resource VALUES (?, ?, ?)",
         ((number, kind, name) for (kind, name), number in resources.items()))
     connection.executescript(_INDEXES)
-    connection.execute("INSERT INTO meta VALUES ('fingerprint', ?)", (stamp,))
+    connection.executemany("INSERT INTO meta VALUES (?, ?)", [
+        ("fingerprint", stamp), ("unreadable_bundles", str(unreadable))])
     connection.commit()
