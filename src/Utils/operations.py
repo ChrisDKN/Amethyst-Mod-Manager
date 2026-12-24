@@ -5,6 +5,7 @@ import fcntl
 import hashlib
 import json
 import os
+import stat
 import threading
 import time
 from datetime import datetime, timezone
@@ -15,6 +16,12 @@ from typing import Any
 _PROCESS_LOCK = threading.Lock()
 _PROCESS_STATE_LOCK = threading.Lock()
 _PROCESS_HOLDER: dict[str, Any] | None = None
+
+# Kinds with one lock file per mod or download. Only ResourceLease may take these:
+# it notices when the file it locked has been pruned.
+_PRUNABLE_KINDS = ("mod-metadata:", "nexus-download:", "nexus.manual:",
+                   "thunderstore:", "modio:")
+_LOCK_MAX_AGE = 7 * 24 * 60 * 60
 
 
 class OperationBusy(RuntimeError):
@@ -130,6 +137,51 @@ def _write_metadata(fd: int, metadata: dict[str, Any]) -> None:
         remaining = remaining[written:]
     # No fsync: this only names the live holder of a lock that a crash releases,
     # and waiting for a busy disk here stalls every metadata read.
+
+
+def _names_open_file(path: Path, fd: int) -> bool:
+    """Return whether *path* still names the file open as *fd*."""
+    try:
+        return os.path.samestat(os.stat(path, follow_symlinks=False), os.fstat(fd))
+    except FileNotFoundError:
+        return False
+
+
+def _prune_lock(path: Path, cutoff: float) -> bool:
+    """Remove one unheld, prunable lock file last used before *cutoff*."""
+    fd = os.open(path, os.O_RDWR | getattr(os, "O_CLOEXEC", 0)
+                 | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if os.fstat(fd).st_mtime >= cutoff or not _names_open_file(path, fd):
+            return False
+        resources = _read_metadata(fd).get("resources")
+        if not (isinstance(resources, list) and len(resources) == 1
+                and isinstance(resources[0], str)
+                and resources[0].startswith(_PRUNABLE_KINDS)
+                and _lock_path(path.parent, resources[0]) == path):
+            return False
+        path.unlink()
+        return True
+    finally:
+        os.close(fd)
+
+
+def prune_stale_locks(max_age: float = _LOCK_MAX_AGE) -> int:
+    """Remove per-mod and per-download lock files unused for *max_age* seconds."""
+    cutoff = time.time() - max_age
+    removed = 0
+    with os.scandir(_lock_dir()) as entries:
+        for entry in entries:
+            try:
+                if not entry.name.endswith(".lock"):
+                    continue
+                info = entry.stat(follow_symlinks=False)
+                if stat.S_ISREG(info.st_mode) and info.st_mtime < cutoff:
+                    removed += _prune_lock(Path(entry.path), cutoff)
+            except (OSError, UnicodeError):
+                continue
+    return removed
 
 
 class OperationLease:
@@ -287,14 +339,14 @@ class ResourceLease:
         flags = os.O_RDWR | os.O_CREAT
         flags |= getattr(os, "O_CLOEXEC", 0)
         flags |= getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(_lock_path(directory, self.resource), flags, 0o600)
+        path = _lock_path(directory, self.resource)
+        fd = os.open(path, flags, 0o600)
         try:
             while True:
                 if self._cancelled():
                     raise OperationCancelled(self.operation)
                 try:
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
                 except OSError as exc:
                     if exc.errno not in (errno.EACCES, errno.EAGAIN):
                         raise
@@ -307,6 +359,12 @@ class ResourceLease:
                         self.cancel.wait(0.1)
                     else:
                         time.sleep(0.1)
+                    continue
+                if _names_open_file(path, fd):
+                    break
+                # Pruned between opening and locking: take the replacement file.
+                pruned, fd = fd, os.open(path, flags, 0o600)
+                os.close(pruned)
             if self._cancelled():
                 raise OperationCancelled(self.operation)
             try:

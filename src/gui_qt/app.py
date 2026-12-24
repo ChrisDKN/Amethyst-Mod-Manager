@@ -1031,6 +1031,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # a heavy session writes tens of MB. Drop anything older than a week.
         self._queue_startup_deferred(
             "Queue old-log cleanup", self._prune_old_logs_startup)
+        # Metadata edits and downloads leave one lock file per mod or archive.
+        self._queue_startup_deferred(
+            "Queue lock-file cleanup", self._prune_stale_locks_startup)
         # App self-update check (Tk parity: after(2000, …)). AppImage/flatpak
         # compare against GitHub releases, everything else against the AUR.
         self._update_overlay = None
@@ -3761,6 +3764,21 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 pass
 
         threading.Thread(target=_run, name="mm-log-prune", daemon=True).start()
+
+    def _prune_stale_locks_startup(self):
+        """Delete per-mod and per-download lock files unused for a week."""
+        import threading
+
+        def _run():
+            try:
+                from Utils.operations import prune_stale_locks
+                removed = prune_stale_locks()
+                if removed:
+                    self._append_log(f"Removed {removed} unused lock file(s).")
+            except Exception:
+                pass
+
+        threading.Thread(target=_run, name="mm-lock-prune", daemon=True).start()
 
     def _check_for_app_update(self, force_downgrade_prompt: bool = False,
                               force_fresh: bool = False,
