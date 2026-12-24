@@ -16,7 +16,8 @@ from Utils.app_log import safe_print as print  # noqa: A004
 from Utils.diagnostics import performance as perftrace
 
 from PySide6.QtCore import (
-    Qt, QTimer, QRect, QPoint, QCoreApplication, QEvent, Signal,
+    Qt, QTimer, QRect, QPoint, QCoreApplication, QEvent, QPersistentModelIndex,
+    Signal,
 )
 from PySide6.QtGui import QPainter, QColor, QPen, QAction
 from PySide6.QtWidgets import (
@@ -212,11 +213,20 @@ class ModListView(QTreeView):
         # structural change, so drop the cache there.
         self._applied_hidden: set[int] | None = None
         self._stripe_parity: bytearray | None = None
+        # Separator rows spanned via setFirstColumnSpanned. Persistent, so they
+        # follow their rows like Qt's own span list and expire on a reset.
+        self._spanned: list[QPersistentModelIndex] = []
 
         def _drop_applied(*_a):
             self._applied_hidden = None
             self._stripe_parity = None
-        for sig in (model.modelReset, model.rowsInserted, model.rowsRemoved,
+
+        def _clear_applied():
+            # QTreeView.reset has just unhidden every row.
+            self._applied_hidden = set()
+            self._stripe_parity = None
+        model.modelReset.connect(_clear_applied)
+        for sig in (model.rowsInserted, model.rowsRemoved,
                     model.rowsMoved, model.layoutChanged):
             sig.connect(_drop_applied)
         for sig in (model.modelAboutToBeReset, model.layoutAboutToBeChanged,
@@ -343,8 +353,9 @@ class ModListView(QTreeView):
     def _on_model_layout_changed(self, *_a):
         """Row order changed in place (sort applied/cleared/re-derived) - the
         spanning + hidden-row state is row-indexed and must be re-applied."""
-        self._apply_separator_spanning()
+        # Hide first: spanning forces the pending layout, hiding queues another.
         self.apply_collapse()
+        self._apply_separator_spanning()
         if self.model().flat_sort_active:
             from PySide6.QtCore import QItemSelectionModel
             selection = self.selectionModel()
@@ -742,25 +753,35 @@ class ModListView(QTreeView):
             except Exception:
                 pass
         self.model().set_separator_state(collapsed, locks, colors, deploy_paths)
-        self._apply_separator_spanning()
         self.apply_collapse()
+        self._apply_separator_spanning()
 
     def _apply_separator_spanning(self):
         """Separator rows span all columns so the band + centred name + the
         right-side lock box use the full row width."""
         m = self.model()
-        for r in range(m.rowCount()):
-            self.setFirstColumnSpanned(r, self.rootIndex(),
-                                       m.entry(r).is_separator)
+        root = self.rootIndex()
+        wanted = {r for r, e in enumerate(m._entries) if e.is_separator}
+        current = {index.row() for index in self._spanned if index.isValid()}
+        if wanted == current:
+            return
+        for r in current - wanted:
+            self.setFirstColumnSpanned(r, root, False)
+        for r in wanted - current:
+            self.setFirstColumnSpanned(r, root, True)
+        self._spanned = [QPersistentModelIndex(m.index(r, 0)) for r in wanted]
 
     def is_alternate_row(self, row: int) -> bool:
         parity = self._stripe_parity
         if parity is None:
             parity = bytearray(self.model().rowCount())
             visible = 0
-            root = self.rootIndex()
+            hidden = self._applied_hidden
+            if hidden is None:
+                root = self.rootIndex()
+                hidden = {r for r in range(len(parity)) if self.isRowHidden(r, root)}
             for r in range(len(parity)):
-                if not self.isRowHidden(r, root):
+                if r not in hidden:
                     parity[r] = visible & 1
                     visible += 1
             self._stripe_parity = parity

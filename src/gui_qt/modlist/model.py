@@ -1342,6 +1342,8 @@ class ModListModel(ColumnModel, ModGrouping, QAbstractTableModel):
                     (e.is_separator and e.name not in _BOUNDARY_NAMES and not external(e))}
         hidden: set[int] = set()
         collapsing = False
+        collapsed_groups = {name for name in self._mod_groups
+                            if self.is_group_collapsed(name)}
         for i, e in enumerate(self._entries):
             if e.is_separator:
                 collapsing = (not self._separators_hidden
@@ -1349,8 +1351,8 @@ class ModListModel(ColumnModel, ModGrouping, QAbstractTableModel):
                               and e.display_name in self._collapsed)
             elif collapsing:
                 hidden.add(i)
-            elif (self.group_leader(e.name) != e.name
-                  and self.is_group_collapsed(self.group_leader(e.name))):
+            elif (collapsed_groups and self.group_leader(e.name) != e.name
+                  and self.group_leader(e.name) in collapsed_groups):
                 hidden.add(i)
         return hidden
 
