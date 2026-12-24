@@ -17,8 +17,8 @@ sig=$4
 shift 4
 
 identify() {
-    local d=$1 stat args arg script base namespace line
-    local -a fields argv namespace_pids
+    local d=$1 stat args arg script module="" base namespace line found=""
+    local -a fields argv namespace_pids folders environment paths
     [[ -O "$d" ]] || return 1
     # Splitting stat is slow in bash, so rule out other programs by name first.
     mapfile -d '' -t argv < "$d/cmdline" 2>/dev/null || return 1
@@ -35,20 +35,42 @@ identify() {
             -u|-B|-E|-s|-S|-I|-O|-OO|-P) ((args+=1));;
             -W|-X) ((args+=2));;
             --) ((args+=1)); break;;
+            -m) module=${argv[args+1]}; [[ $module == run_qt ]] || return 1; break;;
             -*) return 1;;
             *) break;;
         esac
     done
     script=${argv[args]}
-    [[ ${script##*/} == run_qt.py ]] || return 1
-    if [[ $script == /* ]]; then
-        base="$d/root${script%/*}"
+    if [[ -n $module ]]; then
+        # Installed packages run the module, so look where Python would find it.
+        folders=("$d/cwd")
+        mapfile -d '' -t environment < "$d/environ" 2>/dev/null
+        for line in "${environment[@]}"; do
+            [[ $line == PYTHONPATH=* ]] || continue
+            IFS=: read -r -a paths <<< "${line#*=}"
+            for base in "${paths[@]}"; do
+                [[ $base == /* ]] && folders+=("$d/root$base")
+            done
+        done
+        base=$(readlink "$d/exe") || return 1
+        base=${base##*/}
+        folders+=("$d"/root/{app,usr,usr/local}/lib{,64}/{"${base%% *}",python3}/{site,dist}-packages)
+    elif [[ ${script##*/} != run_qt.py ]]; then
+        return 1
+    elif [[ $script == /* ]]; then
+        folders=("$d/root${script%/*}")
     elif [[ $script == */* ]]; then
-        base="$d/cwd/${script%/*}"
+        folders=("$d/cwd/${script%/*}")
     else
-        base="$d/cwd"
+        folders=("$d/cwd")
     fi
-    [[ -f "$base/gui_qt/app.py" && -f "$base/Nexus/nxm_handler.py" ]] || return 1
+    for base in "${folders[@]}"; do
+        if [[ -f "$base/gui_qt/app.py" && -f "$base/Nexus/nxm_handler.py" ]]; then
+            found=1
+            break
+        fi
+    done
+    [[ -n $found ]] || return 1
     namespace=$(readlink "$d/ns/pid") || return 1
     if [[ $namespace == "$own_namespace" ]]; then
         while IFS= read -r line; do
@@ -103,8 +125,8 @@ def _in_flatpak() -> bool:
     return Path("/.flatpak-info").is_file()
 
 
-def _script_path(argv: list[bytes]) -> bytes | None:
-    """Return the script a Python command line runs, or None if it runs none."""
+def _target(argv: list[bytes]) -> tuple[bytes, bool] | None:
+    """Return what a Python command line runs, and whether it is a module."""
     if not argv or not _PYTHON.fullmatch(argv[0].rsplit(b"/", 1)[-1]):
         return None
     index = 1
@@ -117,11 +139,36 @@ def _script_path(argv: list[bytes]) -> bytes | None:
         elif arg == b"--":
             index += 1
             break
+        elif arg == b"-m":
+            return (argv[index + 1], True) if index + 1 < len(argv) else None
         elif arg.startswith(b"-"):
             return None
         else:
             break
-    return argv[index] if index < len(argv) else None
+    return (argv[index], False) if index < len(argv) else None
+
+
+def _module_folders(process: bytes) -> list[bytes]:
+    """Return the folders an installed package's Python would load modules from."""
+    folders = [process + b"/cwd"]
+    try:
+        with open(process + b"/environ", "rb") as stream:
+            environment = stream.read().split(b"\0")
+    except OSError:
+        environment = []
+    for variable in environment:
+        if variable.startswith(b"PYTHONPATH="):
+            folders += [process + b"/root" + path
+                        for path in variable.partition(b"=")[2].split(b":")
+                        if path.startswith(b"/")]
+    # The executable names the version; " (deleted)" follows it after an update.
+    version = os.readlink(process + b"/exe").rpartition(b"/")[2].split(b" ")[0]
+    folders += [b"/".join((process, b"root", prefix, library, python, packages))
+                for prefix in (b"app", b"usr", b"usr/local")
+                for library in (b"lib", b"lib64")
+                for python in (version, b"python3")
+                for packages in (b"site-packages", b"dist-packages")]
+    return folders
 
 
 def _started(process: bytes, uid: int) -> int | None:
@@ -129,15 +176,19 @@ def _started(process: bytes, uid: int) -> int | None:
     if os.stat(process).st_uid != uid:
         return None
     with open(process + b"/cmdline", "rb") as stream:
-        script = _script_path(stream.read().removesuffix(b"\0").split(b"\0"))
-    if script is None:
+        target = _target(stream.read().removesuffix(b"\0").split(b"\0"))
+    if target is None:
         return None
+    script, is_module = target
     folder, _slash, name = script.rpartition(b"/")
-    if name != b"run_qt.py":
+    if is_module and script == b"run_qt":
+        folders = _module_folders(process)
+    elif not is_module and name == b"run_qt.py":
+        folders = [process + (b"/root" if script.startswith(b"/") else b"/cwd/") + folder]
+    else:
         return None
-    base = process + (b"/root" if script.startswith(b"/") else b"/cwd/") + folder
-    if not (os.path.isfile(base + b"/gui_qt/app.py")
-            and os.path.isfile(base + b"/Nexus/nxm_handler.py")):
+    if not any(os.path.isfile(base + b"/gui_qt/app.py")
+               and os.path.isfile(base + b"/Nexus/nxm_handler.py") for base in folders):
         return None
     with open(process + b"/stat", "rb") as stream:
         fields = stream.read().rpartition(b") ")[2].split()
