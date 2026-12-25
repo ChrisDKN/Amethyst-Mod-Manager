@@ -43,14 +43,18 @@ def save(context, data):
     write_atomic_text(Path(context["plugin_dir"]) / "data.json", encoded)
 
 
+def _root_is_guess(row):
+    """Whether the game folder is still the default executable-folder guess."""
+    return (row.get("installed", True) and row.get("game_path_auto", True)
+            and Path(row["game_path"]) == Path(row["executable"]).parent)
+
+
 def record(data, entry_id, *, games=None):
     if entry_id not in data["entries"]:
         raise ValueError(tr('This application entry has been removed.'))
     result = copy.deepcopy(data["entries"][entry_id])
-    executable = Path(result["executable"])
-    if (result.get("installed", True) and result.get("game_path_auto", True)
-            and Path(result["game_path"]) == executable.parent):
-        result["game_path"] = str(infer_game_root(executable, games=games))
+    if _root_is_guess(result):
+        result["game_path"] = str(infer_game_root(Path(result["executable"]), games=games))
     result["revision"] = hashlib.sha256(json.dumps([data, result], sort_keys=True).encode()).hexdigest()
     return result
 
@@ -63,12 +67,21 @@ def pending_removal(context):
     return Path(context["plugin_dir"]) / "operations" / "prefix-removal.json"
 
 
+def cache_paths(context):
+    """Files that decide list_entries, besides those the manager already watches."""
+    with library(context) as data:
+        return [pending(context), pending_removal(context),
+                *(row["executable"] for row in data["entries"].values())]
+
+
 def list_entries(context):
     if pending(context).exists() or pending_removal(context).exists():
         raise ValueError(tr('An interrupted prefix change needs recovery. Open Application Launcher.'))
     with library(context) as data:
-        from Utils.games.discovery import discover_games
-        games = tuple(discover_games().values())
+        games = ()
+        if any(_root_is_guess(row) for row in data["entries"].values()):
+            from Utils.games.discovery import discover_games
+            games = tuple(discover_games().values())
         return [record(data, key, games=games) for key in data["entries"]]
 
 
