@@ -42,12 +42,20 @@ def _document_portal_root(path: Path) -> Path | None:
     if (len(parts) >= 5 and parts[:3] == ("/", "run", "user")
             and parts[3].isdigit() and parts[4] == "doc"):
         return Path(*parts[:5])
+    # The same mount as seen from inside a Flatpak sandbox.
+    if parts[:4] == ("/", "run", "flatpak", "doc"):
+        return Path(*parts[:4])
     runtime = os.environ.get("XDG_RUNTIME_DIR")
     if runtime:
         root = Path(runtime) / "doc"
         if root.is_absolute() and (path == root or root in path.parents):
             return root
     return None
+
+
+def is_document_portal_path(path) -> bool:
+    """True when *path* is a document portal alias rather than a real folder."""
+    return _document_portal_root(Path(path).expanduser()) is not None
 
 
 def resolve_document_portal_path(path) -> Path:

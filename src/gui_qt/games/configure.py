@@ -1693,22 +1693,43 @@ class ConfigureGameView(QWidget):
         from Utils.ui.portal import pick_folder
         signal = self._sig.game_picked
         pick_folder("Select game install folder",
-                    lambda path: safe_emit(signal, path))
+                    lambda path: safe_emit(signal, path),
+                    direct_access=True)
 
     def _on_game_picked(self, path):
         if path:
             self._set_game(Path(path), source="manual")
+            self._warn_unreachable_pick(path, self._game_status)
+
+    def _warn_unreachable_pick(self, path, status):
+        """Explain a picked folder that the Flatpak sandbox can't use directly."""
+        from Utils.environment.sandbox import (
+            flatpak_blocked_path_hint, is_document_portal_path,
+        )
+        if is_document_portal_path(path):
+            message = self.tr(
+                "Flatpak only gave a temporary alias for this folder, which "
+                "Proton can't open. Type the real folder path instead.")
+        elif flatpak_blocked_path_hint(path):
+            message = self.tr(
+                "Flatpak can't access this folder yet. Save to grant access.")
+        else:
+            return
+        status.setText(message)
+        status.setStyleSheet(f"color:{self._c('TEXT_WARN')};")
 
     def _browse_prefix(self):
         from Utils.ui.portal import pick_folder
         signal = self._sig.prefix_picked
         pick_folder("Select Proton/Wine prefix (pfx)",
-                    lambda path: safe_emit(signal, path))
+                    lambda path: safe_emit(signal, path),
+                    direct_access=True)
 
     def _on_prefix_picked(self, path):
         if path:
             self._prefix_scan_gen += 1
             self._set_prefix(Path(path), source="manual")
+            self._warn_unreachable_pick(path, self._prefix_status)
 
     def _browse_appimage(self):
         from Utils.ui.portal import pick_file
@@ -1740,7 +1761,8 @@ class ConfigureGameView(QWidget):
         from Utils.ui.portal import pick_folder
         signal = self._sig.saves_picked
         pick_folder("Select saves folder",
-                    lambda path: safe_emit(signal, path))
+                    lambda path: safe_emit(signal, path),
+                    direct_access=True)
 
     def _on_saves_picked(self, path):
         if not path:
@@ -1749,6 +1771,7 @@ class ConfigureGameView(QWidget):
         self._saves_edit.setText(str(path))
         self._saves_status.setText(self.tr("Custom saves folder selected."))
         self._saves_status.setStyleSheet(f"color:{self._c('TEXT_OK')};")
+        self._warn_unreachable_pick(path, self._saves_status)
 
     def _clear_saves(self):
         self._custom_saves = None
