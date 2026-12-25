@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 )
 
 from gui_qt.appearance.theme import active_palette, _c, _tinted_icon_url, contrast_text
+from gui_qt.dialogs.base import CardMover
 from gui_qt.nexus.file_chooser import (
     installable_files, _fmt_size_bytes, _plain_text, _CATEGORY_LABEL,
 )
@@ -37,6 +38,7 @@ class NexusBatchChooser(QWidget):
         self.setGeometry(host.rect())
 
         self._card = QFrame(self)
+        self._mover = CardMover(self._card)
         self._card.setObjectName("_BatchChooserCard")
         self._card.setStyleSheet(
             f"#_BatchChooserCard {{ background:{_c(p,'BG_PANEL')};"
@@ -191,8 +193,7 @@ class NexusBatchChooser(QWidget):
         self.setGeometry(self._host.rect())
         self._card.setFixedSize(max(360, min(self.CARD_W, self.width() - 40)),
                                 max(300, min(self.CARD_H, self.height() - 40)))
-        self._card.move((self.width() - self._card.width()) // 2,
-                        (self.height() - self._card.height()) // 2)
+        self._mover.place()
 
     def _finish(self, result):
         if self._done:

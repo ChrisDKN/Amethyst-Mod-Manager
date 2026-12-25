@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from gui_qt.appearance.theme import active_palette, bind_theme, _c
+from gui_qt.dialogs.base import CardMover
 
 # Fixed number of visible download rows (matches the Tk overlay's 8 slots).
 _DL_SLOTS = 8
@@ -213,6 +214,7 @@ class CollectionInstallOverlay(QWidget):
 
     def _build(self, title: str, install_heading: str | None):
         self._card = QFrame(self)
+        self._mover = CardMover(self._card)
         self._card.setObjectName("_InstallCard")
         self._card.setStyleSheet(
             f"#_InstallCard {{ background:{self._c('BG_HEADER')};"
@@ -737,8 +739,7 @@ class CollectionInstallOverlay(QWidget):
         w = min(self.CARD_W, self._host.width() - 40)
         h = min(self.CARD_H, self._host.height() - 40)
         self._card.setFixedSize(max(420, w), max(360, h))
-        self._card.move((self.width() - self._card.width()) // 2,
-                        (self.height() - self._card.height()) // 2)
+        self._mover.place()
 
     def eventFilter(self, obj, event):
         if obj is self._host and event.type() == QEvent.Resize:

@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from gui_qt.appearance.theme import active_palette, _c
+from gui_qt.dialogs.base import CardMover
 from Utils.github.app_updates import _APP_UPDATE_RELEASES_URL, _AUR_PACKAGE_URL
 
 
@@ -34,6 +35,7 @@ class UpdateOverlay(QFrame):
         super().__init__(host)
         self._host = host
         self._on_close = on_close
+        self._mover = CardMover(self)
         p = active_palette()
 
         self.setObjectName("UpdateCard")
@@ -154,8 +156,7 @@ class UpdateOverlay(QFrame):
 
     def _reposition(self):
         self.adjustSize()
-        self.move((self._host.width() - self.width()) // 2,
-                  (self._host.height() - self.height()) // 2)
+        self._mover.place()
 
     def eventFilter(self, obj, event):
         if obj is self._host and event.type() == QEvent.Resize:

@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 from gui_qt.widgets import column_state
 from gui_qt.runtime.safe_emit import safe_emit
 from gui_qt.appearance.theme import active_palette, close_button, _c, contrast_text, qc
+from gui_qt.dialogs.base import CardMover
 from Utils.profiles import export as profile_export
 
 
@@ -160,6 +161,7 @@ class _CardOverlay(QWidget):
         self.setStyleSheet(_card_qss(p))
         self.setGeometry(host.rect())
         self._card = QFrame(self)
+        self._mover = CardMover(self._card)
         self._card.setObjectName("OverlayCard")
         self._body = QVBoxLayout(self._card)
         self._body.setContentsMargins(20, 18, 20, 18)
@@ -176,8 +178,7 @@ class _CardOverlay(QWidget):
         w = min(self.CARD_W, self._host.width() - 40)
         h = min(self.CARD_H, self._host.height() - 40)
         self._card.setFixedSize(max(300, w), max(200, h))
-        self._card.move((self.width() - self._card.width()) // 2,
-                        (self.height() - self._card.height()) // 2)
+        self._mover.place()
 
     def _finish(self):
         if self._done:
