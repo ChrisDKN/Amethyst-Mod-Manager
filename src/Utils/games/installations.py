@@ -72,10 +72,27 @@ def matching_executables(game, folder):
     return matches
 
 
+def _steam_ids(game) -> set[str]:
+    return {str(value) for value in (getattr(game, "steam_id", ""),
+                                     *(getattr(game, "alt_steam_ids", None) or ())) if value}
+
+
+def owned_by_other_game(game, app_ids: set[str], games=None) -> bool:
+    """Whether *app_ids* belong to a different supported game."""
+    if not app_ids or app_ids & _steam_ids(game):
+        return False
+    if games is None:
+        from Utils.games.registry import _GAMES as games
+    return any(app_ids & _steam_ids(other) for other in list(games.values()))
+
+
 def discover_installations(
     game: Any, log_fn: Callable[[str], None] | None = None,
     *, plugin_entries: list[dict[str, Any]] | None = None,
+    games: dict[str, Any] | None = None,
+    on_builtin: Callable[[list[dict[str, Any]]], None] | None = None,
 ) -> list[dict[str, Any]]:
+    """Find installs; *on_builtin* gets early results before slower plugins run."""
     log = log_fn or (lambda message: None)
     candidates: list[dict[str, Any]] = []
 
@@ -102,7 +119,8 @@ def discover_installations(
     log(f"[Configure Game] Auto-detecting: {game_name}")
     try:
         from Utils.launchers.steam import (
-            find_steam_libraries, find_game_by_steam_id, find_game_in_libraries)
+            app_ids_for_install, find_steam_libraries, find_game_by_steam_id,
+            find_game_in_libraries)
         from Utils.launchers.heroic import (
             find_heroic_game_info_by_app_names, find_heroic_game_info_by_exe)
 
@@ -123,8 +141,9 @@ def discover_installations(
                     f"({info[2]}): {info[0]}")
         else:
             log(f"[Configure Game] Checking Heroic (exe names: {exe_names})")
+            memo = {}
             for exe in exe_names:
-                info = find_heroic_game_info_by_exe(exe, **scan_options)
+                info = find_heroic_game_info_by_exe(exe, memo=memo, **scan_options)
                 if info:
                     add("heroic", info[0], info[1], info[2], exe)
                     log(f"[Configure Game] Found via Heroic exe scan ({exe}): {info[0]}")
@@ -132,8 +151,9 @@ def discover_installations(
         from Utils.launchers.lutris import find_lutris_game_info_by_exe
 
         log(f"[Configure Game] Checking Lutris (exe names: {exe_names})")
+        memo = {}
         for exe in exe_names:
-            info = find_lutris_game_info_by_exe(exe, **scan_options)
+            info = find_lutris_game_info_by_exe(exe, memo=memo, **scan_options)
             if info:
                 add("lutris", info[0], info[1], info[2], exe)
                 log(f"[Configure Game] Found via Lutris ({exe}): {info[0]}")
@@ -183,8 +203,16 @@ def discover_installations(
             if not found:
                 log("[Configure Game] Falling back to exe scan across "
                     "Steam libraries")
+
+                def accept_unowned(path):
+                    if owned_by_other_game(game, app_ids_for_install(path), games):
+                        log(f"[Configure Game] Skipping {path}: "
+                            "it belongs to a different Steam game")
+                        return False
+                    return accept_install(path)
+
                 for exe in exe_names:
-                    found = find_game_in_libraries(libs, exe, **scan_options)
+                    found = find_game_in_libraries(libs, exe, accept_install=accept_unowned)
                     if found:
                         matched_steam_exe = exe
                         log(f"[Configure Game] Found via Steam exe scan "
@@ -199,6 +227,8 @@ def discover_installations(
             add("steam", found, None, None, matched_steam_exe)
     except Exception as exc:
         log(f"[Configure Game] Scan failed: {exc}\n{traceback.format_exc()}")
+    if candidates and plugin_entries is None and on_builtin is not None:
+        on_builtin(list(candidates))
     from amethyst_plugins.launchers import list_entries, matches
     if plugin_entries is None:
         plugin_entries = list_entries(log=log)["entries"]
@@ -299,8 +329,9 @@ def discover_prefix(
                         names, resolve_epic_path=resolve_epic_path, **scan_options)
                     found = info[1] if info else None
                 else:
+                    memo = {}
                     for exe in getattr(game, "configure_exe_names", ()) or exe_names:
-                        info = find_heroic_game_info_by_exe(exe, **scan_options)
+                        info = find_heroic_game_info_by_exe(exe, memo=memo, **scan_options)
                         if info and info[1] is not None:
                             found = info[1]
                             break
@@ -310,8 +341,9 @@ def discover_prefix(
                 found_source = "heroic"
         if not found and preferred_source in (None, "lutris"):
             from Utils.launchers.lutris import find_lutris_game_info_by_exe
+            memo = {}
             for exe in exe_names:
-                info = find_lutris_game_info_by_exe(exe, **scan_options)
+                info = find_lutris_game_info_by_exe(exe, memo=memo, **scan_options)
                 if (info and info[1] is not None
                         and (not launcher_id or str(info[2]) == str(launcher_id))):
                     found = info[1]

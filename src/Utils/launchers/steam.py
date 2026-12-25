@@ -1757,6 +1757,17 @@ def find_game_by_steam_id(
     return None
 
 
+def app_ids_for_install(game_dir: Path) -> set[str]:
+    """Steam App IDs whose manifests install into *game_dir*."""
+    try:
+        manifests = list(game_dir.parent.parent.glob("appmanifest_*.acf"))
+    except OSError:
+        return set()
+    folder = game_dir.name.casefold()
+    return {acf.stem.removeprefix("appmanifest_") for acf in manifests
+            if (_parse_acf_installdir(acf) or "").casefold() == folder}
+
+
 def find_game_in_libraries(libraries: list[Path], exe_name: str, *, accept_install=None) -> Path | None:
     """
     Search each library's steamapps/common/* subfolder for exe_name.

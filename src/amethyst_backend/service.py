@@ -1244,7 +1244,7 @@ class AmethystService:
             from Utils.games.installations import discover_installations
 
             progress(0, 1, "scan_installations")
-            candidates = discover_installations(game, log_fn=log)
+            candidates = discover_installations(game, log_fn=log, games=self._games)
             progress(1, 1, "scan_installations")
             return {
                 "game": self._canonical_game(game),

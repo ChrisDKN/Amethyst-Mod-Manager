@@ -2589,11 +2589,12 @@ class BaseGame(ABC):
                 return found
         try:
             from Utils.launchers.lutris import find_lutris_game_info_by_exe
+            memo = {}
             for exe in [getattr(self, "exe_name", None),
                         *(getattr(self, "exe_name_alts", []) or [])]:
                 if not exe:
                     continue
-                info = find_lutris_game_info_by_exe(exe)
+                info = find_lutris_game_info_by_exe(exe, memo=memo)
                 if info is not None and info[1] is not None:
                     return info[1]
         except Exception:

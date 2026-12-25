@@ -149,6 +149,8 @@ class _ScanSignals(QObject):
     #    launcher the game was detected on, in detection-priority order -
     #    and auto_apply: False for the candidates-only rescan that fills the
     #    launcher picker of an already-configured game)
+    plugin_installs_found = Signal(object, bool)
+    # ^ plugin candidates that arrived after game_found, and auto_apply
     drive_scan_found = Signal(object)       # (path|None) - full-drive Scan button
     prefix_found = Signal(object, object, object, object, object, object)
     # ^ (path|None, source|None, lutris_slug|None, faugus_gameid|None, bottles_program|None, scan gen)
@@ -232,6 +234,7 @@ class ConfigureGameView(QWidget):
         self._sig = _ScanSignals()
         g = self._guard
         self._sig.game_found.connect(g(self._on_game_found))
+        self._sig.plugin_installs_found.connect(g(self._on_plugin_installs_found))
         self._sig.drive_scan_found.connect(g(self._on_drive_scan_found))
         self._sig.prefix_found.connect(g(self._on_prefix_found))
         self._sig.game_picked.connect(g(self._on_game_picked))
@@ -1846,12 +1849,41 @@ class ConfigureGameView(QWidget):
         from Utils.app_log import app_log
         g = game if game is not None else self._game
         gen = self._scan_gen if gen is None else gen
-        candidates = discover_installations(g, log_fn=app_log)
+        shown = []
+
+        def show_builtin(found):
+            # Launcher plugins can take far longer than the built-in lookups.
+            shown.extend(found)
+            if self._scan_gen == gen:
+                safe_emit(self._sig.game_found, found, auto_apply)
+
+        candidates = discover_installations(
+            g, log_fn=app_log, on_builtin=show_builtin)
         if self._scan_gen != gen:
             app_log("[Configure Game] Dropping scan results - the profile "
                     "changed while the scan was running")
             return
-        safe_emit(self._sig.game_found, candidates, auto_apply)
+        if not shown:
+            safe_emit(self._sig.game_found, candidates, auto_apply)
+        elif len(candidates) > len(shown):
+            safe_emit(self._sig.plugin_installs_found,
+                      candidates[len(shown):], auto_apply)
+
+    def _on_plugin_installs_found(self, candidates, auto_apply):
+        """Add late plugin installs to the picker, keeping the current choice."""
+        def key(c):
+            return c["source"], c.get("provider_id"), c["id"]
+
+        known = {key(c) for c in self._install_choices}
+        extra = [c for c in candidates if key(c) not in known
+                 and (auto_apply or not _is_strict_path_ancestor(
+                     c["path"], self._found_path))]
+        if not extra:
+            return
+        paths = {Path(c["path"]) for c in extra}
+        self._show_install_choices(
+            [c for c in self._install_choices
+             if c["source"] != "current" or Path(c["path"]) not in paths] + extra)
 
     def _on_game_found(self, candidates, auto_apply):
         self._populate_install_choices(candidates)
@@ -1924,6 +1956,9 @@ class ConfigureGameView(QWidget):
                                 else "detect"),
                             "executable": None})
         choices.extend(candidates)
+        self._show_install_choices(choices)
+
+    def _show_install_choices(self, choices):
         self._install_choices = choices
         # Launcher names are brands and stay untranslated; the shortcut entry
         # is a description, so it goes through tr().
@@ -1989,7 +2024,7 @@ class ConfigureGameView(QWidget):
             self._install_buttons_layout.addWidget(button)
             self._install_buttons.append(button)
         self._install_row.setVisible(len(choices) >= 2)
-        self._sync_install_buttons(cur)
+        self._sync_install_buttons(self._found_path)
 
     def _clear_install_buttons(self):
         for button in self._install_buttons:
