@@ -4,6 +4,10 @@
 - Added Rise of the Tomb Raider
 - Added Shadow of the Tomb Raider
 - Added Dragon Age: Inquisition (#933)
+## Additions
+- Added an option in the notification menu to supress notification pop ups
+## Changes
+- Modals can now be dragged and moved within the application
 ## Bug Fixes
 - Fixed LOOT reporting conflicting locked plugin positions as application errors. These are now shown as warnings.
 - Fixed Windows dependency installation failures when Steam Flatpak could not access cached installers.
@@ -34,6 +38,7 @@
 - Fixed the FOMOD installer looping endlessly or showing the wrong pages for some mods with conditional pages.
 - Fixed the FOMOD installer showing the wrong step count and "Finish" too early when later pages depend on your choices.
 - Fixed FOMOD choices from pages that are no longer shown affecting the install after going back and changing an earlier option.
+- Fixed cancelling the Skyrim SE and Fallout 4 downgraders being reported as a failed launch.
 
 ---
 
