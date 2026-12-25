@@ -21,6 +21,7 @@ Usage::
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Optional
@@ -30,6 +31,7 @@ GameScope = Optional[str]
 
 if TYPE_CHECKING:
     from Nexus.nexus_api import NexusAPI, NexusModRequirement, NexusModUpdateInfo
+    from Nexus.nexus_file_requirements import FileLevelLookup
 from Nexus.nexus_meta import (
     NexusModMeta, normalise_game_domain, parse_req_pairs, scan_installed_mods,
     read_meta, set_meta_keys, write_meta)
@@ -48,6 +50,8 @@ REQUIREMENT_FILTER_URL = (
     "https://raw.githubusercontent.com/ChrisDKN/Amethyst-Mod-Manager/main/src/Nexus/updatefilter.txt"
 )
 _FETCH_TIMEOUT = 10
+# How long a check waits for a background filter fetch before using local rules.
+_FILTER_WAIT = 2.0
 
 # Requirements a game satisfies with something outside the mod list, such as
 # a native Linux script extender standing in for a Windows one:
@@ -265,6 +269,20 @@ def load_local_requirement_filter():
         rules = external, alternatives, {**subs, **cached_subs}
         _LOCAL_FILTER_CACHE = key, rules
     return _LOCAL_FILTER_CACHE[1]
+
+
+def start_requirement_filter_fetch() -> Callable[[], tuple]:
+    """Refresh the filter in the background; the getter uses local rules if GitHub is slow."""
+    box = []
+    thread = threading.Thread(target=lambda: box.append(_load_requirement_filter()),
+                              daemon=True, name="requirement-filter")
+    thread.start()
+
+    def get():
+        thread.join(_FILTER_WAIT)
+        return box[0] if box else load_local_requirement_filter()
+
+    return get
 
 
 def load_requirement_substitutions(game_domain: str = "") -> dict[int, tuple[int, str]]:
@@ -693,6 +711,8 @@ def check_requirements_from_gql(
     enabled_only: Optional[set] = None,
     api: Optional[NexusAPI] = None,
     write_meta_cb: Optional[Callable[[Path, NexusModMeta], None]] = None,
+    filter_cb: Optional[Callable[[], tuple]] = None,
+    file_lookup_cb: Optional[Callable[[], FileLevelLookup]] = None,
 ) -> list[MissingRequirementInfo]:
     """
     Check for missing requirements using pre-fetched GraphQL data.
@@ -731,6 +751,9 @@ def check_requirements_from_gql(
         Optional authenticated API client.  When provided, file-level
         requirements (Nexus v3 API) are checked and merged with the
         mod-level ones; when None, only mod-level requirements are checked.
+    filter_cb, file_lookup_cb :
+        Return a filter / file-level lookup the caller already started, in
+        place of fetching them here.
 
     Returns
     -------
@@ -810,11 +833,17 @@ def check_requirements_from_gql(
 
     installed_mod_ids = {m.mod_id for m in domain_installed if m.mod_id > 0}
     installed_mod_ids |= externally_provided(wanted_domain)
-    external_set, alternatives_dict, substitutions = _load_requirement_filter()
+    external_set, alternatives_dict, substitutions = (filter_cb or _load_requirement_filter)()
 
     file_all: dict[int, list[NexusModRequirement]] = {}
     file_failed: set[int] = set()
-    if api is not None:
+    if file_lookup_cb is not None:
+        mark_reporting_stage("fetch_file_requirements")
+        lookup = file_lookup_cb()
+        lookup.replay(_log)
+        file_all = lookup.requirements
+        file_failed = lookup.failed_mod_ids & by_mod_id.keys()
+    elif api is not None:
         mark_reporting_stage("fetch_file_requirements")
         from Nexus.nexus_file_requirements import compute_file_level_all
         file_all = compute_file_level_all(

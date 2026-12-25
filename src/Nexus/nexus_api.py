@@ -72,6 +72,8 @@ _SUPPORTED_COLLECTION_SCHEMA_ID = 1
 _RATE_LIMIT_BACKOFF = 2.0
 _CONNECTION_BACKOFF = 1.0
 _MAX_RETRIES = 3
+# GraphQL requests one client may have in flight at once
+_GRAPHQL_CONCURRENCY = 8
 # Upper bound for a server-supplied numeric Retry-After header (seconds)
 _RETRY_AFTER_CAP = 30.0
 
@@ -721,7 +723,7 @@ class NexusAPI:
         self._cached_user_ts: float = 0.0
         self._oauth_tokens = None
         self._oauth_lock = threading.RLock()
-        self._graphql_slots = threading.BoundedSemaphore(4)
+        self._graphql_slots = threading.BoundedSemaphore(_GRAPHQL_CONCURRENCY)
         self._game_id_cache: dict[str, int] = {}
         self._session = requests.Session()
         self._session.verify = resolve_ca_bundle() or True
@@ -761,7 +763,7 @@ class NexusAPI:
         if tokens.access_token != previous_token:
             instance._oauth_refreshed_at = time.monotonic()
         instance._oauth_lock = threading.RLock()
-        instance._graphql_slots = threading.BoundedSemaphore(4)
+        instance._graphql_slots = threading.BoundedSemaphore(_GRAPHQL_CONCURRENCY)
         instance._game_id_cache = {}
         instance._session = requests.Session()
         instance._session.verify = resolve_ca_bundle() or True
@@ -2178,7 +2180,7 @@ class NexusAPI:
         if not batches:
             return {}
 
-        workers = min(4, len(batches))
+        workers = min(_GRAPHQL_CONCURRENCY, len(batches))
 
         def fetch_lane(lane):
             results = {}

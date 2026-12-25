@@ -27,6 +27,7 @@ Kill switch: ``AMM_FILE_REQS=0``.
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Callable
 
 from Nexus.nexus_api import FileDependencyCandidate, NexusAPIError, NexusModRequirement
@@ -170,6 +171,7 @@ def compute_file_level_all(
     log: Callable[[str], None] = lambda m: None,
     *,
     failed_mod_ids: set[int] | None = None,
+    on_failure: Callable[[str, BaseException | None], None] = _record_lookup_failure,
 ) -> dict[int, list[NexusModRequirement]]:
     """ALL file-level requirements for the given metas (installed or not).
 
@@ -201,7 +203,7 @@ def compute_file_level_all(
                     error = exc
                 if not game_id_cache[domain]:
                     log(f"File-level requirements: could not resolve Nexus game ID for {domain}.")
-                    _record_lookup_failure(step, error)
+                    on_failure(step, error)
             gid = game_id_cache[domain]
             if gid <= 0:
                 if failed_mod_ids is not None:
@@ -245,10 +247,37 @@ def compute_file_level_all(
         return result
     except Exception as exc:
         log(f"File-level requirements (all) check skipped ({exc})")
-        _record_lookup_failure(step, exc)
+        on_failure(step, exc)
         if failed_mod_ids is not None:
             failed_mod_ids.update(m.mod_id for m in source_metas if m.file_id > 0)
         return {}
+
+
+@dataclass
+class FileLevelLookup:
+    """File-level requirements fetched off-thread, with diagnostics to replay."""
+    requirements: dict[int, list[NexusModRequirement]] = field(default_factory=dict)
+    failed_mod_ids: set[int] = field(default_factory=set)
+    messages: list[str] = field(default_factory=list)
+    failures: list[tuple[str, BaseException | None]] = field(default_factory=list)
+
+    def replay(self, log: Callable[[str], None]) -> None:
+        """Report collected failures inside the caller's reporting scope."""
+        for message in self.messages:
+            log(message)
+        for step, error in self.failures:
+            _record_lookup_failure(step, error)
+
+
+def lookup_file_level(api: "NexusAPI", source_metas: list["NexusModMeta"],
+                      game_domain: str) -> FileLevelLookup:
+    """``compute_file_level_all`` for worker threads, which have no reporting scope."""
+    result = FileLevelLookup()
+    result.requirements = compute_file_level_all(
+        api, source_metas, game_domain, log=result.messages.append,
+        failed_mod_ids=result.failed_mod_ids,
+        on_failure=lambda step, error: result.failures.append((step, error)))
+    return result
 
 
 def compute_file_level_missing(
