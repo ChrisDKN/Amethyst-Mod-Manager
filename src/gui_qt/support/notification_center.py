@@ -126,6 +126,7 @@ class NotificationHistory(QObject):
 
     entry_added = Signal()
     changed = Signal()
+    popups_suppressed = Signal()    # user just turned toasts off
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
@@ -741,7 +742,8 @@ class NotificationButton(QToolButton):
         self._mark_read()
         self._history_scroll = None
         self._history_action = None
-        menu = QMenu(parent)
+        from gui_qt.widgets.menus import _StayOpenMenu
+        menu = _StayOpenMenu(parent)
         progress = QWidgetAction(menu)
         progress.setDefaultWidget(self._progress_widget())
         menu.addAction(progress)
@@ -760,6 +762,12 @@ class NotificationButton(QToolButton):
             menu.addAction(wa)
             self._history_action = wa
         menu.addSeparator()
+        from Utils.ui.config import load_suppress_notification_popups
+        suppress = QAction(self.tr("Suppress pop-up notifications"), menu)
+        suppress.setCheckable(True)
+        suppress.setChecked(load_suppress_notification_popups())
+        suppress.toggled.connect(self._set_popups_suppressed)
+        menu.addAction(suppress)
         clear = QAction(self.tr("Clear all"), menu)
         clear.setEnabled(bool(entries))
         clear.triggered.connect(self._history.clear)
@@ -769,6 +777,12 @@ class NotificationButton(QToolButton):
         add_plugin_actions(menu, self, "notifications", menu_item(
             "notification", self.tr("Notifications"), count=len(entries)), utility="history")
         return menu
+
+    def _set_popups_suppressed(self, on: bool) -> None:
+        from Utils.ui.config import save_suppress_notification_popups
+        save_suppress_notification_popups(on)
+        if on:
+            self._history.popups_suppressed.emit()
 
     def _entries_widget(self, entries) -> QScrollArea:
         """Scrollable column of notification rows, capped at ~10 visible."""

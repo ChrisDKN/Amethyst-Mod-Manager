@@ -14619,6 +14619,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._progress_popup = StatusProgressStack(self._download_status)
             self._notifier = NotificationManager(host)
             self._notifier.on_record = self._notif_history.add
+            self._notif_history.popups_suppressed.connect(self._notifier.clear)
 
     def _notify(self, text: str, state: str = "info", sticky: bool = False):
         """Show a toast. When *sticky* is True the toast stays on screen until

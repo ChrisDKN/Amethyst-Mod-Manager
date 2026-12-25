@@ -1893,6 +1893,34 @@ def save_update_notifications(value: bool) -> None:
     _write_ini(parser, path)
 
 
+_NOTIFICATIONS_SECTION = "notifications"
+
+
+def load_suppress_notification_popups() -> bool:
+    """True = toasts stay hidden and only reach the notification menu."""
+    path = get_ui_config_path()
+    if not path.is_file():
+        return False
+    try:
+        parser = _read_ini(path)
+        return parser.getboolean(_NOTIFICATIONS_SECTION, "suppress_popups",
+                                 fallback=False)
+    except Exception:
+        return False
+
+
+def save_suppress_notification_popups(value: bool) -> None:
+    """Persist suppress_popups under [notifications]."""
+    path = get_ui_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    parser = _read_for_write(path)
+    if _NOTIFICATIONS_SECTION not in parser:
+        parser[_NOTIFICATIONS_SECTION] = {}
+    parser[_NOTIFICATIONS_SECTION]["suppress_popups"] = ("true" if value
+                                                         else "false")
+    _write_ini(parser, path)
+
+
 # ---------------------------------------------------------------------------
 # Favourite wizard tools (global, shown at the top of the Wizard header menu)
 # ---------------------------------------------------------------------------
