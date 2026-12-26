@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import fcntl
+import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -115,6 +117,41 @@ class PrefixSetupTests(unittest.TestCase):
         dll.symlink_to(home / ".local/share/Steam/proton/kernel32.dll")
         with patch("pathlib.Path.home", return_value=home):
             self.assertFalse(prefix_needs_setup(self.compat))
+
+
+class WinetricksWrapperTests(unittest.TestCase):
+    def test_flatpak_wrapper_runs_wine_from_the_current_folder(self) -> None:
+        from Utils.wine.winetricks import build_winetricks_command
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "prefix").mkdir()
+            cache = root / "cache with space"
+            cache.mkdir()
+            scripts = {
+                "runner/wine": 'printf "%s|" "$PWD" "$@"',
+                "runner/wineserver": "exit 0",
+                # The real flatpak-spawn starts the command in --directory.
+                "bin/flatpak-spawn": 'cd /; while [ "${1#--}" != "$1" ]; do shift; done; exec "$@"',
+            }
+            for name, body in scripts.items():
+                script = root / name
+                script.parent.mkdir(exist_ok=True)
+                script.write_text(f"#!/bin/sh\n{body}\n")
+                script.chmod(0o755)
+            env = {"PATH": f"{root / 'bin'}:{os.environ['PATH']}"}
+            with (patch.dict(os.environ, env),
+                  patch("Utils.launchers.steam._in_flatpak_sandbox", return_value=True),
+                  patch("Utils.wine.protontricks._get_tools_dir", return_value=root),
+                  patch("Utils.wine.protontricks.winetricks_installed", return_value=True),
+                  patch("Utils.wine.protontricks.cabextract_installed", return_value=True),
+                  patch("Utils.deployment.wine_dll.set_show_dot_files")):
+                command, env = build_winetricks_command(
+                    root / "prefix", "lavfilters",
+                    proton_script=root / "runner" / "wine", env=env)
+            self.assertIsNotNone(command)
+            result = subprocess.run([env["WINE"], "setup file.exe", "/q"], cwd=cache, env=env,
+                                    capture_output=True, text=True, check=True)
+        self.assertEqual(result.stdout, f"{cache}|setup file.exe|/q|")
 
 
 if __name__ == "__main__":
