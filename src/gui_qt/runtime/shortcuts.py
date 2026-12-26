@@ -826,8 +826,10 @@ def register_shortcuts(win) -> None:
     configured = load_shortcuts()
     bindings = win._shortcut_bindings = {}
 
+    # Repeats queue up while a slow action (Refresh, Deploy) runs, so a held key
+    # would keep the UI busy long after it is released.
     def make_shortcut(seq, fn, guarded=True, *, parent=None,
-                      context=Qt.WindowShortcut, auto_repeat=True):
+                      context=Qt.WindowShortcut, auto_repeat=False):
         s = QShortcut(QKeySequence(seq), parent or win)
         s.setContext(context)
         s.setAutoRepeat(auto_repeat)
@@ -836,7 +838,7 @@ def register_shortcuts(win) -> None:
         return s
 
     def sc(action_id, fn, guarded=True, *, parent=None,
-           context=Qt.WindowShortcut, auto_repeat=True, variant=0):
+           context=Qt.WindowShortcut, auto_repeat=False, variant=0):
         expanded = _binding_sequences(action_id, configured[action_id])
         seq = expanded[variant] if variant < len(expanded) else ""
         shortcut = make_shortcut(
@@ -848,29 +850,27 @@ def register_shortcuts(win) -> None:
     sc("rename", _rename_selected)
     sc("refresh", _refresh_modlist, guarded=False)
     sc("deploy", _deploy)
-    sc("install_mod", _install_mod, auto_repeat=False)
-    sc("create_empty_mod", _create_empty_mod, auto_repeat=False)
+    sc("install_mod", _install_mod)
+    sc("create_empty_mod", _create_empty_mod)
     sc("restore", _restore)
-    sc("open_settings", _open_settings, auto_repeat=False)
+    sc("open_settings", _open_settings)
     sc("focus_search", _focus_search, guarded=False)
     sc("select_all", _select_all)
-    sc("move_up", _move_up)
-    sc("move_down", _move_down)
+    sc("move_up", _move_up, auto_repeat=True)
+    sc("move_down", _move_down, auto_repeat=True)
     sc("remove", _delete_selected)
     mod_view = getattr(win, "_modlist_view", None)
     if mod_view is not None:
         for variant in (0, 1):
             sc("toggle_selected", _toggle_selected, parent=mod_view,
-               context=Qt.WidgetWithChildrenShortcut, auto_repeat=False,
-               variant=variant)
+               context=Qt.WidgetWithChildrenShortcut, variant=variant)
         sc("open_mod_page", _open_selected_mod_page, parent=mod_view,
-           context=Qt.WidgetWithChildrenShortcut, auto_repeat=False)
+           context=Qt.WidgetWithChildrenShortcut)
     plugin_view = getattr(win, "_plugin_view", None)
     if plugin_view is not None:
         for variant in (0, 1):
             sc("toggle_selected", _toggle_selected_plugins, parent=plugin_view,
-               context=Qt.WidgetWithChildrenShortcut, auto_repeat=False,
-               variant=variant)
+               context=Qt.WidgetWithChildrenShortcut, variant=variant)
     sc("scroll_top", _scroll_top)
     sc("scroll_bottom", _scroll_bottom)
     sc("toggle_separators", _toggle_all_seps)
