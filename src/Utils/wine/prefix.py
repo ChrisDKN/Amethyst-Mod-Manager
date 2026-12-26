@@ -30,7 +30,9 @@ def resolve_compat_data(prefix_path: Path) -> Path:
     Faugus layout: umu-made like Lutris's, but with no marker file at all -
     a fresh, never-launched prefix has neither config_info nor the pfx
     symlink, so it is identified by its games.json entry instead (checked
-    last; the common cases short-circuit without reading games.json)."""
+    last; the common cases short-circuit without reading games.json).
+    Any other folder is its own compat data: Proton would build a prefix in the
+    parent's pfx/, which this game never uses."""
     if (prefix_path / "bottle.yml").is_file():
         return prefix_path
     if (prefix_path / "config_info").is_file():
@@ -52,7 +54,9 @@ def resolve_compat_data(prefix_path: Path) -> Path:
             return prefix_path
     except Exception:
         pass
-    return parent
+    if prefix_path.name == "pfx" or (prefix_path / "drive_c").is_dir():
+        return parent
+    return prefix_path
 
 
 def normalize_prefix_path(prefix_path: Path) -> Path:
@@ -66,18 +70,38 @@ def normalize_prefix_path(prefix_path: Path) -> Path:
     prefix, where the game never reads it.
 
     Only rewrites when the answer is unambiguous: no drive_c here, a real
-    pfx/drive_c one level down. Heroic/Lutris/Faugus prefixes - where pfx is a
-    self-referencing symlink, or absent - are left exactly as given.
+    pfx/drive_c one level down, a folder inside a prefix's drive_c, or a Steam
+    compatdata/<id> whose pfx Proton hasn't made yet. Heroic/Lutris/Faugus
+    prefixes - where pfx is a self-referencing symlink, or absent - are left
+    exactly as given.
     """
     try:
         if (prefix_path / "drive_c").is_dir():
             return prefix_path
+        for folder in (prefix_path, *prefix_path.parents):
+            if folder.name == "drive_c" and (folder.parent / "user.reg").is_file():
+                return folder.parent
+        if (prefix_path.parent.name == "compatdata" and prefix_path.name.isdigit()
+                and prefix_path.is_dir() and not (prefix_path / "pfx").is_symlink()):
+            return prefix_path / "pfx"
         pfx = prefix_path / "pfx"
         if pfx.is_symlink() or not (pfx / "drive_c").is_dir():
             return prefix_path
         return pfx
     except OSError:
         return prefix_path
+
+
+def can_be_prefix(path: Path) -> bool:
+    """False for an existing folder that is neither a prefix nor empty."""
+    if path.name == "pfx" or any((path / name).exists() for name in (
+            "drive_c", "pfx", "config_info", "version", "pfx.lock",
+            "lutris.json", "bottle.yml")):
+        return True
+    try:
+        return next(path.iterdir(), None) is None
+    except OSError:
+        return True                     # missing or hidden from this sandbox
 
 
 def read_prefix_runner(compat_data: Path) -> str:

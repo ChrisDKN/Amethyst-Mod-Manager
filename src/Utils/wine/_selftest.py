@@ -11,7 +11,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from Utils.wine import prefix as prefix_mod
-from Utils.wine.prefix import ensure_prefix_ready, prefix_needs_setup
+from Utils.wine.prefix import (
+    can_be_prefix, ensure_prefix_ready, normalize_prefix_path, prefix_needs_setup,
+    resolve_compat_data,
+)
 
 
 class PrefixSetupTests(unittest.TestCase):
@@ -117,6 +120,47 @@ class PrefixSetupTests(unittest.TestCase):
         dll.symlink_to(home / ".local/share/Steam/proton/kernel32.dll")
         with patch("pathlib.Path.home", return_value=home):
             self.assertFalse(prefix_needs_setup(self.compat))
+
+
+class PrefixPathTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        faugus = patch("Utils.launchers.faugus.is_faugus_prefix", return_value=False)
+        faugus.start()
+        self.addCleanup(faugus.stop)
+
+    def folder(self, name: str) -> Path:
+        path = self.root / name
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def test_unlaunched_steam_game_uses_its_own_prefix(self) -> None:
+        compat = self.folder("compatdata/489830")
+        self.assertEqual(normalize_prefix_path(compat), compat / "pfx")
+        self.assertEqual(resolve_compat_data(compat), compat)
+        self.assertEqual(resolve_compat_data(compat / "pfx"), compat)
+
+    def test_new_folder_never_uses_a_neighbouring_prefix(self) -> None:
+        folder = self.folder("Prefixes/default/Skyrim")
+        self.assertEqual(normalize_prefix_path(folder), folder)
+        self.assertEqual(resolve_compat_data(folder), folder)
+
+    def test_folder_inside_a_prefix_selects_that_prefix(self) -> None:
+        windows = self.folder("compatdata/489830/pfx/drive_c/windows")
+        pfx = windows.parent.parent
+        (pfx / "user.reg").write_text("")
+        for picked in (windows, windows.parent, pfx, pfx.parent):
+            self.assertEqual(normalize_prefix_path(picked), pfx)
+
+    def test_only_prefixes_and_empty_folders_can_be_prefixes(self) -> None:
+        self.folder("compatdata/489830/pfx")
+        self.assertTrue(can_be_prefix(self.root / "compatdata/489830/pfx"))
+        self.assertTrue(can_be_prefix(self.root / "compatdata/489830"))
+        self.assertTrue(can_be_prefix(self.folder("empty")))
+        self.assertTrue(can_be_prefix(self.root / "missing"))
+        self.assertFalse(can_be_prefix(self.root / "compatdata"))
 
 
 class WinetricksWrapperTests(unittest.TestCase):

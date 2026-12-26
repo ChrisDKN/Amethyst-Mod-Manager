@@ -1727,9 +1727,19 @@ class ConfigureGameView(QWidget):
 
     def _on_prefix_picked(self, path):
         if path:
+            from Utils.wine.prefix import can_be_prefix, normalize_prefix_path
             self._prefix_scan_gen += 1
-            self._set_prefix(Path(path), source="manual")
+            prefix = normalize_prefix_path(Path(path))
+            self._set_prefix(prefix, source="manual")
+            if not can_be_prefix(prefix):
+                self._show_not_a_prefix()
             self._warn_unreachable_pick(path, self._prefix_status)
+
+    def _show_not_a_prefix(self):
+        self._prefix_status.setText(self.tr(
+            "This folder is not a Proton prefix. Select the game's pfx folder, "
+            "or leave this empty."))
+        self._prefix_status.setStyleSheet(f"color:{self._c('TEXT_ERR')};")
 
     def _browse_appimage(self):
         from Utils.ui.portal import pick_file
@@ -2532,6 +2542,12 @@ class ConfigureGameView(QWidget):
                 self._prefix_status.setStyleSheet(f"color:{self._c('TEXT_ERR')};")
                 return
 
+        if self._found_prefix is not None and not self._uses_appimage_path:
+            from Utils.wine.prefix import can_be_prefix
+            if not can_be_prefix(self._found_prefix):
+                self._show_not_a_prefix()
+                return
+
         if staging_root is not None and _path_is_same_or_descendant(
                 self._found_path, staging_root):
             self._staging_status.setText(self.tr(
@@ -2937,16 +2953,22 @@ class ConfigureGameView(QWidget):
     def _install_prefix_deps(self) -> bool:
         game = self._game
         prefix = game.get_prefix_path() if hasattr(game, "get_prefix_path") else None
-        if not (prefix and Path(prefix).is_dir()):
-            return False
-        prefix = Path(prefix)
-
         deps = list(getattr(game, "auto_install_deps", []))
         components = list(getattr(game, "winetricks_components", []))
-        if not deps and not components:
+        if not prefix or not (deps or components):
+            return False
+        prefix = Path(prefix)
+        if prefix.name == "pfx" and prefix.parent.is_dir():
+            try:
+                prefix.mkdir(exist_ok=True)     # never launched: set up below
+            except OSError:
+                pass
+        if not prefix.is_dir():
             return False
 
         def _worker(app_log, progress):
+            nonlocal prefix
+            from Utils.wine.prefix import ensure_prefix_ready, normalize_prefix_path
             from Utils.wine.protontricks import (
                 D3D_DEP_KEY,
                 VCREDIST_DEP_KEY,
@@ -2978,6 +3000,19 @@ class ConfigureGameView(QWidget):
             failed: list[str] = []
 
             app_log(f"{game.name}: checking prefix dependencies …")
+
+            if not (prefix / "drive_c").is_dir():
+                proton_script, env = _ensure_proton()
+                if proton_script is not None:
+                    if not ensure_prefix_ready(proton_script, env, log_fn=app_log):
+                        app_log(f"{game.name}: the Proton prefix could not be set up.")
+                        return {"installed": [], "skipped": [],
+                                "failed": deps + components}
+                    ready = normalize_prefix_path(prefix)
+                    if ready != prefix:
+                        # A new Heroic/Faugus prefix gets its drive_c inside pfx/.
+                        prefix = ready
+                        game.set_prefix_path(ready)
 
             for index, dep in enumerate(deps):
                 progress(index, dep)
