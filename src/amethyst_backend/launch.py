@@ -71,7 +71,8 @@ def entry_launch_runner(entry, params, manager, check_cancelled=lambda: None):
             if links:
                 from Utils.operations import acquire_game_operation, _lock_dir, _operation_resources
                 from Utils.processes.leases import save_launch
-                lease = acquire_game_operation(links[0][0], "launch", owner=f"headless:{launch_id}")
+                lease = acquire_game_operation(links[0][0], "launch", owner=f"headless:{launch_id}",
+                                               wait_for_registry=True)
                 lease.acquire()
                 resources = sorted({resource for game, _ in links for resource in _operation_resources(game)})
                 lease_record = _lock_dir() / f"launch-{launch_id}.json"
@@ -316,7 +317,7 @@ def launch_runner(
                 from Utils.operations import _lock_dir, acquire_game_operation
                 from Utils.processes.leases import save_launch
                 lease = acquire_game_operation(
-                    game, "launch", owner=f"headless:{launch_id}")
+                    game, "launch", owner=f"headless:{launch_id}", wait_for_registry=True)
                 lease.acquire()
                 directory = _lock_dir()
                 record = directory / f"launch-{launch_id}.json"

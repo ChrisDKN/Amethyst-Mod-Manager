@@ -156,10 +156,8 @@ def install() -> bool:
         return False
 
     def _sink(line: str) -> None:
-        # app_log is thread-safe (queues from worker threads) and a no-op until
-        # the GUI wires set_app_log, so this is safe to call from anywhere.
         try:
-            app_log(line)
+            app_log(line, defer=True)
         except Exception:
             pass
 

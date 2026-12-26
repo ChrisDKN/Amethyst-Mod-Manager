@@ -51,7 +51,7 @@ class ModListTab(QWidget):
         column.addWidget(self._footer())
         layout.addLayout(column, 1)
         self.view.selectionModel().selectionChanged.connect(
-            lambda *_: window._on_mod_selection_changed(self.view))
+            lambda *_: window._queue_mod_selection_changed(self.view))
         self.view.installEventFilter(self)
         self.view.viewport().installEventFilter(self)
         self._position = None
@@ -80,7 +80,7 @@ class ModListTab(QWidget):
 
     def reset_context(self):
         main = self.window._modlist_model
-        self.model._collapsed = set(main._collapsed)
+        self.model._set_collapsed(set(main._collapsed))
         self.model._mod_groups = deepcopy(main._mod_groups)
         self.model._index_groups()
         self.model.set_highlights()
@@ -234,7 +234,7 @@ class ModListTab(QWidget):
                 self._context = context
                 self.conflict_names.clear()
                 self.conflict_anchor = ""
-                model._collapsed = set(main.model()._collapsed)
+                model._set_collapsed(set(main.model()._collapsed))
                 model._mod_groups = deepcopy(main.model()._mod_groups)
                 model.set_highlights()
                 view.clearSelection()

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QFormLayout, QPlainTextEdit, QTableWidget, QTableWidgetItem, QHeaderView, QScrollArea,
     QGridLayout, QFrame, QToolButton, QMenu, QSizePolicy, QProgressBar,
 )
+from shiboken6 import isValid
 
 from gui_qt.runtime.safe_emit import safe_emit
 from gui_qt.appearance.theme import active_palette, _c
@@ -44,8 +45,12 @@ _VIEWS = weakref.WeakSet()
 def pause_for_shutdown():
     pending = False
     for view in list(_VIEWS):
+        if not isValid(view):
+            _VIEWS.discard(view)
+            continue
         view.prepare_shutdown()
-        pending |= view._shutdown_thread.is_alive()
+        thread = view._shutdown_thread
+        pending |= thread is not None and thread.is_alive()
     return pending
 
 
@@ -101,6 +106,7 @@ class WabbajackView(QWidget):
         self._can_install = can_install or (lambda: True)
         self._entries = []
         self._installed = []
+        self._installed_root = None
         self._entry = None
         self._info = None
         self._package = None
@@ -123,6 +129,7 @@ class WabbajackView(QWidget):
         self._workers = set()
         self._workers_lock = threading.Lock()
         self._shutting_down = False
+        self._closing = False
         self._shutdown_thread = None
         _VIEWS.add(self)
         self._control = InstallControl()
@@ -160,7 +167,8 @@ class WabbajackView(QWidget):
         self._load_gallery()
 
     def _diagnostic_log(self, message):
-        safe_emit(self._progress, "log", (message,))
+        if not self._closing:
+            safe_emit(self._progress, "log", (message,))
 
     def _diag(self, event, **fields):
         emit(self._diagnostic_log, event, **fields)
@@ -575,26 +583,30 @@ class WabbajackView(QWidget):
         self._stack.addWidget(review)
 
     def _worker(self, kind, work):
-        if self._shutting_down:
+        if self._shutting_down or self._closing:
             return
         token = self._tokens.get(kind, 0) + 1
         self._tokens[kind] = token
+        signal = self._result
         def run():
             started = time.monotonic()
-            self._diag("ui.worker.started", kind=kind, token=token)
             try:
-                result = work()
-                self._diag("ui.worker.completed", kind=kind, token=token,
-                           result_type=type(result).__name__,
-                           elapsed_seconds=round(time.monotonic() - started, 3))
-                if not self._shutting_down:
-                    safe_emit(self._result, kind, (token, result), "")
-            except Exception as exc:
-                emit_exception(self._diagnostic_log, "ui.worker.failed", exc,
-                               kind=kind, token=token,
+                self._diag("ui.worker.started", kind=kind, token=token)
+                try:
+                    result = work()
+                except Exception as exc:
+                    emit_exception(self._diagnostic_log, "ui.worker.failed", exc,
+                                   kind=kind, token=token,
+                                   elapsed_seconds=round(time.monotonic() - started, 3))
+                    result = None
+                    error = str(exc).encode("utf-8", "backslashreplace").decode("utf-8")
+                else:
+                    self._diag("ui.worker.completed", kind=kind, token=token,
+                               result_type=type(result).__name__,
                                elapsed_seconds=round(time.monotonic() - started, 3))
-                if not self._shutting_down:
-                    safe_emit(self._result, kind, (token, None), str(exc))
+                    error = ""
+                if not self._shutting_down and not self._closing and isValid(self):
+                    safe_emit(signal, kind, (token, result), error)
             finally:
                 with self._workers_lock:
                     self._workers.discard(threading.current_thread())
@@ -639,13 +651,23 @@ class WabbajackView(QWidget):
 
     def _refresh_installed(self):
         from Utils.wabbajack.store import installations
-        self._installed = installations(Path(self._game.get_profile_root()),
-                                        self._diagnostic_log) if self._game else []
+        root = Path(self._game.get_profile_root()) if self._game else None
+        if root != self._installed_root:
+            self._installed = []
+            self._installed_root = root
+        try:
+            self._installed = installations(root, self._diagnostic_log) if root is not None else []
+        except OSError as exc:
+            self._log(f"Wabbajack warning: could not read installed modlists: {exc}")
+            return False
+        return True
 
     def refresh_installed(self):
         if self._busy:
             return
-        self._refresh_installed()
+        if not self._refresh_installed():
+            self._status.setText(self.tr("Could not read installed modlists. Check the storage drive and try again."))
+            return
         self._render()
         if self._info and not any(info["directory"] == self._info["directory"]
                                   for info in self._installed):
@@ -1201,11 +1223,20 @@ class WabbajackView(QWidget):
 
     def _game_selected(self, *_):
         game = self._game
+        cache_error = None
         if game and not self._info:
             from Utils.config_paths import get_download_cache_dir_for_game
             self._directory.setText(str(new_installation_directory(Path(game.get_profile_root()))))
-            self._downloads.setText(str(get_download_cache_dir_for_game(game.name)))
+            try:
+                self._downloads.setText(str(get_download_cache_dir_for_game(game.name)))
+            except (OSError, ValueError) as exc:
+                self._downloads.clear()
+                cache_error = str(exc)
         self._invalidate()
+        if cache_error is not None:
+            self._status.setText(self.tr(
+                "Could not open the default download folder. Choose another download folder.\n{0}"
+            ).format(cache_error))
 
     def _path_row(self, parent, field, callback, placeholder):
         """One-line elided path display backed by a hidden line edit."""
@@ -1553,6 +1584,9 @@ class WabbajackView(QWidget):
             self._diag("ui.preflight.game_missing")
             self._status.setText(self.tr("Configure the required game before installing this modlist."))
             return
+        if not self._downloads.text().strip():
+            self._status.setText(self.tr("Choose a download folder before checking requirements."))
+            return
         profiles = self._selected_choices(self._profiles)
         api = self._get_api()
         request = InstallRequest(self._package, copy.copy(game), Path(self._directory.text()).expanduser(),
@@ -1822,7 +1856,7 @@ class WabbajackView(QWidget):
             self._overlay.show()
 
     def _received(self, kind, result, error):
-        if self._shutting_down:
+        if self._shutting_down or self._closing:
             return
         token, result = result
         if token != self._tokens.get(kind):
@@ -2043,6 +2077,8 @@ class WabbajackView(QWidget):
                 self._footer_hint.setText(self.tr("Review the error details, then try the operation again."))
 
     def tab_closing(self):
+        self._closing = True
+        self._worker_stop.set()
         self._stop_package_download()
         self._tokens["package"] = self._tokens.get("package", 0) + 1
         self._loading_package = False

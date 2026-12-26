@@ -12,6 +12,9 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
+from Utils.wine.diagnostics import (
+    dependency_failure, dependency_stage, report_dependency,
+)
 
 
 @dataclass(frozen=True)
@@ -54,6 +57,7 @@ def list_windows_components(log_fn=None) -> list[WindowsComponent]:
     return sorted(components, key=lambda item: item.verb)
 
 
+@report_dependency(lambda args: args["component"].verb)
 def install_windows_component(prefix_path: Path, component: WindowsComponent,
                               *, game, log_fn) -> bool:
     from Utils.wine.protontricks import (
@@ -62,6 +66,7 @@ def install_windows_component(prefix_path: Path, component: WindowsComponent,
 
     prefix_path = Path(prefix_path)
     if not (prefix_path / "drive_c").is_dir():
+        dependency_failure("prefix_unavailable")
         log_fn("The selected Wine prefix is unavailable.")
         return False
     if _install_via_winetricks(prefix_path, component.verb, log_fn,
@@ -128,10 +133,12 @@ def build_winetricks_command(prefix_path: Path, *args: str, game=None,
     log = safe_log(log_fn)
     prefix_path = Path(prefix_path)
     if not prefix_path.is_dir():
+        dependency_failure("prefix_unavailable")
         log(f"Winetricks: prefix is unavailable: {prefix_path}")
         return None, None
     try:
         if proton_script is None:
+            dependency_stage("resolve_runner")
             if game is None:
                 compat = resolve_compat_data(prefix_path)
                 steam_id = compat.name if compat.parent.name == "compatdata" else ""
@@ -139,7 +146,9 @@ def build_winetricks_command(prefix_path: Path, *args: str, game=None,
                                        steam_id=steam_id)
             proton_script, env = resolve_proton_env(game, log, allow_fallback=False)
         if proton_script is None or env is None:
+            dependency_failure("runner_unavailable")
             return None, None
+        dependency_stage("prepare_winetricks", runner=proton_script)
         env = protontricks.strip_appimage_env(env.copy())
         if env.get("_AMM_BOTTLES_PREFIX"):
             from Utils.launchers.bottles_runtime import bottles_winetricks_command
@@ -162,11 +171,16 @@ def build_winetricks_command(prefix_path: Path, *args: str, game=None,
                     "is missing; launch the game through its launcher first")
 
         if not protontricks.winetricks_installed():
+            dependency_stage("download_winetricks")
             if not protontricks.install_winetricks(log):
+                dependency_failure("download_failed")
                 return None, None
         if not protontricks.cabextract_installed():
+            dependency_stage("download_cabextract")
             if not protontricks.install_cabextract(log):
+                dependency_failure("download_failed")
                 return None, None
+        dependency_stage("prepare_winetricks")
 
         tools_dir = protontricks._get_tools_dir()
         from Utils.deployment.wine_dll import set_show_dot_files
@@ -250,5 +264,6 @@ def build_winetricks_command(prefix_path: Path, *args: str, game=None,
             log(f"Winetricks: Steam Linux Runtime: {runtime.parent}")
         return [str(protontricks._bundled_winetricks()), *args], env
     except (OSError, RuntimeError) as exc:
+        dependency_failure("prepare_winetricks_failed", exc)
         log(f"Winetricks: {exc}")
         return None, None

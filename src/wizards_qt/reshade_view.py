@@ -552,7 +552,8 @@ class ReShadeView(QWidget):
             try:
                 from Utils.wine.proton import install_d3dcompiler_47
                 ok = install_d3dcompiler_47(
-                    game, log_fn=lambda m: safe_emit(self._d3d_status_sig, str(m), ""))
+                    game, log_fn=lambda m: safe_emit(self._d3d_status_sig, str(m), ""),
+                    wizard=self)
             except Exception as exc:
                 safe_emit(self._d3d_status_sig,
                           self.tr("Install error: {0}").format(exc), err_text())

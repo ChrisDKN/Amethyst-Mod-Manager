@@ -26,7 +26,7 @@ from gui_qt.modlist.model import (
     ModListModel, COLUMNS, COL_NAME, COL_CATEGORY, COL_PRIORITY, COL_FLAGS,
     COL_CONFLICTS, COL_INSTALLED, COL_VERSION, COL_AUTHOR, COL_SIZE,
     COL_NEXUS_MOD_ID, COL_NEXUS_FILE_ID, COL_CONTENT, COL_UPDATED,
-    FlagsRole, HighlightRole,
+    EntryRole, FlagsRole, HighlightRole,
 )
 from gui_qt.modlist.delegate import ModRowDelegate, ROW_H, SEP_H
 from gui_qt.widgets import column_state
@@ -256,7 +256,9 @@ class ModListView(QTreeView):
         # Marker strip: a coloured-tick gutter beside the scrollbar showing
         # highlighted/conflicting rows (Tk parity). Shared with the plugins panel.
         from gui_qt.widgets.marker_strip import install_marker_strip
-        install_marker_strip(self, HighlightRole)
+        marker = install_marker_strip(self, HighlightRole, entry_role=EntryRole)
+        model.collapse_changed.connect(marker.invalidate_marks)
+        model.groups_changed.connect(marker.invalidate_marks)
         self._reposition_marker_strip()
         bind_theme(self, roles={"TEXT_MAIN"})
         self._on_model_layout_changed()
@@ -1329,6 +1331,9 @@ class ModListView(QTreeView):
         self._group_end_markers = markers
         self.setUniformRowHeights(not markers and ROW_H == SEP_H)
         self.doItemsLayout()
+        marker = getattr(self, "_marker_strip", None)
+        if marker is not None:
+            marker.invalidate_geometry()
         if anchor.isValid():
             bar = self.verticalScrollBar()
             bar.setValue(bar.value() + self.visualRect(anchor).top() - top)

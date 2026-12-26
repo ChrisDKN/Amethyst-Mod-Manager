@@ -371,6 +371,9 @@ class CollectionManualOverlay(QWidget):
     def set_agg(self, cur: int, tot: int, mbps: float):
         pass
 
+    def set_mod_plan(self, mods):
+        pass
+
     def dl_start(self, file_id: int, name: str, size: int):
         pass
 

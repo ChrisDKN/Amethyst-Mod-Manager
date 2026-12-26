@@ -10,21 +10,27 @@ from Utils.processes.watch import redact_text
 
 MAX_LOG_BYTES = 32 * 1024
 MAX_LOG_LINES = 40
-MAX_BREADCRUMBS = 8
+MAX_BREADCRUMBS = 40
 LOG_FILENAME = "amethyst-diagnostics.log"
 _STEAM_RUNTIME_LEVEL = re.compile(r"(?:pressure-vessel|pv|srt|steam-runtime)-[\w.-]+\[\d+\]: ([EW]): ")
+_PROCESS_DIAGNOSTIC = re.compile(
+    r"\b(?:err:|panic(?:ked)?\b|permission denied\b|segmentation fault\b|not found\b)",
+    re.IGNORECASE,
+)
 _SYSTEM_VALUE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9 ._+,()/-]{0,119}")
 _URL_PARAMETERS = re.compile(
     r"""((?:[a-z][a-z0-9+.-]*://|(?<![\w/\\])/)(?:<user>|<redacted>|[^\s"'<>?#])*[?#])"""
     r"""(?:<redacted>|[^\s"'<>])+""",
     re.IGNORECASE,
 )
-_COOKIE_HEADER = re.compile(r"(\b(?:set-)?cookie\s*:[ \t]*)[^\r\n]+", re.IGNORECASE)
+_SENSITIVE_HEADER = re.compile(
+    r"""(\b(?:(?:set-)?cookie|(?:proxy-)?authorization)["']?[ \t]*[:=][ \t]*)[^\r\n]+""", re.I,
+)
 _AUTOMATIC_URL = re.compile(r"\b(?:https?|nxm|ftp)://[^\s\"'<>]+", re.IGNORECASE)
-_AUTH_HEADER = re.compile(r"(\b(?:proxy-)?authorization\s*:[ \t]*)[^\r\n]+", re.IGNORECASE)
+_SECRET_KEY = r"(?:(?:refresh[-_]?|access[-_]?|id[-_]?)?token|(?:client[-_]?)?secret|(?:x-)?api[-_]?key|password|passwd|cookie|authorization)"
 _PRIVATE_VALUE = re.compile(
-    r"""(?i)(\b(?:refresh[-_]?token|access[-_]?token|client[-_]?secret|x-api-key|api[-_]?key|password|cookie)"""
-    r"""["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,&;]+)"""
+    rf"""(\b{_SECRET_KEY}["']?\s*[:=]\s*|--{_SECRET_KEY}[ \t]+)"""
+    r"""(?:"(?:\\.|[^"\\\r\n])*(?:"|$)|'(?:\\.|[^'\\\r\n])*(?:'|$)|[^\s,&;]+)""", re.I | re.M,
 )
 _LOCAL_LOG_DETAILS = re.compile(
     r"(?:^|:\s*)(?:[^:\n]*\b(?:cmd|command|env):|adding default launch args:|"
@@ -49,8 +55,9 @@ def classify_log_line(line: str) -> str:
 
 
 def redact_report_text(text: str) -> str:
-    text = _URL_PARAMETERS.sub(r"\1<redacted>", redact_text(text))
-    return _COOKIE_HEADER.sub(r"\1<redacted>", text)
+    text = _SENSITIVE_HEADER.sub(r"\1<redacted>", text)
+    text = _PRIVATE_VALUE.sub(r"\1<redacted>", text)
+    return _URL_PARAMETERS.sub(r"\1<redacted>", redact_text(text))
 
 
 def warning_lines(message: str):
@@ -59,13 +66,16 @@ def warning_lines(message: str):
             yield redact_report_text(line)[:512]
 
 
-def automatic_warning_lines(message: str):
+def redact_automatic_text(text: str) -> str:
+    return redact_report_text(_AUTOMATIC_URL.sub("<url>", text))
+
+
+def automatic_warning_lines(message: str, *, process_output: bool = False):
     for line in message.splitlines():
         if line.startswith("diag ") or _LOCAL_LOG_DETAILS.search(line):
             continue
-        if classify_log_line(line):
-            safe = _AUTH_HEADER.sub(r"\1<redacted>", _AUTOMATIC_URL.sub("<url>", line))
-            yield redact_report_text(_PRIVATE_VALUE.sub(r"\1<redacted>", safe))[:512]
+        if classify_log_line(line) or (process_output and _PROCESS_DIAGNOSTIC.search(line)):
+            yield redact_automatic_text(line)[:512]
 
 
 def report_system_info() -> dict[str, str]:
@@ -92,11 +102,20 @@ def report_system_info() -> dict[str, str]:
     }
 
 
-def format_report_log(lines) -> bytes:
+def format_report_log(lines, *, system_info: dict | None = None, sections=()) -> bytes:
     recent = deque(lines, maxlen=MAX_LOG_LINES)
+    if system_info is None:
+        system_info = report_system_info()
     header = "System information\n" + "".join(
-        f"{key.replace('_', ' ').capitalize()}: {value}\n" for key, value in report_system_info().items())
-    heading = (header + "\nRecent warnings and errors\n").encode("utf-8", "replace")
+        f"{key.replace('_', ' ').capitalize()}: {value}\n" for key, value in system_info.items())
+    for title, entries in sections:
+        entries = tuple(entries)
+        if entries:
+            header += f"\n{title}\n" + "\n".join(entries) + "\n"
+    header += "\nRecent warnings and errors\n"
+    if not recent and sections:
+        header += "No warning or error lines captured.\n"
+    heading = header.encode("utf-8", "replace")
     encoded = deque(line.encode("utf-8", "replace") + b"\n" for line in recent)
     size = len(heading) + sum(map(len, encoded))
     while size > MAX_LOG_BYTES and encoded:

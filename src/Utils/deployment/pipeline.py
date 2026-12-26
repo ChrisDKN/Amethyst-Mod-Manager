@@ -29,10 +29,12 @@ from Utils.deployment.missing_installation import (
 )
 from Utils.deployment.shared import RestoreIncompleteError, _FILEMAP_SNAPSHOT_NAME
 from Utils.diagnostics.crash_reports import (
-    Failure, built_in_component, mark_reporting_stage, record_reporting_warning,
+    Failure, mark_reporting_stage, record_reporting_warning,
     report_failure, reporting_workflow,
 )
-from Utils.filegraph.models import FileGraphCancelled, FileGraphRecoveryRequired
+from Utils.filegraph.models import (
+    FileGraphCancelled, FileGraphRecoveryRequired, is_filegraph_lock_contention,
+)
 from Utils.operations import OperationCancelled
 from Utils.profiles.backup import create_backup
 from Utils.wine.dll_config import (
@@ -972,7 +974,11 @@ def _run_deploy_pipeline(
         if callable(deploy_preflight):
             preflight_error = deploy_preflight()
             if preflight_error:
-                raise RuntimeError(str(preflight_error))
+                message = str(preflight_error)
+                log_fn(f"Deploy aborted: {message}")
+                if error_fn is not None:
+                    error_fn(message)
+                return False
 
         if on_pre_filemap is not None:
             on_pre_filemap()
@@ -1030,16 +1036,45 @@ def _run_deploy_pipeline(
             else LinkMode.HARDLINK
         )
         from Utils.filegraph.deploy import begin as begin_filegraph_deployment
+        from Utils.filegraph.deploy import missing_source
         from Utils.filegraph.models import FileGraphStale
         mark_reporting_stage("plan_deployment")
         if progress_fn is not None:
             progress_fn(0, 0, "Building the deployment plan…")
 
+        refreshed_missing_sources = False
+
         def begin_validated_deployment():
+            nonlocal filegraph_generation, refreshed_missing_sources
+            # The catalog can only be refreshed before reserving the deployment journal.
+            while True:
+                plan = filegraph_profile.build_deployment_plan(filegraph_generation)
+                if progress_fn is not None:
+                    progress_fn(0, 0, "Checking deployment sources…")
+                missing = missing_source(plan, root_folder_enabled=root_folder_enabled)
+                if missing is None:
+                    break
+                if refreshed_missing_sources:
+                    raise RuntimeError(
+                        f"Deployment source is still missing after refreshing the modlist: {missing}")
+                refreshed_missing_sources = True
+                staging = game.get_effective_mod_staging_path()
+                if not staging.is_dir():
+                    raise RuntimeError(f"Mod staging folder is unavailable: {staging}")
+                log_fn(f"Deployment source missing: {missing}. "
+                       "Refreshing the modlist and rebuilding the deployment plan.")
+                if progress_fn is not None:
+                    progress_fn(0, 0, "Refreshing modlist after external file changes…")
+                from Utils.mods.modlist import sync_modlist_with_mods_folder
+                sync_modlist_with_mods_folder(profile_dir / "modlist.txt", staging)
+                filegraph_library.refresh(profile_dir)
+                filegraph_profile.ensure_reconciled(
+                    operation_hint={"kind": "deployment"})
+                filegraph_generation = filegraph_profile.snapshot().generation
             validate_plan = getattr(game, "validate_deployment_plan", None)
             if callable(validate_plan):
                 validate_plan(
-                    filegraph_profile.build_deployment_plan(filegraph_generation),
+                    plan,
                     root_folder_enabled=root_folder_enabled,
                 )
             return begin_filegraph_deployment(
@@ -1366,7 +1401,9 @@ def _run_deploy_pipeline(
                    if _filegraph_deployment_started or isinstance(
                        e, (RestoreIncompleteError, FileGraphRecoveryRequired))
                    else Failure.DEPLOY)
+        busy = is_filegraph_lock_contention(e)
         reason = ""
+        report_error = e
         if _filegraph_deployment_started:
             try:
                 from Utils.filegraph.deploy import finish as finish_filegraph_deployment
@@ -1374,13 +1411,19 @@ def _run_deploy_pipeline(
             except Exception as journal_error:
                 log_fn(f"Deployment recovery journal warning: {journal_error}")
                 reason = "journal_update_failed"
+                if busy:
+                    report_error = journal_error
             _filegraph_deployment_started = False
-        timeline.mark("deployment failed")
-        log_fn(f"Deploy FAILED after {time.perf_counter() - _t_start:.1f}s: "
-               f"{e}\n{traceback.format_exc()}")
+        if busy:
+            timeline.mark("deployment blocked by mod library lock")
+            log_fn(f"Deploy warning: {e}")
+        else:
+            timeline.mark("deployment failed")
+            log_fn(f"Deploy FAILED after {time.perf_counter() - _t_start:.1f}s: "
+                   f"{e}\n{traceback.format_exc()}")
         if reason or not isinstance(e, (OperationCancelled, FileGraphCancelled, InterruptedError)):
-            report_failure(failure, component=built_in_component(game, "Games"),
-                           reason=reason, error=e)
+            report_failure(failure, game=game,
+                           reason=reason, error=report_error)
         if error_fn is not None:
             error_fn(str(e))
         return False
@@ -1417,19 +1460,19 @@ def run_deploy_pipeline(
     mark_reporting_stage("acquire_operation_lock")
     try:
         lease = acquire_game_operation(
-            game, "deploy", owner=operation_owner or "deploy")
+            game, "deploy", owner=operation_owner or "deploy", wait_for_registry=True)
         lease.acquire()
     except OperationBusy as exc:
         if raise_busy:
             raise
-        log_fn(f"Deploy aborted: {exc}")
+        log_fn(f"Deploy failed: {exc}")
         if error_fn is not None:
             error_fn(str(exc))
         return False
     except OSError as exc:
         message = f"Deploy aborted: could not acquire the operation lock: {exc}"
         record_reporting_warning(message)
-        report_failure(Failure.DEPLOY, component=built_in_component(game, "Games"),
+        report_failure(Failure.DEPLOY, game=game,
                        reason="operation_lock", workflow="deploy", stage="acquire_operation_lock", error=exc)
         if raise_busy:
             raise
@@ -1449,7 +1492,7 @@ def run_deploy_pipeline(
             selected.load_paths(read_only=True, prefix_fallback=False)
         except OSError as exc:
             record_reporting_warning("Deploy profile path load failed", exc)
-            report_failure(Failure.DEPLOY, component=built_in_component(game, "Games"),
+            report_failure(Failure.DEPLOY, game=game,
                            reason="profile_paths", workflow="deploy", stage="load_profile_paths", error=exc)
             raise
         try:
@@ -1539,10 +1582,13 @@ def _run_restore_pipeline(
         ok = True
     except Exception as exc:
         failure = exc
-        log_fn(
-            f"Restore FAILED after {time.perf_counter() - started:.1f}s: "
-            f"{exc}\n{traceback.format_exc()}"
-        )
+        if is_filegraph_lock_contention(exc):
+            log_fn(f"Restore warning: {exc}")
+        else:
+            log_fn(
+                f"Restore FAILED after {time.perf_counter() - started:.1f}s: "
+                f"{exc}\n{traceback.format_exc()}"
+            )
     finally:
         try:
             game.set_active_profile_dir(
@@ -1550,13 +1596,13 @@ def _run_restore_pipeline(
             game.load_paths(**(path_load_options or {}))
         except Exception as exc:
             log_fn(f"Restore profile reset warning: {exc}")
-            if failure is None:
+            if failure is None or is_filegraph_lock_contention(failure):
                 mark_reporting_stage("reset_active_profile")
                 failure = exc
             ok = False
 
     if failure is not None and not isinstance(failure, (OperationCancelled, FileGraphCancelled, InterruptedError)):
-        report_failure(Failure.RESTORE, component=built_in_component(game, "Games"), error=failure)
+        report_failure(Failure.RESTORE, game=game, error=failure)
 
     if ok:
         log_fn(
@@ -1594,17 +1640,17 @@ def run_restore_pipeline(
             _apply_recorded_restore_paths(game, missing_paths=missing_paths)
         mark_reporting_stage("acquire_operation_lock")
         lease = acquire_game_operation(
-            game, "restore", owner=operation_owner or "restore")
+            game, "restore", owner=operation_owner or "restore", wait_for_registry=True)
         lease.acquire()
     except OperationBusy as exc:
         if raise_busy:
             raise
-        log_fn(f"Restore aborted: {exc}")
+        log_fn(f"Restore failed: {exc}")
         return False
     except OSError as exc:
         message = f"Restore aborted: could not acquire the operation lock: {exc}"
         record_reporting_warning(message)
-        report_failure(Failure.RESTORE, component=built_in_component(game, "Games"),
+        report_failure(Failure.RESTORE, game=game,
                        reason="operation_lock", workflow="restore", stage="acquire_operation_lock", error=exc)
         if raise_busy:
             raise
@@ -1612,7 +1658,7 @@ def run_restore_pipeline(
         return False
     except RestoreIncompleteError as exc:
         record_reporting_warning("Restore recovery preparation failed", exc)
-        report_failure(Failure.RESTORE, component=built_in_component(game, "Games"),
+        report_failure(Failure.RESTORE, game=game,
                        reason="recovery_preparation", workflow="restore", stage="prepare_restore_profile", error=exc)
         log_fn(f"Restore aborted: {exc}")
         return False

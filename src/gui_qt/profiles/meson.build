@@ -4,6 +4,7 @@ py.install_sources(
   'copy.py',
   'export.py',
   'groups.py',
+  'modlist_export.py',
   'new_bar.py',
   'settings.py',
   subdir: 'gui_qt/profiles',

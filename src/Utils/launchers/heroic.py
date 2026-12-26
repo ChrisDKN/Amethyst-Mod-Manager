@@ -338,7 +338,8 @@ def find_heroic_game(app_names: list[str]) -> Path | None:
 
 
 def find_heroic_game_info_by_app_names(
-        app_names: list[str], *, accept_install=None) -> "tuple[Path, Path | None, str] | None":
+        app_names: list[str], *, accept_install=None, resolve_epic_path=None,
+) -> "tuple[Path, Path | None, str] | None":
     """Resolve (install_path, prefix|None, app_name) from declared app names.
 
     Same result shape as find_heroic_game_info_by_exe.  Used when a handler
@@ -359,7 +360,11 @@ def find_heroic_game_info_by_app_names(
             if not install_path_raw:
                 continue
             install_path = Path(install_path_raw)
-            if not install_path.is_dir() or (accept_install is not None and not accept_install(install_path)):
+            if not install_path.is_dir():
+                continue
+            if resolve_epic_path is not None:
+                install_path = resolve_epic_path(install_path)
+            if install_path is None or (accept_install is not None and not accept_install(install_path)):
                 continue
             prefix_path = _find_heroic_prefix_for_app(heroic_root, app_name)
             return (install_path, prefix_path, app_name)

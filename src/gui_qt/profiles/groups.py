@@ -611,8 +611,8 @@ class ProfileGroupsView(QWidget):
             return self._window
         return w
 
-    def set_current_profile(self, name: str):
-        if name != self._current_profile:
+    def set_current_profile(self, name: str, *, refresh: bool = False):
+        if refresh or name != self._current_profile:
             self._current_profile = name
             self._populate()
 

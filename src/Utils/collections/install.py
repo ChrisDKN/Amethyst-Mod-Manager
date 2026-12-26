@@ -49,6 +49,7 @@ from Utils.downloads.resources import InstallResources
 from Utils.downloads.scheduler import order_by_size, run_pipelined, take_admitted
 from Utils.downloads.speed import RollingDownloadSpeed
 from Utils.archives.budget import ExtractionMemoryBudget, probe_archive
+from Utils.filegraph.models import is_filegraph_lock_contention
 from Utils.fs.clone import clone_tree_hardlinked
 from Utils.mods.install import (
     install_collection_archive, FOMOD_DEFERRED, BAIN_DEFERRED,
@@ -503,10 +504,11 @@ def run_collection_install(
     log = reporting_log(cb.on_log)
     from Utils.collections.options import CollectionInstallReport, BUNDLE_PENDING
     report = CollectionInstallReport(failed_stages=list(preinstall_failures or []))
-    failure_stages = ["preinstall"] if preinstall_failures else []
+    reportable_stages = ["preinstall"] if preinstall_failures else []
 
-    def record_failure(stage, message):
-        failure_stages.append(stage)
+    def record_failure(stage, message, *, error=None):
+        if not is_filegraph_lock_contention(error):
+            reportable_stages.append(stage)
         report.failed_stages.append(message)
         record_reporting_warning(f"Collection {stage} failed: {message}")
 
@@ -603,7 +605,7 @@ def run_collection_install(
     total += len(provider_order)
     report.failed_stages.extend(provider_failures)
     if provider_failures:
-        failure_stages.append("provider_mods")
+        reportable_stages.append("provider_mods")
     for _position, name in preinstalled_order or []:
         _track_collection_mod(name)
 
@@ -2076,11 +2078,13 @@ def run_collection_install(
             log(f"Collection install: error processing bundled assets: {exc}")
 
     # Existing-profile reconciliation runs after bundled content is staged.
+    mark_reporting_stage("write_modlist")
     if overwrite_existing is None and update_context is None and not _col_pause.is_set():
         _write_new_profile_modlist(profile_dir, modlist_path, install_order, log)
     elif _is_append_run and update_context is None and not _col_pause.is_set():
         install_order.sort(key=lambda x: x[0])
-        _append_reconcile_modlist(modlist_path, install_order, _append_pre_existing, log)
+        _append_reconcile_modlist(modlist_path, install_order, _append_pre_existing, log,
+                                  staging_path=staging_path)
 
     # Step 3b: bundled folders + binary patches + INI tweaks (before LOOT).
     _amethyst_state = None
@@ -2108,7 +2112,7 @@ def run_collection_install(
             report.failed_stages.append(f"Collection setup: {exc}")
             log(f"Collection install: Step 3b failed: {exc}")
         if len(report.failed_stages) > failed_before_setup:
-            failure_stages.append("collection_setup")
+            reportable_stages.append("collection_setup")
     if _shared_collection_archive_root is not None:
         try:
             import shutil as _shared_archive_shutil
@@ -2176,7 +2180,7 @@ def run_collection_install(
             _rescan_staged_subset(
                 _catalog_folders, "installed/bundled mod folder(s)")
         except Exception as exc:
-            record_failure("filegraph_catalog", f"Filegraph catalog: {exc}")
+            record_failure("filegraph_catalog", f"Filegraph catalog: {exc}", error=exc)
             log(f"Collection install: could not update the Filegraph catalog ({exc}) "
                 "- run Refresh if bundled content does not deploy")
 
@@ -2191,7 +2195,7 @@ def run_collection_install(
             _library.open_profile(profile_dir).reconcile(
                 operation_hint={"kind": "collection_install"})
         except Exception as exc:
-            record_failure("filegraph_reconcile", f"Filegraph reconciliation: {exc}")
+            record_failure("filegraph_reconcile", f"Filegraph reconciliation: {exc}", error=exc)
             log(f"Collection install: Filegraph reconcile before LOOT failed: {exc}")
 
     # Step 4: write plugins.txt / loadorder.txt from collection.json (or the
@@ -2210,7 +2214,7 @@ def run_collection_install(
             preserve_existing=bool((update_context or {}).get("preserve_plugins")),
             baseline=(update_context or {}).get("plugin_baseline"))
         if len(report.failed_stages) > failed_before_plugins:
-            failure_stages.append("plugin_setup")
+            reportable_stages.append("plugin_setup")
         # Also covers manifests with no plugins array: a collection install
         # must not leave a freshly-created/cloned profile with a stale native
         # block simply because there was no authored plugin order to write.
@@ -2286,6 +2290,7 @@ def run_collection_install(
     if (_amethyst_state and modlist_path.is_file() and not _col_pause.is_set()
             and overwrite_existing is None and update_context is None
             and not _is_append_run):
+        mark_reporting_stage("restore_profile_snapshot")
         try:
             _am_stats = _apply_amethyst_profile_state(
                 profile_dir, modlist_path, _amethyst_state, log,
@@ -2313,8 +2318,11 @@ def run_collection_install(
     except Exception:
         pass
 
+    collection_diagnostics_fields = {}
     if not _col_cancel.is_set() and not _col_pause.is_set():
         mark_reporting_stage("verify_required_files")
+        missing_file_ids = set()
+        required_file_folders = {}
         if update_context is not None and ownership is not None:
             update_context["retire"] = _retirement_candidates(
                 ownership.members.values(), install_order, _bundled_folders,
@@ -2336,8 +2344,12 @@ def run_collection_install(
             if folder and (Path(staging_path) / folder).is_dir():
                 if not getattr(mod, "optional", False):
                     report.required_folders.append(folder)
+                    if type(fid) is int and fid > 0:
+                        required_file_folders[fid] = folder
             elif not getattr(mod, "optional", False):
                 report.missing_required.append(name)
+                if type(fid) is int and fid > 0:
+                    missing_file_ids.add(fid)
                 log(f"Collection install warning: required mod missing: {name} "
                     f"({outcome.get('status', 'unknown')}: {outcome.get('detail', '')})")
         report.required_folders.extend(_bundled_folders)
@@ -2357,9 +2369,20 @@ def run_collection_install(
             retiring = {name.casefold() for name in update_context.get("retire", ())}
             if any(name.casefold() in retiring for name in report.required_folders):
                 record_failure("verify_revision", "New revision still depends on an old mod queued for removal")
+        mark_reporting_stage("verify_modlist")
         listed = {entry.name for entry in read_modlist(modlist_path) if not entry.is_separator}
-        if any(folder not in listed for folder in report.required_folders):
+        missing_rows = set(report.required_folders).difference(listed)
+        if missing_rows:
             record_failure("verify_modlist", "Required mods are missing from the profile modlist")
+            missing_file_ids.update(fid for fid, folder in required_file_folders.items()
+                                    if folder in missing_rows)
+        listed_folded = {folder.casefold() for folder in listed} if missing_rows else set()
+        collection_diagnostics_fields = {
+            "selected_mods": len(mods), "required_folders": len(report.required_folders),
+            "missing_files": len(report.missing_required), "missing_modlist_rows": len(missing_rows),
+            "case_mismatches": sum(folder.casefold() in listed_folded for folder in missing_rows),
+            "missing_nexus_file_ids": ",".join(map(str, sorted(missing_file_ids)[:12])),
+        }
         report.verified = True
         if report.has_failures:
             _set_status("Required installation work failed - see the log.")
@@ -2396,12 +2419,21 @@ def run_collection_install(
                   else "complete" if report.ready else "incomplete")
         ownership.finish(status, report=report.to_dict())
 
-    if report.verified and report.has_failures and not _col_stop.is_set():
+    if report.verified and (report.missing_required or reportable_stages) and not _col_stop.is_set():
+        from Utils.collections.installed import collection_diagnostics
         missing = bool(report.missing_required)
+        mode = "append" if _is_append_run else "install"
+        if update_context is not None:
+            mode = "update"
+        context = collection_diagnostics(
+            game, ownership.record, mode=mode,
+            local=bool(local_bundle_zip or collection_schema.get("r2Import")))
+        context.update(collection_diagnostics_fields)
         report_failure(Failure.COLLECTION_INSTALL, component=built_in_component(game, "Games"),
                        reason="required_files_missing" if missing else "finalization_failed",
                        workflow="collection_install",
-                       stage="verify_required_files" if missing else next(iter(failure_stages), ""))
+                       stage="verify_required_files" if missing else reportable_stages[0],
+                       collection=context)
 
     # Terminal handling
     if _col_cancel.is_set():
@@ -4113,17 +4145,21 @@ def _run_step3b(game, api, profile_dir, staging_path, collection_schema,
 # ---------------------------------------------------------------------------
 # Append reconcile.
 # ---------------------------------------------------------------------------
-def _append_reconcile_modlist(modlist_path, install_order, pre_existing, log):
+def _append_reconcile_modlist(modlist_path, install_order, pre_existing, log, *, staging_path):
     """Place new mods first and restore every existing row's order and state."""
     from Utils.mods.modlist import modlist_lock
     with modlist_lock(modlist_path):
         existing = read_modlist(modlist_path)
         current = {e.name: e for e in existing}
-        original_names = {e.name for e in pre_existing}
+        original = {e.name: e for e in pre_existing}
+        original_names = set(original)
         ordered_new = []
         placed = set()
         for _, folder in sorted(install_order, key=lambda item: item[0]):
             key = folder
+            if key not in current and (Path(staging_path) / folder).is_dir():
+                current[key] = original.get(key) or ModEntry(
+                    name=folder, enabled=True, locked=False)
             if key not in original_names and key not in placed and key in current:
                 ordered_new.append(current[key])
                 placed.add(key)

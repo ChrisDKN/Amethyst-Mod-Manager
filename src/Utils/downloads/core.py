@@ -386,7 +386,8 @@ def filter_entries(entries: list[DownloadEntry], installed: InstalledIndex, *,
                    filetypes: frozenset | None = None,
                    filetypes_exclude: frozenset | None = None,
                    search: str = "", hidden_paths: frozenset | None = None,
-                   show_hidden: bool = False) -> list[DownloadEntry]:
+                   show_hidden: bool = False,
+                   keep_cache_header: bool = False) -> list[DownloadEntry]:
     """Apply archive visibility plus the ext/location/status/search filters.
     Status filters are tri-state (0 off, 1 include, 2 exclude)."""
     locations = locations or frozenset()
@@ -447,7 +448,8 @@ def filter_entries(entries: list[DownloadEntry], installed: InstalledIndex, *,
                 if _matches(entries[j]):
                     matched.append(entries[j])
                 j += 1
-            if matched or not user_filter_active:
+            if (matched or not user_filter_active
+                    or (keep_cache_header and entry.section_name == "Mod Manager Cache")):
                 result.append(entry)
                 result.extend(matched)
             i = j

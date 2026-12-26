@@ -477,7 +477,7 @@ class ESMFixesView(WizardViewBase):
         import subprocess
         from Utils.bethesda.esm_fixes import register_output
         from Utils.bethesda.ttw import (
-            fnv_required_esms, missing_vanilla_esms, restore_to_vanilla,
+            fnv_required_esms, missing_vanilla_esms, mpi_startup_error, restore_to_vanilla,
         )
         game = self._game
         exe = self._exe
@@ -491,6 +491,15 @@ class ESMFixesView(WizardViewBase):
         def _rlog(m):
             self._log(f"ESM Fixes Wizard: {m}")
             safe_emit(self._run_log_sig, str(m))
+
+        error = mpi_startup_error(exe)
+        if error is not None:
+            _rlog(f"MPI installer startup failed: {error}")
+            safe_emit(self._run_status_sig2, self.tr(
+                "The MPI installer could not start. Check the log below. If it reports "
+                "a missing GLIBC version, install a compatible MPI installer build and retry."), RED)
+            safe_emit(self._run_done_sig)
+            return
 
         safe_emit(self._run_status_sig2,
                   self.tr("Restoring game to vanilla…"), "")
@@ -555,7 +564,8 @@ class ESMFixesView(WizardViewBase):
             r"\b(Building ready BSA|Extracting|Patching|Cleaning up)[^\r\n]*")
 
         from time import monotonic
-        from Utils.processes.report import wizard_failure
+        from Utils.processes.report import capture_wizard_output, wizard_failure
+        output = capture_wizard_output(self)
         started = None
         try:
             from Utils.mods.links import require_local_destination
@@ -567,7 +577,7 @@ class ESMFixesView(WizardViewBase):
                 stderr=subprocess.STDOUT, text=True, bufsize=1)
         except Exception as exc:
             if started is not None:
-                wizard_failure(self, "native", error=exc)
+                wizard_failure(self, "native", error=exc, game=game)
             safe_emit(self._run_status_sig2,
                       self.tr("Launch error: {0}").format(exc), RED)
             self._log(f"ESM Fixes Wizard: launch error: {exc}")
@@ -581,6 +591,8 @@ class ESMFixesView(WizardViewBase):
                     continue
                 self._log(f"ESM Fixes: {line}")
                 safe_emit(self._run_log_sig, line)
+                if output is not None:
+                    output.add(line)
                 m = activity_re.search(line)
                 if m:
                     safe_emit(self._run_status_sig2, m.group(0).strip() + "…",
@@ -589,7 +601,7 @@ class ESMFixesView(WizardViewBase):
             self._log(f"ESM Fixes Wizard: error reading installer output: {exc}")
 
         rc = proc.wait()
-        wizard_failure(self, "native", started=started, status=rc)
+        wizard_failure(self, "native", started=started, status=rc, game=game, output=output)
         if rc != 0:
             safe_emit(self._run_status_sig2,
                       self.tr("Installer exited with error (code {0}). See the "

@@ -904,6 +904,10 @@ class _CallbackServer:
         self._event.wait(timeout)
         return self._code, self._state
 
+    @property
+    def awaiting_callback(self) -> bool:
+        return self._server is not None and not self._event.is_set()
+
     def inject_code(self, code: str, state: str) -> None:
         """Inject a manually-pasted auth code (e.g. from Nexus 'Having issues?' page)."""
         self._code = code
@@ -1026,6 +1030,12 @@ class NexusOAuthClient:
     @property
     def is_running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
+
+    @property
+    def awaiting_callback(self) -> bool:
+        server = self._srv
+        return (self.is_running and not self._cancelled
+                and server is not None and server.awaiting_callback)
 
     # -- internals ----------------------------------------------------------
 

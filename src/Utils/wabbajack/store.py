@@ -1047,9 +1047,9 @@ class Store:
 
 def installation_info(directory: Path, log=None):
     path = directory / "state.sqlite"
-    if not path.is_file() or path.is_symlink():
-        return None
     try:
+        if not path.is_file() or path.is_symlink():
+            return None
         with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as db:
             result = {key: json.loads(value) for key, value in db.execute("SELECT key,value FROM metadata")}
             try:
@@ -1062,7 +1062,7 @@ def installation_info(directory: Path, log=None):
              status=result.get("status"), version=result.get("version"),
              outputs=outputs)
         return result
-    except (sqlite3.Error, ValueError) as exc:
+    except (OSError, sqlite3.Error, ValueError) as exc:
         emit_exception(log, "installation.state.failed", exc,
                        directory=directory)
         return None

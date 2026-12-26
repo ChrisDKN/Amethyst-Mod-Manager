@@ -21,7 +21,7 @@ from enum import Enum, auto
 from pathlib import Path
 
 from Utils.app_log import safe_log as _safe_log
-from Utils.atomic_write import atomic_writer, write_atomic_text
+from Utils.atomic_write import atomic_writer, rename_new, write_atomic_text
 from Utils.environment.paths import has_path_traversal as _has_traversal
 from Utils.filegraph.link_changes import link as _tracked_link
 
@@ -563,6 +563,7 @@ def _restore_backup_dir(
     check_traversal: bool = True,
     swallow_errors: bool = False,
     resolve_dir_case: bool = False,
+    overwrite_existing: bool = True,
 ) -> int:
     """Move every file under *backup_dir* back into *target_root* (preserving
     relative path), then remove *backup_dir* after complete success.
@@ -594,6 +595,9 @@ def _restore_backup_dir(
         Match existing destination directory names case-insensitively.  Root
         deployment uses this on case-sensitive filesystems because deploy
         merges into the game's existing directory casing.
+
+    overwrite_existing - Replace occupied destinations. When false, an
+        occupied destination supersedes its backup.
 
     Returns the number of files restored.
     """
@@ -643,10 +647,13 @@ def _restore_backup_dir(
             if missing_installation is not None and missing_installation.contains(orig):
                 missing_installation.archive(bak_src)
                 continue
-            _move_crash_safe(bak_src, orig)
+            _move_crash_safe(bak_src, orig, overwrite_existing=overwrite_existing)
             restored += 1
             _log(f"  Restored {rel} from {tag}")
         except OSError as exc:
+            if not overwrite_existing and exc.errno == errno.EEXIST:
+                _log(f"  Kept {rel}; it supersedes the backup in {tag}")
+                continue
             if not swallow_errors:
                 raise
             _log(f"  WARN: could not restore {orig}: {exc}")
@@ -1131,7 +1138,9 @@ _MOVE_TMP_SUFFIX = ".mm_tmp"
 _TRASH_INFIX = ".mm_trash-"
 
 
-def _move_crash_safe(src: "Path | str", dst: "Path | str") -> None:
+def _move_crash_safe(
+    src: "Path | str", dst: "Path | str", *, overwrite_existing: bool = True,
+) -> None:
     """Move a file or directory, surviving interruption across devices.
 
     Same-device moves are a single atomic rename. Cross-device (EXDEV), the
@@ -1141,23 +1150,32 @@ def _move_crash_safe(src: "Path | str", dst: "Path | str") -> None:
     """
     src_str, dst_str = str(src), str(dst)
     os.makedirs(os.path.dirname(dst_str), exist_ok=True)
+    rename = os.replace if overwrite_existing else rename_new
     try:
-        os.rename(src_str, dst_str)
+        rename(src_str, dst_str)
         return
     except OSError as exc:
         if exc.errno != errno.EXDEV:
             raise
+    if not overwrite_existing and os.path.lexists(dst_str):
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), dst_str)
     tmp = dst_str + _MOVE_TMP_SUFFIX
     _rm_any(tmp)
     src_st = os.lstat(src_str)
     import stat as _stat_m
-    if _stat_m.S_ISDIR(src_st.st_mode):
+    is_dir = _stat_m.S_ISDIR(src_st.st_mode)
+    if is_dir:
         shutil.copytree(src_str, tmp, symlinks=True)
-        os.rename(tmp, dst_str)
-        shutil.rmtree(src_str)
     else:
         shutil.copy2(src_str, tmp, follow_symlinks=False)
-        os.replace(tmp, dst_str)
+    try:
+        rename(tmp, dst_str)
+    except FileExistsError:
+        _rm_any(tmp)
+        raise
+    if is_dir:
+        shutil.rmtree(src_str)
+    else:
         os.unlink(src_str)
 
 

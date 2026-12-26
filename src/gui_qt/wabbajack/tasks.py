@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QFormLayout, QLabel,
     QLineEdit, QPushButton, QSpinBox, QFrame, QSizePolicy,
 )
+from shiboken6 import isValid
 
 from gui_qt.runtime.safe_emit import safe_emit
 from gui_qt.appearance.theme import active_palette, _c
@@ -105,8 +106,9 @@ class SetupOptions(QWidget):
         return label
 
     def stop_tool(self):
-        if self._mpi_installer is not None:
-            self._mpi_installer.stop()
+        installer = self._mpi_installer
+        if installer is not None and isValid(installer):
+            installer.stop()
 
     def configure(self, package, options=None, *, game=None):
         self.stop_tool()
@@ -123,6 +125,7 @@ class SetupOptions(QWidget):
         self._sections = []
         self._section_grid = None
         self._section_layout_key = None
+        self._mpi_installer = None
         while self._layout.count():
             item = self._layout.takeAt(0)
             if item.widget():
