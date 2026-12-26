@@ -314,7 +314,8 @@ struct CatalogPathIdentity {
     database: FileIdentity,
 }
 
-const PROJECTION_CACHE_FORMAT: u32 = 2;
+// Format 3 drops caches that could hold another mod's files after a rename.
+const PROJECTION_CACHE_FORMAT: u32 = 3;
 const PROJECTION_CACHE_NAME: &str = "filegraph.cache";
 
 type ProjectionSelection = Arc<Vec<(String, String)>>;
@@ -323,7 +324,6 @@ type RawFileCache = (u64, ProjectionSelection, CatalogRows<RawCatalogFile>);
 type SharedStringTable = (Vec<Arc<str>>, HashMap<Arc<str>, u32>);
 
 struct LoadedProjectionCache {
-    needs_upgrade: bool,
     generation: u64,
     selection: ProjectionSelection,
     candidates: CatalogRows<Candidate>,
@@ -632,7 +632,6 @@ fn decode_projection_cache(cache: ProjectionCacheRead) -> Result<LoadedProjectio
         });
     }
     Ok(LoadedProjectionCache {
-        needs_upgrade: cache.format != PROJECTION_CACHE_FORMAT,
         generation: cache.generation,
         selection: Arc::new(cache.selection),
         candidates: CatalogRows::from_rows(candidates, |candidate| candidate.mod_key.clone()),
@@ -652,7 +651,7 @@ fn read_projection_cache(
     };
     let started = Instant::now();
     let cache: ProjectionCacheRead = rmp_serde::from_read(BufReader::new(file))?;
-    if (cache.format != 1 && cache.format != PROJECTION_CACHE_FORMAT)
+    if cache.format != PROJECTION_CACHE_FORMAT
         || cache.schema_version != SCHEMA_VERSION
         || cache.database != database
     {
@@ -866,8 +865,7 @@ impl LibraryCore {
                 Some((cache.generation, cache.selection.clone(), cache.candidates));
             *self.raw_file_cache.write() =
                 Some((cache.generation, cache.selection.clone(), cache.raw_files));
-            *self.projection_cache_saved.lock() =
-                (!cache.needs_upgrade).then_some((cache.generation, cache.selection));
+            *self.projection_cache_saved.lock() = Some((cache.generation, cache.selection));
         } else {
             *self.candidate_cache.write() = None;
             *self.raw_file_cache.write() = None;
@@ -947,8 +945,7 @@ impl LibraryCore {
         };
         let (candidate_cache, raw_file_cache, projection_cache_saved) = match projection {
             Some(cache) => {
-                let saved =
-                    (!cache.needs_upgrade).then(|| (cache.generation, cache.selection.clone()));
+                let saved = Some((cache.generation, cache.selection.clone()));
                 (
                     Some((cache.generation, cache.selection.clone(), cache.candidates)),
                     Some((cache.generation, cache.selection, cache.raw_files)),
@@ -2132,6 +2129,11 @@ impl LibraryCore {
         let generation = if changed {
             let generation = read_u64_meta(&transaction, "inventory_generation")?.saturating_add(1);
             write_u64_meta(&transaction, "inventory_generation", generation)?;
+            // The new name may still have another mod's files cached under it.
+            transaction.execute(
+                "UPDATE mods SET manifest_generation=?1 WHERE name_key=?2",
+                params![generation as i64, new_key],
+            )?;
             Some(generation)
         } else {
             None
@@ -2447,18 +2449,29 @@ impl LibraryCore {
         Ok(files)
     }
 
+    /// Save a reconciled graph. Returns false, saving nothing, when the catalog
+    /// changed after the graph's rows were read.
     pub fn persist_profile_delta(
         &self,
         intent: &ProfileIntent,
         previous: &GraphSnapshot,
         update: &GraphUpdate,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let snapshot = &update.snapshot;
         let mut keeper = self.keeper.lock();
         let connection = keeper
             .as_mut()
             .ok_or_else(|| FileGraphError::Busy("catalog writer is unavailable".to_owned()))?;
-        let transaction = connection.transaction()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current_generation = read_u64_meta(&transaction, "inventory_generation")?;
+        if current_generation != snapshot.inventory_generation {
+            self.inventory_generation
+                .store(current_generation, Ordering::Release);
+            *self.candidate_cache.write() = None;
+            *self.raw_file_cache.write() = None;
+            *self.projection_cache_saved.lock() = None;
+            return Ok(false);
+        }
         transaction.execute(
             "INSERT INTO profiles(profile_id, intent_hash, intent_payload, rules_hash, generation, inventory_generation, ready) \
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, 1) \
@@ -2726,9 +2739,11 @@ impl LibraryCore {
             }
         }
         transaction.commit()?;
-        Ok(())
+        Ok(true)
     }
 }
+
+const RECONCILE_ATTEMPTS: usize = 4;
 
 pub struct ProfileCore {
     pub library: Arc<LibraryCore>,
@@ -2837,6 +2852,22 @@ impl ProfileCore {
         intent: ProfileIntent,
         cancelled: &AtomicBool,
     ) -> Result<ResolutionDelta> {
+        for _ in 0..RECONCILE_ATTEMPTS {
+            if let Some(delta) = self.try_reconcile(&intent, cancelled)? {
+                return Ok(delta);
+            }
+        }
+        Err(FileGraphError::Busy(
+            "mods kept changing while conflicts were being resolved".to_owned(),
+        ))
+    }
+
+    /// Reconcile once; None when a mod changed before the result was saved.
+    fn try_reconcile(
+        &self,
+        intent: &ProfileIntent,
+        cancelled: &AtomicBool,
+    ) -> Result<Option<ResolutionDelta>> {
         if intent.profile_id != self.profile_id {
             return Err(FileGraphError::Invalid(format!(
                 "intent profile_id {:?} does not match session {:?}",
@@ -2856,19 +2887,19 @@ impl ProfileCore {
                 && state
                     .intent
                     .as_ref()
-                    .is_some_and(|current| Self::same_resolution_inputs(current, &intent))
+                    .is_some_and(|current| Self::same_resolution_inputs(current, intent))
             {
-                return Ok(ResolutionDelta {
+                return Ok(Some(ResolutionDelta {
                     base_generation: state.snapshot.generation,
                     generation: state.snapshot.generation,
                     inventory_generation,
                     ..ResolutionDelta::default()
-                });
+                }));
             }
         }
-        let candidates = self.library.load_candidates(&intent)?;
+        let candidates = self.library.load_candidates(intent)?;
         let candidates_elapsed = reconcile_started.elapsed();
-        let raw_files = self.library.load_raw_files(&intent)?;
+        let raw_files = self.library.load_raw_files(intent)?;
         let raw_elapsed = reconcile_started.elapsed();
         let (previous, previous_intent) = {
             let state = self.state.read();
@@ -2881,7 +2912,7 @@ impl ProfileCore {
             previous_intent.as_ref(),
             candidates,
             raw_files,
-            &intent,
+            intent,
             inventory_generation,
             generation,
         );
@@ -2891,14 +2922,18 @@ impl ProfileCore {
             return Err(FileGraphError::Invalid("operation cancelled".to_owned()));
         }
         let persist_started = Instant::now();
-        self.library
-            .persist_profile_delta(&intent, &previous, &update)?;
+        if !self
+            .library
+            .persist_profile_delta(intent, &previous, &update)?
+        {
+            return Ok(None);
+        }
         let persist_elapsed = persist_started.elapsed();
         update.delta.sqlite_commit_ns = persist_elapsed.as_nanos() as u64;
         let delta = update.delta;
         let snapshot = Arc::new(update.snapshot);
         let mut state = self.state.write();
-        state.intent = Some(intent);
+        state.intent = Some(intent.clone());
         state.snapshot = snapshot;
         drop(state);
         self.library.persist_projection_cache_async();
@@ -2924,7 +2959,7 @@ impl ProfileCore {
                 reconcile_elapsed.as_secs_f64(),
             );
         }
-        Ok(delta)
+        Ok(Some(delta))
     }
 
     /// Return one generation-pinned deployment plan, retaining the expensive
@@ -3410,4 +3445,178 @@ impl ProfileCore {
 
 pub fn database_name(root: &Path) -> PathBuf {
     root.join("filegraph.sqlite3")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{CandidateRecord, IntentMod, RawFileRecord};
+
+    struct TestLibrary(PathBuf, Arc<LibraryCore>);
+
+    impl TestLibrary {
+        fn new(name: &str) -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "amethyst-filegraph-{name}-{}-{}",
+                std::process::id(),
+                now_ns()
+            ));
+            let library = LibraryCore::open(database_name(&root)).unwrap();
+            Self(root, library)
+        }
+
+        fn add(&self, name: &str, files: &[&str]) {
+            self.1
+                .replace_manifest(manifest(name, files), &AtomicBool::new(false))
+                .unwrap();
+        }
+    }
+
+    impl Drop for TestLibrary {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn manifest(name: &str, files: &[&str]) -> ManifestBatch {
+        ManifestBatch {
+            mod_name: name.to_owned(),
+            mod_key: name.to_lowercase(),
+            variant_key: "default".to_owned(),
+            rules_hash: Vec::new(),
+            manifest_fingerprint: files.join("|").into_bytes(),
+            raw_files: files
+                .iter()
+                .map(|file| RawFileRecord {
+                    source_rel: file.as_bytes().to_vec(),
+                    source_display: (*file).to_owned(),
+                    index_display: (*file).to_owned(),
+                    size: 1,
+                    mtime_ns: 1,
+                    ordinal: 0,
+                    flags: 0,
+                })
+                .collect(),
+            candidates: files
+                .iter()
+                .map(|file| CandidateRecord {
+                    source_rel: file.as_bytes().to_vec(),
+                    source_display: (*file).to_owned(),
+                    target: "game".to_owned(),
+                    destination_key: file.as_bytes().to_vec(),
+                    destination_display: (*file).to_owned(),
+                    kind: ProviderKind::Loose,
+                    size: 1,
+                    mtime_ns: 1,
+                    ordinal: 0,
+                    identities: Vec::new(),
+                    archive_key: None,
+                    plugin_key: None,
+                    deployable: true,
+                    legacy_root: false,
+                    legacy_rel: (*file).to_owned(),
+                    flags: 0,
+                })
+                .collect(),
+        }
+    }
+
+    fn intent(mods: &[&str]) -> ProfileIntent {
+        ProfileIntent {
+            profile_id: "profile".to_owned(),
+            intent_hash: mods.join("|").into_bytes(),
+            rules_hash: Vec::new(),
+            previous_rules_hash: Vec::new(),
+            mods: mods
+                .iter()
+                .map(|name| IntentMod {
+                    name: (*name).to_owned(),
+                    key: name.to_lowercase(),
+                    enabled: true,
+                    variant_key: "default".to_owned(),
+                })
+                .collect(),
+            special_variants: BTreeMap::new(),
+            archive_order: Vec::new(),
+            plugin_order: Vec::new(),
+            plugin_extensions: Vec::new(),
+            disabled_plugin_paths: BTreeMap::new(),
+            loose_beats_archive: true,
+            normalize_folder_case: false,
+            casing_strategy: "lowercase".to_owned(),
+            casing_pins: BTreeMap::new(),
+            hint: Default::default(),
+        }
+    }
+
+    fn deployed(profile: &ProfileCore) -> Vec<(String, String)> {
+        let mut result: Vec<_> = profile
+            .snapshot()
+            .deployment_plan()
+            .entries
+            .iter()
+            .map(|entry| (entry.mod_name.to_string(), entry.source_display.to_string()))
+            .collect();
+        result.sort();
+        result
+    }
+
+    fn pairs(values: &[(&str, &str)]) -> Vec<(String, String)> {
+        values
+            .iter()
+            .map(|(name, file)| ((*name).to_owned(), (*file).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn renaming_onto_a_freed_name_reads_the_renamed_mod() {
+        let test = TestLibrary::new("rename");
+        let cancelled = AtomicBool::new(false);
+        test.add("A", &["from-a"]);
+        test.add("B", &["from-b"]);
+        let profile = ProfileCore::new(test.1.clone(), "profile".to_owned()).unwrap();
+        profile.reconcile(intent(&["A", "B"]), &cancelled).unwrap();
+
+        for (old, new) in [("a", "Swap"), ("b", "A"), ("swap", "B")] {
+            test.1.rename_mod(old, &new.to_lowercase(), new).unwrap();
+        }
+        profile.reconcile(intent(&["A", "B"]), &cancelled).unwrap();
+        assert_eq!(
+            deployed(&profile),
+            pairs(&[("A", "from-b"), ("B", "from-a")])
+        );
+
+        test.1.remove_mod("a").unwrap();
+        test.1.rename_mod("b", "a", "A").unwrap();
+        profile.reconcile(intent(&["A"]), &cancelled).unwrap();
+        assert_eq!(deployed(&profile), pairs(&[("A", "from-a")]));
+    }
+
+    #[test]
+    fn a_graph_built_from_replaced_files_is_not_saved() {
+        let test = TestLibrary::new("stale");
+        let cancelled = AtomicBool::new(false);
+        test.add("A", &["one"]);
+        let profile = ProfileCore::new(test.1.clone(), "profile".to_owned()).unwrap();
+        let wanted = intent(&["A"]);
+        let previous = profile.snapshot();
+        let update = reconcile_graph(
+            &previous,
+            None,
+            test.1.load_candidates(&wanted).unwrap(),
+            test.1.load_raw_files(&wanted).unwrap(),
+            &wanted,
+            test.1.inventory_generation.load(Ordering::Acquire),
+            1,
+        );
+        test.add("A", &["two", "three"]);
+        assert!(
+            !test
+                .1
+                .persist_profile_delta(&wanted, &previous, &update)
+                .unwrap()
+        );
+        profile.reconcile(wanted, &cancelled).unwrap();
+        assert_eq!(deployed(&profile), pairs(&[("A", "three"), ("A", "two")]));
+    }
 }
