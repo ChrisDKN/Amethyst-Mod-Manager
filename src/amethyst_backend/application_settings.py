@@ -132,7 +132,7 @@ def _specs():
     for group, keys in {
         "appearance": "hide_bsa_conflicts hide_endorsed_flag show_summary_tooltips hide_kofi_button hide_endorse_button header_force_compact",
         "archives": "clear_archive_after_install keep_fomod_archives install_mods_disabled rename_mod_after_install",
-        "downloads": "nexus_free_download_nxm download_only",
+        "downloads": "nexus_free_download_nxm download_only focus_on_download",
         "general": "normalize_folder_case restore_on_close",
         "updates": "allow_prerelease update_notifications",
     }.items():

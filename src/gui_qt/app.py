@@ -4296,15 +4296,25 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
     # ---- Browser protocol handling ----------------------------------------
 
-    def _activate_for_protocol_link(self):
-        """Focus a visible window without restoring a minimized one."""
+    def _activate_for_protocol_link(self, *, download=False):
+        """Focus a visible window; plain downloads respect focus_on_download."""
         if self.isMinimized():
             return
+        if download:
+            from Utils.ui.config import load_focus_on_download
+            if not load_focus_on_download():
+                return
         try:
             self.raise_()
             self.activateWindow()
         except Exception:
             pass
+
+    def _warn_protocol_link(self, text, *, from_browser=True):
+        """Warn that a link was not handled, focusing the window for browser links."""
+        if from_browser:
+            self._activate_for_protocol_link()
+        self._notify(text, "warning")
 
     def _handle_nxm_argv(self):
         """Process Nexus install links after the window has finished building."""
@@ -4421,7 +4431,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
             threading.Thread(
                 target=_rereg, daemon=True, name="modl-rereg").start()
-        self._activate_for_protocol_link()
+        self._activate_for_protocol_link(download=True)
         self._process_modl_link(url)
 
     @staticmethod
@@ -4478,7 +4488,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         except ValueError as exc:
             nxm_log(f"Bad modl:// URL - {exc}")
             self._append_log(f"[modl] bad modl:// URL - {exc}")
-            self._notify(self.tr("Received a malformed MODL link."), "warning")
+            self._warn_protocol_link(self.tr("Received a malformed MODL link."))
             return
 
         nxm_log(
@@ -4495,20 +4505,22 @@ class MainWindow(QMainWindow, PluginPanelControls):
                         if self._gs.game_name == name:
                             self._process_modl_link(url)
 
+                self._activate_for_protocol_link()
                 ListPickerOverlay.show_over(self, self.tr("Select game instance"),
                                             [(name, name) for name, _game in matches], picked)
                 return
             self._append_log(
                 f"[modl] no configured game matches '{link.game_id}'")
-            self._notify(
+            self._warn_protocol_link(
                 self.tr("No configured game matches MODL game ID '{0}'.")
-                .format(link.game_id), "warning")
+                .format(link.game_id))
             return
 
         target_name = matched[0]
         if target_name != self._gs.game_name:
             self._on_game_changed(target_name)
             if target_name != self._gs.game_name:
+                self._activate_for_protocol_link()
                 self._append_log(
                     f"[modl] could not switch to game '{target_name}'")
                 return
@@ -4612,7 +4624,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
             threading.Thread(target=_rereg, daemon=True,
                              name=f"{scheme}-rereg").start()
-        self._activate_for_protocol_link()
+        self._activate_for_protocol_link(download=True)
         self._process_ror2mm_link(url, auto_open=False)
 
     def _process_ror2mm_link(self, url: str, auto_open: bool = True,
@@ -4633,8 +4645,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         except ValueError as exc:
             nxm_log(f"Bad repository install URL - {exc}")
             self._append_log(f"[repository] bad install URL - {exc}")
-            self._notify(self.tr("Received an invalid or unsupported repository install link."),
-                         "warning")
+            self._warn_protocol_link(
+                self.tr("Received an invalid or unsupported repository install link."),
+                from_browser=not auto_open)
             return
 
         game = self._gs.game
@@ -4642,9 +4655,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._append_log(
                 "[thunderstore] no configured game selected - "
                 f"cannot install {link.full_name}")
-            self._notify(
+            self._warn_protocol_link(
                 self.tr("Select and configure a game before installing "
-                        "repository mods."), "warning")
+                        "repository mods."), from_browser=not auto_open)
             return
 
         if version_change is not None and version_change.game_name != game.name:
@@ -4660,7 +4673,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         source = getattr(link, "source", "thunderstore")
         community = getattr(game, f"{source}_community", "")
         if not community:
-            self._notify(self.tr("This repository does not support the selected game."), "warning")
+            self._warn_protocol_link(
+                self.tr("This repository does not support the selected game."),
+                from_browser=not auto_open)
             return
         link.community = community
         if source == "hexium":
@@ -4741,16 +4756,18 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
         if res is None or res.failed:
             self._repository_qu_queue = []
-            self._notify(
+            self._warn_protocol_link(
                 self.tr("Could not resolve all package dependencies. "
                         "Installation stopped; please try again. See the log for details."),
-                "warning")
+                from_browser=not auto_open)
             return
 
         from Thunderstore.repositories import source_of
         if getattr(link, "_origin", None) != (self._gs.game_name, str(self._gs.profile_dir() or "")):
             self._repository_qu_queue = []
-            self._notify(self.tr("Game or profile changed. Start the installation again."), "warning")
+            self._warn_protocol_link(
+                self.tr("Game or profile changed. Start the installation again."),
+                from_browser=not auto_open)
             return
         if not getattr(link, "_reviewed_sources", False):
             from Thunderstore.thunderstore_meta import read_meta
@@ -4777,7 +4794,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     if source_of(link) == "hexium" and pkg.source == "thunderstore":
                         notices.append(f"{pkg.package_id}: use Thunderstore dependency {pkg.version}")
             except Exception as exc:
-                self._notify(str(exc), "warning")
+                self._warn_protocol_link(str(exc), from_browser=not auto_open)
                 return
             link._changes = changes
             link._reviewed_sources = True
@@ -4788,6 +4805,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                         self._on_ror2mm_resolved(payload)
                     else:
                         self._repository_qu_queue = []
+                if not auto_open:
+                    self._activate_for_protocol_link()
                 ConfirmOverlay.show_over(
                     self, self.tr("Review package sources"),
                     "\n".join(notices) + "\n\n" + self.tr("Replacements affect every profile using these mod folders. Continue?"),
@@ -4830,6 +4849,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 version_change=version_change)
 
         from gui_qt.thunderstore.dependencies import ThunderstoreDepsOverlay
+        if not auto_open:
+            self._activate_for_protocol_link()
         ThunderstoreDepsOverlay.show_over(
             self, root=root, dependencies=deps, conflicts=conflicts,
             on_done=_decided)
@@ -5420,9 +5441,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     nxm_log(f"Re-register after IPC receive failed: {exc}")
 
             threading.Thread(target=_rereg, daemon=True, name="nxm-rereg").start()
-        from Utils.ui.config import load_focus_on_download
-        if load_focus_on_download():
-            self._activate_for_protocol_link()
+        self._activate_for_protocol_link(
+            download=not nxm_url.lower().startswith("wabbajack://"))
         self._process_nxm_link(nxm_url)
 
     def _match_game_for_domain(self, game_domain: str):
@@ -5449,7 +5469,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         except ValueError as exc:
             nxm_log(f"Bad nxm:// URL - {exc}")
             self._append_log(f"[nexus] bad nxm:// URL - {exc}")
-            self._notify(self.tr("Received a malformed NXM link."), "warning")
+            self._warn_protocol_link(self.tr("Received a malformed NXM link."))
             return
         if mod_link is not None:
             from Utils.wabbajack.acquire import route_nxm
@@ -5469,7 +5489,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         selected = _GAMES.get(chosen) if chosen else None
         if chosen and (selected is None or not selected.is_configured()):
             targets.pop(nxm_url, None)
-            self._notify(self.tr("The selected instance is no longer available."), "warning")
+            self._warn_protocol_link(self.tr("The selected instance is no longer available."))
             return
         matched = (chosen, selected) if selected is not None else self._match_game_for_domain(domain)
         if matched is None:
@@ -5483,6 +5503,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                         targets[nxm_url] = name
                         self._process_nxm_link(nxm_url, use_amethyst=use_amethyst)
 
+                self._activate_for_protocol_link()
                 ListPickerOverlay.show_over(self, self.tr("Select game instance"),
                                             [(name, name) for name, _game in matches], picked)
                 return
@@ -5491,11 +5512,11 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if matched is None and use_amethyst and mod_link is not None:
             current = self._gs.game
             if current is None or not current.is_configured():
-                self._notify(self.tr("No configured game selected."), "warning")
+                self._warn_protocol_link(self.tr("No configured game selected."))
                 return
             matched = (self._gs.game_name, current)
         if matched is None:
-            self._notify(self.tr("No configured game for Nexus domain '{0}'.").format(domain), "warning")
+            self._warn_protocol_link(self.tr("No configured game for Nexus domain '{0}'.").format(domain))
             return
         # Normal launches defer optional saved-session restoration until after
         # first paint. A browser link cannot wait for that visual milestone:
@@ -5506,8 +5527,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
         api = self._ensure_nexus_api()
         if api is None:
             targets.pop(nxm_url, None)
-            self._notify(self.tr("Log in first: Settings ▸ Connections ▸ Nexus ▸ Login via SSO."),
-                         "warning")
+            self._warn_protocol_link(
+                self.tr("Log in first: Settings ▸ Connections ▸ Nexus ▸ Login via SSO."))
             nxm_log("NXM link ignored - not logged in to Nexus")
             self._append_log("[nexus] NXM link ignored - not logged in")
             return
@@ -5776,6 +5797,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
     def _process_nxm_collection_link(self, coll_link, matched=None):
         """Switch to the matching game and open the collection's detail tab."""
+        self._activate_for_protocol_link()
         self._append_log(
             f"[nexus] opening collection '{coll_link.slug}' "
             f"from {coll_link.game_domain}")

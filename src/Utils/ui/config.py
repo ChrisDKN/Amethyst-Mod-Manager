@@ -1372,7 +1372,7 @@ def save_download_only(value: bool) -> None:
 
 
 def load_focus_on_download() -> bool:
-    """True = raises the main window when a download is started."""
+    """True = a browser download link raises the main window."""
     try:
         return _read_ini(get_ui_config_path()).getboolean(
             _DOWNLOADS_SECTION, "focus_on_download", fallback=True)
@@ -1389,6 +1389,7 @@ def save_focus_on_download(value: bool) -> None:
         parser[_DOWNLOADS_SECTION] = {}
     parser[_DOWNLOADS_SECTION]["focus_on_download"] = "true" if value else "false"
     _write_ini(parser, path)
+
 
 def save_collection_settings(max_concurrent: int,
                               check_download_locations: bool = True,

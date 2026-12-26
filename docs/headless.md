@@ -1174,7 +1174,7 @@ Available groups and keys:
 | --- | --- |
 | Appearance | `language`, `ui_scale` (`auto` or 0.5–2), `date_format`, `default_priority_mode`, `header_position`, `header_force_compact`, `hidden_header_buttons`, `hide_bsa_conflicts`, `hide_endorsed_flag`, `show_summary_tooltips`, `hide_kofi_button`, `hide_endorse_button` |
 | Archives | `clear_archive_after_install`, `keep_fomod_archives`, `install_mods_disabled`, `rename_mod_after_install` |
-| Downloads | `max_concurrent`, `download_speed_limit` (MB/s; 0 means unlimited), `download_order`, `nexus_download_server`, `nexus_free_download_nxm`, `download_only` |
+| Downloads | `max_concurrent`, `download_speed_limit` (MB/s; 0 means unlimited), `download_order`, `nexus_download_server`, `nexus_free_download_nxm`, `download_only`, `focus_on_download` |
 | Extraction | `max_extract_workers`, `extraction_cpu_threads` (0 means all cores), `extraction_low_priority` |
 | General | `normalize_folder_case`, `restore_on_close`, `install_name_patterns` |
 | Updates | `allow_prerelease`, `update_notifications` |

@@ -1342,13 +1342,15 @@ class SettingsView(ConnectionsSettingsMixin, OverlayBase):
                  "redownloads - their Install buttons become Download. Install them "
                  "yourself from the Downloads tab or the Install Mod button."),
             on_changed=self._on_download_only_changed)
-        
+
         self._checkbox(
             g, self.tr("Focus main window when a download is started"),
-            uc.load_focus_on_download,
-            uc.save_focus_on_download,
-            help=self.tr(
-                "Focuses the main window when a download is started."))
+            uc.load_focus_on_download, uc.save_focus_on_download,
+            help=self.tr("Bring Amethyst to the front when a download link is "
+                 "clicked in your browser (nxm, modl, ror2mm and gale links). "
+                 "When off, downloads start in the background. The window still "
+                 "comes forward if a link needs your attention, such as choosing "
+                 "a game or dependencies, or opens a collection."))
 
         # Manage Caches action - a footer button like every other action,
         # rather than a "Caches" label paired with a button as if it were a
