@@ -159,20 +159,10 @@ def _generated_copy_entries(source: Path, directory: str,
                             names: list[str]) -> set[str]:
     if Path(directory) != source:
         return set()
-    exact = {
-        "backups",
-        "bsa_index.bin",
-        "deploy_snapshot.txt",
-        "filemap.txt",
-        "filemap_root.txt",
-        "modindex.bin",
-    }
-    return {
-        name for name in names
-        if name in exact
-        or name.startswith("filegraph.")
-        or name.startswith(".filegraph.")
-    }
+    from Utils.profiles.copy import is_generated_entry
+    return {name for name in names
+            if name in {"backups", "bsa_index.bin", "modindex.bin"}
+            or is_generated_entry(name)}
 
 
 def _copy_profile(source: Path, target: Path) -> None:

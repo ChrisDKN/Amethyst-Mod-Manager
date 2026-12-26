@@ -28,6 +28,11 @@ _GENERATED = frozenset({
 })
 
 
+def is_generated_entry(name: str) -> bool:
+    """True for a top-level profile entry a copy of the profile must not inherit."""
+    return name in _GENERATED or name.startswith(("filegraph.", ".filegraph"))
+
+
 @dataclass(frozen=True)
 class ProfileCopySize:
     required_bytes: int
@@ -74,9 +79,7 @@ def _entries(source: Path, stop=None):
         with os.scandir(directory) as entries:
             for entry in entries:
                 _check_stop(stop)
-                if directory == source and (
-                        entry.name in _GENERATED
-                        or entry.name.startswith(("filegraph.", ".filegraph"))):
+                if directory == source and is_generated_entry(entry.name):
                     continue
                 info = entry.stat(follow_symlinks=False)
                 path = Path(entry.path)

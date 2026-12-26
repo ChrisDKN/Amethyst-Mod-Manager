@@ -4,6 +4,7 @@ Used by TopBar, ModListPanel, PluginPanel, and App. No dependency on other gui m
 
 import json
 import shutil
+import tempfile
 import time
 from pathlib import Path
 
@@ -420,28 +421,38 @@ def _create_profile(
         # be a 1:1 clone of default - modlist, plugins, loadorder, loot.json,
         # userlist.yaml, fomod selections, ini files, profile_state.json all
         # carry over so it deploys identically out of the gate. Exclude backups/
-        # and the generated Filegraph projection; neither belongs to the clone.
+        # and generated deployment state. That matters most for .amethyst-vfs:
+        # it is a symlink view of the whole game, and this copy follows links.
         # If profile_dir already exists (re-create), fall through to the
         # touch()-based init below.
         if not profile_dir.exists():
+            from Utils.profiles.copy import COPY_TEMP_PREFIX, is_generated_entry
+            skipped = {"backups"}
+            if read_profile_settings(default_dir, None).get("profile_specific_mods"):
+                # The clone uses the shared mods folder, so it would never read these.
+                skipped |= {"mods", "overwrite", "Root_Folder"}
+
             def _skip_generated(src, names):
                 # Only skip generated top-level state, not nested matches.
                 if Path(src) == default_dir:
-                    return {
-                        "backups", "filegraph.cache", ".filegraph.cache.tmp",
-                    } & set(names)
+                    return {n for n in names if n in skipped or is_generated_entry(n)}
                 return set()
-            shutil.copytree(default_dir, profile_dir, copy_function=shutil.copy2,
-                            ignore=_skip_generated, dirs_exist_ok=False)
-            # A clone is never the (locked, un-removable) original default, and
-            # must not inherit its lock - scrub those flags from the copied
-            # profile_settings while keeping the rest (e.g. collection_url).
-            settings = read_profile_settings(profile_dir, None)
-            for k in ("original_default", "profile_locked", "profile_specific_mods"):
-                settings.pop(k, None)
-            write_profile_settings(profile_dir, settings)
-            if game is not None:
-                _ensure_profile_primary_plugin_order(game, profile_dir)
+            # Build it hidden, so an interrupted copy never shows up as a profile.
+            with tempfile.TemporaryDirectory(
+                    prefix=COPY_TEMP_PREFIX, dir=profile_dir.parent) as temporary:
+                stage = Path(temporary) / "profile"
+                shutil.copytree(default_dir, stage, copy_function=shutil.copy2,
+                                ignore=_skip_generated, dirs_exist_ok=False)
+                # A clone is never the (locked, un-removable) original default, and
+                # must not inherit its lock - scrub those flags from the copied
+                # profile_settings while keeping the rest (e.g. collection_url).
+                settings = read_profile_settings(stage, None)
+                for k in ("original_default", "profile_locked", "profile_specific_mods"):
+                    settings.pop(k, None)
+                write_profile_settings(stage, settings)
+                if game is not None:
+                    _ensure_profile_primary_plugin_order(game, stage)
+                stage.rename(profile_dir)
             return profile_dir
 
     profile_dir.mkdir(parents=True, exist_ok=True)

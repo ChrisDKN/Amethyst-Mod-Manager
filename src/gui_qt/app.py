@@ -418,6 +418,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
     _reset_done = Signal(object)
     _wabbajack_reset_done = Signal(object)
     _wabbajack_cleanup_done = Signal()
+    _profile_create_done = Signal(object)
     # Dev-mode manifest downloader worker → UI thread (list of result dicts).
     _manifest_dl_done = Signal(object)
     # Collection INSTALL worker → UI thread. Every callback is a single emit; the
@@ -954,6 +955,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._reset_done.connect(self._on_reset_done)
         self._wabbajack_reset_done.connect(self._on_wabbajack_reset_done)
         self._wabbajack_cleanup_done.connect(self._refresh_installed_wabbajack)
+        self._profile_create_done.connect(self._on_profile_create_done)
         self._reset_running = False
         self._manifest_dl_done.connect(self._on_manifest_dl_done)
         self._manifest_dl_running = False
@@ -13462,9 +13464,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     pass
 
     def _on_new_profile_create(self, name: str, profile_specific_mods: bool):
-        """Create a new profile for the active game and switch to it. Mirrors the
-        Tk top_bar._on_add_profile flow: reject an existing name, create via the
-        neutral _create_profile, repopulate the selector, select + reload."""
+        """Validate the name, then create the profile on a worker."""
         from Utils.games.registry import _create_profile, _profiles_for_game
         if self._play_in_use() or self._post_deploy_action:
             self._notify(self.tr("Close running executables before creating a profile."), "warning")
@@ -13485,21 +13485,51 @@ class MainWindow(QMainWindow, PluginPanelControls):
             # Re-open so the user can pick another name (fields reset).
             self._new_profile_bar.open_for()
             return
-        try:
-            _create_profile(game_name, name,
-                            profile_specific_mods=profile_specific_mods)
-        except Exception as exc:
-            self._append_log(f"[profile] create failed: {exc}")
-            self._notify(self.tr("Could not create profile: {0}").format(exc), "error")
+        if "profile-create" in self._tool_locks:
+            self._notify(self.tr("Wait for the current operation to finish."), "warning")
             return
-        # Success - make sure the bar is closed (the widget hides itself before
-        # calling us, but close explicitly so the flow is robust to any caller).
         self._new_profile_bar.close()
+        self._set_tool_lock("profile-create", self.tr("Profile creation"), True)
+
+        def worker():
+            error = None
+            try:
+                _create_profile(game_name, name,
+                                profile_specific_mods=profile_specific_mods)
+            except Exception as exc:
+                error = exc
+            return game_name, name, profile_specific_mods, error
+
+        def notify_slow():
+            if "profile-create" in self._tool_locks:
+                self._notify(self.tr("Creating profile '{0}'…").format(name), "info")
+
+        QTimer.singleShot(1000, self, notify_slow)
+        from gui_qt.runtime.worker import run_in_worker
+        run_in_worker(worker, self._profile_create_done, name="profile-create")
+
+    def _on_profile_create_done(self, result):
+        """Select and load a profile made by _on_new_profile_create."""
+        game_name, name, profile_specific_mods, error = result
+        self._set_tool_lock("profile-create", "", False)
+        if error is not None:
+            self._append_log(f"[profile] create failed: {error}")
+            self._notify(self.tr("Could not create profile: {0}").format(error), "error")
+            return
         self._append_log(f"[profile] created '{name}'"
                          + (" (profile-specific mods)" if profile_specific_mods
                             else ""))
-        # Refresh the profile selector, select the new profile, and load it.
+        created = self.tr("Profile '{0}' created").format(name)
+        if self._gs.game_name != game_name:
+            self._notify(created, "info")
+            return
         profs = self._gs.profiles()
+        if self._play_in_use() or self._post_deploy_action:
+            # A game was started meanwhile: offer the profile, don't switch to it.
+            self._set_profile_selector_items(profs, current=self._gs.profile)
+            self._notify(created, "info")
+            return
+        # Refresh the profile selector, select the new profile, and load it.
         self._set_profile_selector_items(profs, current=name)
         self._gs.set_profile(name)
         self._profile_selector.set_current(name)
@@ -13509,7 +13539,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._reload_modlist()
         self._reload_plugins()
         self._update_deployed_profile_highlight()
-        self._notify(self.tr("Profile '{0}' created").format(name), "info")
+        self._notify(created, "info")
 
     def _update_deployed_profile_highlight(self):
         """Green-highlight the deployed profile in the profile dropdown. Reads the
