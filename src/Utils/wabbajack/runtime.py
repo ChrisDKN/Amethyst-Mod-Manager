@@ -87,6 +87,9 @@ def adjustments(package, game, profiles=None, *, configuration=None, paths=None)
 
 def ensure_runtime(request, stop, log):
     from Utils.wine import proton
+    from Utils.wine.diagnostics import (
+        dependency_failure, dependency_report, dependency_stage, dependency_verification,
+    )
     from Utils.wine.health import detect_component
     from Utils.wine.protontricks import WINETRICKS_VERB_DEPS, install_winetricks_verb
     from .adapters import adapter_for
@@ -118,34 +121,45 @@ def ensure_runtime(request, stop, log):
         emit(log, "runtime.component.started", component=token, label=item.label,
              prefix=prefix, detected_before=before)
         installer = getattr(proton, "install_" + token, None)
-        try:
-            if token == "dotnet48":
-                method = "proton.install_dotnet48"
-                ok = proton.install_dotnet48(request.game, log_fn=log)
-            elif token.startswith("dotnet"):
-                method = "proton.install_dotnet"
-                ok = proton.install_dotnet(request.game, token.removeprefix("dotnet"), log_fn=log)
-            elif token in WINETRICKS_VERB_DEPS:
-                method = "protontricks"
-                ok = install_winetricks_verb(request.game, token, log_fn=log,
-                                             strict_prefix=True)
-            elif installer:
-                method = installer.__name__
-                ok = installer(request.game, log_fn=log)
-            else:
-                raise WabbajackError(f"No runtime installer is available for {token}")
-            prefix = request.game.get_prefix_path()
-            after = detect_component(token, Path(prefix)) if prefix else None
-            emit(log, "runtime.component.completed", component=token, method=method,
-                 installer_result=ok, prefix=prefix, detected_after=after,
-                 elapsed_seconds=round(time.monotonic() - started, 3))
-        except BaseException as exc:
-            emit_exception(log, "runtime.component.failed", exc, component=token,
-                           prefix=prefix,
-                           elapsed_seconds=round(time.monotonic() - started, 3))
-            raise
-        if not ok or not prefix or after is not True:
-            raise WabbajackError(f"Runtime setup failed verification: {item.label}. Use Proton Tools to repair it, then resume.")
+        with dependency_report(token, game=request.game, source="wabbajack", cancel=stop) as diagnostic:
+            try:
+                if token == "dotnet48":
+                    method = "proton.install_dotnet48"
+                    ok = proton.install_dotnet48(request.game, log_fn=log)
+                elif token.startswith("dotnet"):
+                    method = "proton.install_dotnet"
+                    ok = proton.install_dotnet(request.game, token.removeprefix("dotnet"), log_fn=log)
+                elif token in WINETRICKS_VERB_DEPS:
+                    method = "protontricks"
+                    ok = install_winetricks_verb(request.game, token, log_fn=log,
+                                                 strict_prefix=True)
+                elif installer:
+                    method = installer.__name__
+                    ok = installer(request.game, log_fn=log)
+                else:
+                    dependency_failure("installer_unavailable")
+                    raise WabbajackError(f"No runtime installer is available for {token}")
+                if diagnostic is not None:
+                    diagnostic.success = False
+                if ok:
+                    dependency_stage("verify")
+                prefix = request.game.get_prefix_path()
+                after = detect_component(token, Path(prefix)) if prefix else None
+                dependency_verification(after)
+                emit(log, "runtime.component.completed", component=token, method=method,
+                     installer_result=ok, prefix=prefix, detected_after=after,
+                     elapsed_seconds=round(time.monotonic() - started, 3))
+            except BaseException as exc:
+                emit_exception(log, "runtime.component.failed", exc, component=token,
+                               prefix=prefix,
+                               elapsed_seconds=round(time.monotonic() - started, 3))
+                raise
+            if not ok or not prefix or after is not True:
+                if ok:
+                    dependency_failure("verification_failed")
+                raise WabbajackError(f"Runtime setup failed verification: {item.label}. Use Proton Tools to repair it, then resume.")
+            if diagnostic is not None:
+                diagnostic.success = True
     emit(log, "runtime.setup.completed", components=len(required))
 
 

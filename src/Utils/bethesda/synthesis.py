@@ -1134,7 +1134,8 @@ def launch_synthesis(game: "BaseGame", proton_script: Path, profile: str,
     # can load libvulkan (see Utils.wine.protontricks.strip_appimage_env).
     from Utils.wine.protontricks import strip_appimage_env
     from Utils.launchers.steam import proton_run_command
-    from Utils.processes.report import wizard_failure
+    from Utils.processes.report import EARLY_EXIT_SECONDS, capture_wizard_output, wizard_failure
+    from threading import Thread
     from time import monotonic
     env = strip_appimage_env(os.environ.copy())
     env["STEAM_COMPAT_DATA_PATH"] = str(synthesis_prefix_parent(game))
@@ -1158,17 +1159,34 @@ def launch_synthesis(game: "BaseGame", proton_script: Path, profile: str,
     env["DOTNET_PROCESSOR_COUNT"] = "8"
 
     log(f"Launching {exe} via {proton_script.parent.name} …")
+    runner_build = proton_script.parent.name
     try:
         log_path = sdir / "synthesis.log"
-        from Utils.diagnostics.privacy import open_redacted_log
-        with open_redacted_log(log_path, "w") as log_f:
-            started = monotonic()
-            proc = subprocess.Popen(
-                proton_run_command(proton_script, "run", str(exe), env=env),
-                env=env, cwd=str(sdir), stdout=log_f, stderr=subprocess.STDOUT)
-            status = proc.wait()
-        wizard_failure(owner, "proton", started=started, status=status)
+        from Utils.diagnostics.privacy import start_log_redactor
+        redactor = start_log_redactor(log_path, "w")
+        output = None
+        try:
+            with redactor.stdin as log_f:
+                started = monotonic()
+                proc = subprocess.Popen(
+                    proton_run_command(proton_script, "run", str(exe), env=env),
+                    env=env, cwd=str(sdir), stdout=log_f, stderr=subprocess.STDOUT)
+                status = proc.wait()
+                finished = monotonic()
+            if status and finished - started <= EARLY_EXIT_SECONDS:
+                output = capture_wizard_output(owner)
+                if output is not None:
+                    try:
+                        redactor.wait(timeout=0.5)
+                    except subprocess.TimeoutExpired:
+                        pass
+                    output.read_tail(log_path)
+        finally:
+            if redactor.poll() is None:
+                Thread(target=redactor.wait, daemon=True, name="log-redaction").start()
+        wizard_failure(owner, "proton", started=started, finished=finished, status=status,
+                       game=game, runner_build=runner_build, output=output)
         log(f"Synthesis closed. Output log: {log_path}")
     except Exception as exc:
-        wizard_failure(owner, "proton", error=exc)
+        wizard_failure(owner, "proton", error=exc, game=game, runner_build=runner_build)
         log(f"Launch error: {exc}")

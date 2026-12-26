@@ -2278,17 +2278,20 @@ class BaseGame(ABC):
         except (OSError, ValueError):
             return "default"
 
+    def _read_deploy_state(self):
+        return json.loads(self._deploy_state_file.read_text(encoding="utf-8"))
+
     def get_deploy_active(self) -> bool:
         """Return True if mods are currently deployed to the game folder."""
         try:
-            data = json.loads(self._deploy_state_file.read_text(encoding="utf-8"))
+            data = self._read_deploy_state()
             return bool(data.get("deploy_active", False))
         except FileNotFoundError:
             return False
         except (OSError, ValueError, AttributeError) as exc:
-            from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+            from Utils.diagnostics.crash_reports import Failure, report_failure
 
-            report_failure(Failure.DEPLOY_RECOVERY, component=built_in_component(self, "Games"),
+            report_failure(Failure.DEPLOY_RECOVERY, game=self,
                            reason="state_read_failed", stage="read_deployment_state", error=exc)
             if isinstance(exc, AttributeError):
                 raise
@@ -2301,7 +2304,7 @@ class BaseGame(ABC):
         the on-disk links don't match what the current mode would produce, so
         a full restore + redeploy is required."""
         try:
-            data = json.loads(self._deploy_state_file.read_text(encoding="utf-8"))
+            data = self._read_deploy_state()
             return data.get("last_deploy_mode") or None
         except (OSError, ValueError):
             return None
@@ -2368,9 +2371,9 @@ class BaseGame(ABC):
                 encoding="utf-8",
             )
         except OSError as exc:
-            from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+            from Utils.diagnostics.crash_reports import Failure, report_failure
 
-            report_failure(Failure.DEPLOY_RECOVERY, component=built_in_component(self, "Games"),
+            report_failure(Failure.DEPLOY_RECOVERY, game=self,
                            reason="state_clear_failed", stage="clear_deployment_state", step=step, error=exc)
 
     def get_last_active_profile(self) -> str:

@@ -44,6 +44,8 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
+from Utils.atomic_write import write_atomic_text
+
 if TYPE_CHECKING:
     from Games.base_game import BaseGame
 
@@ -111,6 +113,43 @@ def installed_version() -> str | None:
     except OSError:
         return None
     return tag or None
+
+
+def _wayland_flag_path(tool: str) -> Path:
+    name = {"bodyslide": "wayland", "outfitstudio": "outfitstudio-wayland"}[tool]
+    return tools_dir() / name
+
+
+def _legacy_wayland_flag_path() -> Path:
+    return tools_dir() / "BodySlide-Linux" / "wayland"
+
+
+def load_wayland_enabled(*, tool: str = "bodyslide") -> bool:
+    path = _wayland_flag_path(tool)
+    try:
+        if tool == "bodyslide":
+            legacy = _legacy_wayland_flag_path()
+            if legacy.is_file():
+                try:
+                    legacy.replace(path)
+                except OSError:
+                    return path.is_file() or legacy.is_file()
+        return path.is_file()
+    except OSError:
+        return False
+
+
+def save_wayland_enabled(enabled: bool, *, tool: str = "bodyslide") -> None:
+    path = _wayland_flag_path(tool)
+    try:
+        if enabled:
+            write_atomic_text(path, "1")
+        else:
+            if tool == "bodyslide":
+                _legacy_wayland_flag_path().unlink(missing_ok=True)
+            path.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -278,16 +317,25 @@ def seed_data_dir(app_dir: Path, root: Path,
 
 def build_env(game: "BaseGame", profile: str, output_dir: Path, *,
               base: "dict | None" = None,
+              wayland: "bool | None" = None,
               log_fn: Callable[[str], None] = _noop) -> dict:
     """Environment for a native launch: host env + the BSOS_* overrides.
 
     Starts from Utils.environment.xdg.host_env() so a launch from inside our own AppImage
     doesn't hand the child our bundled loader/GTK paths (see
     Utils/environment/appimage.py).
+
+    ``wayland`` opts into the Wayland backend. None uses the saved BodySlide
+    choice. The wizards pass their own checkbox state explicitly.
     """
     from Utils.environment.xdg import host_env
 
     env = dict(base) if base is not None else host_env()
+
+    if wayland is None:
+        wayland = load_wayland_enabled()
+    if wayland:
+        env["GDK_BACKEND"] = "wayland"
 
     app_dir = data_dir(game, profile)
     seed_data_dir(app_dir, install_root(), log_fn=log_fn)

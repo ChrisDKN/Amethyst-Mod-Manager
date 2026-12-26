@@ -8,6 +8,8 @@ from Games.Bethesda.bethesda_ini import _set_ini_key
 class Fallout_NV(BethesdaBase):
     _extra_auto_install_deps = ("lavfilters",)
     _archive_list_needs_mod_bsas = True
+    install_required_paths = ("FalloutNV.exe", "Data")
+    configure_exe_names = ("FalloutNVLauncher.exe", "FalloutNV.exe")
 
     synthesis_registry_name = "FalloutNV"
 
@@ -145,6 +147,36 @@ class Fallout_NV(BethesdaBase):
     @property
     def direct_launch_exes(self) -> list[str]:
         return ["FalloutNV.exe"]
+
+    def resolve_heroic_epic_path(
+        self, root: Path, *, preferred_path: Path | None = None,
+    ) -> Path | None:
+        def valid(path: Path) -> bool:
+            return (path / "FalloutNV.exe").is_file() and (path / "Data").is_dir()
+
+        if valid(root):
+            return root
+        try:
+            candidates = [path for path in root.iterdir()
+                          if path.name.casefold().startswith("fallout new vegas ")
+                          and valid(path)]
+        except OSError:
+            return None
+        if preferred_path is not None:
+            preferred = preferred_path.resolve()
+            for path in candidates:
+                if path.resolve() == preferred:
+                    return path
+        return candidates[0] if len(candidates) == 1 else None
+
+    def deployment_preflight_error(self) -> str | None:
+        root = self.get_game_path()
+        if root is not None and (root / "Data").is_dir():
+            return None
+        message = "In Configure Game, select the folder that contains FalloutNV.exe and Data."
+        if self.game_id == "FalloutNV":
+            message += " For Epic, select the language folder inside FalloutNewVegas."
+        return message
 
     @property
     def steam_id(self) -> str:

@@ -212,6 +212,10 @@ class ProfileSources:
             yield logical, source_root / _normalise(source)
 
 
+class LootSourceChangedError(RuntimeError):
+    pass
+
+
 class GameView:
     """Private files used by LOOT's loaders and metadata conditions."""
 
@@ -261,7 +265,8 @@ class GameView:
                 raise ValueError(f"File conflicts with a directory in the LOOT view: {relative}")
             previous.unlink(missing_ok=True)
         if not source.is_file():
-            raise FileNotFoundError(f"LOOT source is no longer available: {source}")
+            raise LootSourceChangedError(
+                f"LOOT source changed during sorting: {source.name}. Run LOOT again.")
         dest = self._directory(posixpath.dirname(relative)) / Path(relative).name
         dest.symlink_to(source.absolute())
         self._paths[key] = dest
@@ -279,7 +284,11 @@ class GameView:
 
     def track_source(self, source: Path) -> None:
         if source not in self._source_state:
-            self._source_state[source] = self._signature(source)
+            try:
+                self._source_state[source] = self._signature(source)
+            except FileNotFoundError as exc:
+                raise LootSourceChangedError(
+                    f"LOOT source changed during sorting: {source.name}. Run LOOT again.") from exc
 
     @staticmethod
     def _signature(path: Path) -> tuple:
@@ -288,8 +297,13 @@ class GameView:
 
     def check_sources(self) -> None:
         for path, signature in self._source_state.items():
-            if self._signature(path) != signature:
-                raise RuntimeError(f"LOOT source changed during sorting: {path.name}. Run LOOT again.")
+            try:
+                current = self._signature(path)
+            except FileNotFoundError:
+                current = None
+            if current != signature:
+                raise LootSourceChangedError(
+                    f"LOOT source changed during sorting: {path.name}. Run LOOT again.")
 
     def populate(self, db, plugin_names: list[str], plugin_paths: list[str],
                  condition_paths=()) -> None:

@@ -16,6 +16,7 @@ from __future__ import annotations
 import threading
 
 from gui_qt.runtime.safe_emit import safe_emit
+from Utils.diagnostics.crash_reports import worker_breadcrumb
 
 #: Pass as ``error_result`` when a failed fn should emit nothing at all.
 NO_EMIT = object()
@@ -61,10 +62,13 @@ class LatestWorker:
                 if fn is None:
                     self._running = False
                     return
+            worker_breadcrumb(fn, "started")
             try:
                 fn()
+                worker_breadcrumb(fn, "finished")
             except Exception as exc:                     # noqa: BLE001
                 from Utils.app_log import app_log
+                worker_breadcrumb(fn, "failed", exc)
                 app_log(f"[worker:{self.name}] {exc}")
 
 
@@ -78,11 +82,14 @@ def run_in_worker(fn, done_sig=None, *, name: str | None = None,
     result is splatted across a multi-argument Signal.
     """
     def _worker():
+        worker_breadcrumb(fn, "started")
         try:
             result = fn()
+            worker_breadcrumb(fn, "finished")
         except Exception as exc:
             from Utils.app_log import app_log
             app_log(f"[worker:{name or getattr(fn, '__name__', 'fn')}] {exc}")
+            worker_breadcrumb(fn, "failed", exc)
             result = error_result
         if done_sig is None or result is NO_EMIT:
             return

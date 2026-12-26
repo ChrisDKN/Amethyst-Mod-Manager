@@ -1,6 +1,5 @@
 py.install_sources(
   '__init__.py',
-  '_selftest.py',
   'acquire.py',
   'adapters.py',
   'archive_build.py',

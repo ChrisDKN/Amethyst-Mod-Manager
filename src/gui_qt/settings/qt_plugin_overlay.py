@@ -3,9 +3,11 @@ from __future__ import annotations
 from Utils.games.instances import instance_id as game_instance_id
 
 import importlib.util
+import inspect
 import sys
 import uuid
 from pathlib import Path
+from traceback import format_exception_only
 
 from PySide6.QtCore import QSize, QTimer, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
@@ -22,6 +24,7 @@ class QtPluginOverlay(OverlayBase):
     def __init__(self, host, plugin, game, profile, on_done):
         super().__init__(host, on_done=on_done)
         self._module_name = f"_amethyst_plugin_{uuid.uuid4().hex}"
+        self._plugin = plugin
         self.view = None
         self.changed = False
         self._close_after_operation = False
@@ -64,6 +67,16 @@ class QtPluginOverlay(OverlayBase):
                     or not card.isAncestorOf(self.view)
                     or not callable(getattr(self.view, "request_close", None))):
                 raise ValueError("Qt plugins must return a child QWidget with request_close().")
+            try:
+                close_signature = inspect.signature(self.view.request_close)
+            except (TypeError, ValueError):
+                close_signature = None
+            if close_signature is not None:
+                try:
+                    close_signature.bind()
+                except TypeError as exc:
+                    self._report_close_failure("invalid_close_signature", exc)
+                    raise ValueError("Qt plugin request_close() must accept a call without arguments.") from exc
             layout.addWidget(self.view, 1)
             preferred_size = getattr(self.view, "preferred_size", None)
             if preferred_size is not None:
@@ -108,8 +121,26 @@ class QtPluginOverlay(OverlayBase):
         super()._finish(changed or self.changed)
 
     def _finish(self, result=None):
-        if not self._done and self.view is not None:
+        if self._done or self.view is None:
+            return
+        try:
             self.view.request_close()
+        except Exception as exc:
+            from Utils.app_log import app_log
+
+            self._report_close_failure("close_callback_failed", exc)
+            detail = "".join(format_exception_only(exc)).strip()
+            app_log(f"[plugin {self._plugin.id}] Could not close panel: {detail}", defer=True)
+        else:
+            return
+        self._host._notify(self.tr("The plugin could not close. See the log for details."), "warning")
+
+    def _report_close_failure(self, reason, error):
+        from Utils.diagnostics.crash_reports import Failure, report_failure
+
+        report_failure(Failure.PLUGIN_CLOSE, component="qt_plugin_overlay", reason=reason,
+                       step="request_close", error=error,
+                       plugin={"id": self._plugin.id, "version": self._plugin.version})
 
     def closeEvent(self, event):
         event.ignore()

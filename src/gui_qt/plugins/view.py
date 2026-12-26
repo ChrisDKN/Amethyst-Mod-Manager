@@ -540,6 +540,7 @@ class PluginView(QTreeView):
         self.on_dirty_flag_clicked = None
 
         self._plugin_owner: dict = {}
+        self._master_names: set[str] = set()
         self._search_hidden: set[int] = set()
         self._filter_hidden: set[int] = set()
         # Delta cache for _apply_hidden - row indices go stale on structural
@@ -611,12 +612,15 @@ class PluginView(QTreeView):
         self._restore_column_state()
 
         from gui_qt.widgets.marker_strip import install_marker_strip
-        install_marker_strip(self, PHighlightRole, code_map={
+        install_marker_strip(self, PHighlightRole, entry_role=RowRole, code_map={
             -1: "CONFLICT_HL_LOSE",   # loses conflict (red)
             1: "CONFLICT_HL_WIN",     # wins conflict (green)
             2: "CONFLICT_HL_ANCHOR",  # selected mod's plugins (orange)
             3: "TONE_GREEN",          # master of selected plugin (green)
         })
+        for signal in (model.modelReset, model.rowsInserted, model.rowsRemoved,
+                       model.rowsMoved, model.layoutChanged):
+            signal.connect(self._refresh_persistent_markers)
         self._reposition_marker_strip()
 
         # Right-click context menu (mirrors modlist_view).
@@ -946,6 +950,11 @@ class PluginView(QTreeView):
         return mods
 
     # ---- persistent marker-strip overlays (Tk parity) --------------------
+    def _refresh_persistent_markers(self, *_args):
+        self.refresh_missing_marker()
+        self.refresh_cycle_marker()
+        self._refresh_master_marker()
+
     def refresh_missing_marker(self) -> None:
         """Repaint the persistent red marker-strip ticks for every plugin that
         has missing masters (PF_MISSING flag). Selection-independent - mirrors
@@ -972,20 +981,23 @@ class PluginView(QTreeView):
                 if (m.row(i).flags & PF_UL_CYCLE)}
         sb.set_persistent_rows(cycle=rows)
 
-    def set_master_highlight(self, master_names_lower: set) -> None:
-        """Green-highlight the rows (and marker-strip ticks) whose plugin is a
-        master of the currently-selected plugin (Tk parity). Pass an empty set
-        to clear. Uses highlight code 3 (BG_GREEN_ROW tint), which the delegate
-        prioritises over the cross-panel conflict/anchor tints."""
+    def _refresh_master_marker(self):
         sb = getattr(self, "_marker_strip", None)
-        wanted = {n.lower() for n in (master_names_lower or ())}
+        if sb is None:
+            return
         m = self.model()
-        rows = {i for i in range(m.rowCount())
-                if m.row(i).name.lower() in wanted}
-        if sb is not None:
-            sb.set_persistent_rows(master=rows)
-        # Tint the master rows green in the list body too (Tk BG_GREEN_ROW).
-        m.set_highlights({n: 3 for n in wanted})
+        rows = ({i for i in range(m.rowCount())
+                 if m.row(i).name.lower() in self._master_names}
+                if self._master_names else set())
+        sb.set_persistent_rows(master=rows)
+
+    def set_master_highlight(self, master_names_lower: set) -> None:
+        """Green-highlight the selected plugin's masters in the list and scrollbar."""
+        wanted = {n.lower() for n in (master_names_lower or ())}
+        if wanted != self._master_names:
+            self._master_names = wanted
+            self._refresh_master_marker()
+        self.model().set_highlights({n: 3 for n in wanted})
 
     def set_highlight_from_mods(self, mod_names: set, bsa_higher: set,
                                 bsa_lower: set, owner: dict,
@@ -1018,7 +1030,6 @@ class PluginView(QTreeView):
             for pl in mod_to_plugins.get(mod, []):
                 hl[pl] = 2   # anchor wins over conflict tint
         self.model().set_highlights(hl)
-        self.viewport().update()
 
     def _bsa_owning_plugins(self, mods: set, mod_to_plugins: dict,
                             archive_plugin_stems) -> set:

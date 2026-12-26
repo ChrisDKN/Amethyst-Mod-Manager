@@ -39,8 +39,9 @@ class ModGrouping:
                 leader: (by_name[leader], [by_name[n] for n in data["members"]])
                 for leader, data in self._mod_groups.items() if "title" in data}
 
-    def _group_data_changed(self, *_args):
-        if self._group_repainting:
+    def _group_data_changed(self, _first, _last, roles=()):
+        from gui_qt.modlist.model import HighlightRole
+        if self._group_repainting or (roles and set(roles) == {HighlightRole}):
             return
         self._group_summary_cache.clear()
         if not self._mod_groups:

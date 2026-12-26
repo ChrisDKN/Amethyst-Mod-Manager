@@ -8,6 +8,14 @@ from PySide6.QtCore import QSize, Qt
 from amethyst_plugins.icons import icon_path
 
 _cache: dict[tuple[str, int], QIcon] = {}
+_ICON_CACHE_LIMIT = 256
+
+
+def _cache_set(cache, key, value, limit):
+    """Insert with FIFO eviction so icon variants cannot grow without bound."""
+    if key not in cache and len(cache) >= limit:
+        cache.pop(next(iter(cache)))
+    cache[key] = value
 
 
 def icon(name: str, size: int = 18, color: str | None = None) -> QIcon:
@@ -41,11 +49,12 @@ def icon(name: str, size: int = 18, color: str | None = None) -> QIcon:
                 p.end()
                 pm = tinted
         ic = QIcon(pm)
-    _cache[key] = ic
+    _cache_set(_cache, key, ic, _ICON_CACHE_LIMIT)
     return ic
 
 
 _exe_icon_cache: dict[tuple[str, float], "QIcon | None"] = {}
+_EXE_ICON_CACHE_LIMIT = 128
 
 
 def launcher_provider_icon(path, size: int = 18) -> QIcon:
@@ -83,7 +92,7 @@ def exe_icon(path, size: int = 18) -> "QIcon | None":
                     ic = QIcon(pm)
     except Exception:
         ic = None
-    _exe_icon_cache[key] = ic
+    _cache_set(_exe_icon_cache, key, ic, _EXE_ICON_CACHE_LIMIT)
     return ic
 
 
@@ -111,7 +120,7 @@ def hamburger_icon(size: int = 18, color: str = "#ffffff") -> QIcon:
         p.fillRect(inset, y, width, thickness, col)
     p.end()
     ic = QIcon(pm)
-    _cache[key] = ic
+    _cache_set(_cache, key, ic, _ICON_CACHE_LIMIT)
     return ic
 
 
@@ -145,5 +154,5 @@ def icon_rotated(name: str, degrees: int, size: int = 18,
                 p.end()
                 pm = tinted
         ic = QIcon(pm)
-    _cache[key] = ic
+    _cache_set(_cache, key, ic, _ICON_CACHE_LIMIT)
     return ic

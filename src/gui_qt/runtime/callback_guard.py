@@ -43,7 +43,7 @@ def _report(where: str) -> None:
         tb += "[further reports from this site suppressed]\n"
     try:
         from Utils.app_log import app_log
-        app_log(f"[qt-guard] exception escaped {where} (suppressed):\n{tb}")
+        app_log(f"[qt-guard] exception escaped {where} (suppressed):\n{tb}", defer=True)
     except Exception:
         pass
     try:

@@ -63,6 +63,7 @@ def launch_entry(entry, *, game=None, executable=None, arguments=None, log=lambd
         if any(linked.get_deploy_active() for linked, _ in linked_profiles(
                 entry["provider_id"], [entry["id"]], installation=entry)):
             raise ProviderError("This application has a deployed Amethyst profile. Launch it from Amethyst's Play control.")
+    processes.claim_wine_prefix(entry["prefix_path"])
     lock = prefix_lock(entry["prefix_path"] or entry["game_path"])
     lock.__enter__()
     session = processes.current()

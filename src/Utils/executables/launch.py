@@ -1538,11 +1538,16 @@ def heroic_app_names_for_launch(game) -> list:
     runs only when neither is set, since generic launcher names collide
     across games (e.g. FalloutLauncher.exe ships with both Fallout 3 GOTY
     and classic Fallout on GOG)."""
+    from Games.heroic_appnames import canonical_heroic_app_name
+
     names = [n for n in (getattr(game, "heroic_app_names", []) or []) if n]
     saved = _saved_launcher_id(game, "heroic_app_name")
     if saved and saved not in names:
         # Saved first: it records what configure actually resolved to, so it
         # beats the handler's declared list.
+        saved = canonical_heroic_app_name(getattr(game, "game_id", ""), saved)
+        if saved in names:
+            names.remove(saved)
         names.insert(0, saved)
     if names:
         return names
@@ -1763,15 +1768,17 @@ def spawn_process_watched(cmd: list, *, env: "dict | None" = None,
         # start (me3 with no matching Proton, say) explains itself there, and
         # that explanation is what the failure popup should show instead of a
         # bare exit code.
-        tail = ""
+        tail = None
         if errfile is not None:
             try:
                 errfile.seek(0, os.SEEK_END)
                 size = errfile.tell()
-                errfile.seek(max(0, size - 4096))
-                tail = errfile.read().decode(errors="replace").strip()
+                offset = max(0, size - 4096)
+                errfile.seek(offset)
+                captured = errfile.read(4096).decode(errors="replace")
+                tail = captured.strip()
             except Exception:
-                tail = ""
+                pass
             finally:
                 try:
                     errfile.close()
@@ -1795,7 +1802,7 @@ def spawn_process_watched(cmd: list, *, env: "dict | None" = None,
                    "means it handed off to another process).")
         else:
             log_fn(f"{label}: exited with code {rc} after {elapsed:.1f}s")
-        for line in tail.splitlines()[-8:]:
+        for line in (tail or "").splitlines()[-8:]:
             if line.strip():
                 log_fn(f"{label}:   {line}")
 
@@ -2280,6 +2287,7 @@ def get_tool_prefix_env(
 
     if prefix_dir is None:
         prefix_dir = isolated_tool_prefix_dir(exe_path, proton_script.parent.name, game)
+    game_process.claim_wine_prefix(prefix_dir)
     is_new = not (prefix_dir / "pfx").is_dir()
     prefix_dir.mkdir(parents=True, exist_ok=True)
 
@@ -2410,7 +2418,7 @@ def prepare_prefix_tools_target(exe_path: Path, proton_name: str, game,
         return None
     env = dict(env, WINEPREFIX=str(prefix))
     log_fn(f"Prefix tools: {script} -> {prefix}")
-    return PrefixToolsTarget(exe_path.name, prefix, script, env)
+    return PrefixToolsTarget(exe_path.name, prefix, script, env, reporting_game=game)
 
 
 def shared_prefix_dir(proton_dir_name: str) -> Path:
@@ -2847,6 +2855,7 @@ def get_game_prefix_env(game, log_fn=_noop_log, *,
     entry = selected_entry(game, log=log_fn)
     if entry is not None:
         from amethyst_plugins.launcher_runtime import prefix_environment
+        game_process.claim_wine_prefix(entry["prefix_path"])
         return prefix_environment(entry, log_fn, read_only=read_only)
     from Utils.launchers.steam import (
         find_proton_for_game, find_steam_root_for_proton_script,
@@ -2859,6 +2868,7 @@ def get_game_prefix_env(game, log_fn=_noop_log, *,
                "- deploy/launch the game once, or pick a different prefix option.")
         return None
     log_fn(f"game prefix: {pfx}")
+    game_process.claim_wine_prefix(pfx)
 
     # winecfg's "Show dot files": tools launched into the game's prefix must be
     # able to browse to the manager's dot-dirs (profiles, staged mods) through
@@ -3187,7 +3197,8 @@ def run_tool_logged(
         )
     except OSError as exc:
         log_fn(f"{label}: failed to launch - {exc}")
-        launch_report.wizard_failure(owner, "proton", error=exc)
+        launch_report.wizard_failure(owner, "proton", error=exc,
+                                     game=game, runner_build=proton_script.parent.name)
         raise
 
     # Registered for the whole blocking read below: this loop is exactly where
@@ -3197,6 +3208,7 @@ def run_tool_logged(
         proc, label, proton_script,
         env.get("STEAM_COMPAT_DATA_PATH") or env.get("WINEPREFIX"),
         owner=owner)
+    output = launch_report.capture_wizard_output(owner)
     try:
         # A patcher can run for an hour with no input; without this the Deck
         # autosuspends mid-build and Wine rarely survives the resume.
@@ -3207,11 +3219,15 @@ def run_tool_logged(
                 line = line.rstrip("\n")
                 if line:
                     log_fn(f"{label}: {line}")
+                    if output is not None and time.monotonic() - started <= launch_report.EARLY_EXIT_SECONDS:
+                        output.add(line)
             rc = proc.wait()
     finally:
         stopped = _forget_live_tool(token)
     if not stopped:
-        launch_report.wizard_failure(owner, "proton", started=started, status=rc)
+        launch_report.wizard_failure(
+            owner, "proton", started=started, status=rc, game=game,
+            runner_build=proton_script.parent.name, output=output)
     if rc != 0:
         log_fn(f"{label}: exited with code {rc}")
     return rc
@@ -3268,7 +3284,8 @@ WINEPREFIX + Proton's bin on PATH, ``wine start.exe <exe>``), with only two
         wine_bin = Path(found) / "wine" if found else None
     if wine_bin is None or not wine_bin.is_file():
         log_fn(f"{label}: no bare wine binary found for {script.parent.name}.")
-        launch_report.wizard_failure(owner, "wine")
+        launch_report.wizard_failure(owner, "wine", game=game, runner_build=script.parent.name,
+                                     step="wine_binary_missing")
         return 1
     bin_dir = wine_bin.parent
 
@@ -3325,7 +3342,7 @@ WINEPREFIX + Proton's bin on PATH, ``wine start.exe <exe>``), with only two
         log_fn(f"{label}: failed to launch - {exc}")
         launch_report.mark_failed(f"{label}: failed to launch - {exc}", step="spawn_process", error=exc)
         if launch_report.current() is None:
-            launch_report.wizard_failure(owner, "wine", error=exc)
+            launch_report.wizard_failure(owner, "wine", error=exc, game=game, runner_build=script.parent.name)
         raise
     rep = launch_report.current()
     started = time.monotonic()
@@ -3336,6 +3353,7 @@ WINEPREFIX + Proton's bin on PATH, ``wine start.exe <exe>``), with only two
     # Same stranding risk as the Proton path - see the live-tool registry.
     token = _register_live_tool(proc, label, proton_script, compat_data,
                                 owner=owner)
+    output = launch_report.capture_wizard_output(owner) if rep is None else None
     try:
         with inhibit_sleep(f"{label} is running",
                            lambda m: log_fn(f"{label}: {m}")):
@@ -3344,12 +3362,15 @@ WINEPREFIX + Proton's bin on PATH, ``wine start.exe <exe>``), with only two
                 line = line.rstrip("\n")
                 if line:
                     log_fn(f"{label}: {line}")
+                    if output is not None and time.monotonic() - started <= launch_report.EARLY_EXIT_SECONDS:
+                        output.add(line)
             rc = proc.wait()
     finally:
         stopped = _forget_live_tool(token)
     launch_report.mark_exit(rep, started, rc, label)
     if rep is None and not stopped:
-        launch_report.wizard_failure(owner, "wine", started=started, status=rc)
+        launch_report.wizard_failure(owner, "wine", started=started, status=rc, game=game,
+                                     runner_build=script.parent.name, output=output)
     if rc != 0:
         log_fn(f"{label}: exited with code {rc}")
     return rc
@@ -3487,6 +3508,18 @@ def launch_game(game, log_fn=_noop_log) -> None:
             log_fn(f"Play: {reason}")
             launch_report.mark_failed(launch_report.actionable(reason), step="prepare_mod_loader", error=exc)
             return
+        from Utils.environment.sandbox import in_flatpak, resolve_document_portal_path
+        if (in_flatpak() and command[0] in {"mangohud", "gamemoderun", "gamescope"}
+                and shutil.which(command[0], path=launch_env.get("PATH")) is None):
+            from Utils.flatpak.env import flatpak_forward_env_args
+
+            host_cwd = resolve_document_portal_path(exe_path.parent)
+            native_paths = {str(exe_path), str(launcher)}
+            log_fn(f"Play: using the Flatpak host for {command[0]}.")
+            command = ["flatpak-spawn", "--host", f"--directory={host_cwd}",
+                       *flatpak_forward_env_args(launch_env),
+                       *(str(resolve_document_portal_path(arg)) if arg in native_paths else arg
+                         for arg in command)]
         command = forward_manager_env_through_flatpak_spawn(
             command, launch_env)
         log_fn(f"Play: launching native BepInEx via {launcher.name}: "
@@ -4221,6 +4254,7 @@ def launch_exe_via_proton(
             launch_report.mark_failed(step="proton_override_missing")
             return
         compat_data = tool_prefix_dir(exe_path, proton_script, prefix_mode, game)
+        game_process.claim_wine_prefix(compat_data)
         compat_data.mkdir(parents=True, exist_ok=True)
         log_fn(f"Run EXE: using {proton_script.parent.name} with "
                f"{prefix_mode} prefix at {compat_data}.")
@@ -4233,6 +4267,7 @@ def launch_exe_via_proton(
             log_fn("Run EXE: Proton prefix not configured for this game.")
             launch_report.mark_failed(step="prefix_missing")
             return
+        game_process.claim_wine_prefix(prefix_path)
 
         from Utils.launchers.bottles import is_bottles_prefix
         if not is_bottles_prefix(prefix_path):
@@ -4343,6 +4378,7 @@ def launch_exe_via_proton(
         launch_report.set_route("vfs_wine" if vfs_launch else "wine")
     elif umu_bin is not None:
         launch_report.set_route("vfs_umu" if vfs_launch else "umu")
+    launch_report.set_runner(proton_script.parent.name)
 
     # winecfg's "Show dot files", so the exe's own file dialogs can browse to
     # the manager's dot-dirs (profiles, staged mods). This resolver doesn't go
@@ -4448,6 +4484,7 @@ def launch_exe_via_proton(
 
     if winetricks_style:
         launch_report.set_route("wine")
+        launch_report.set_runner(proton_script.parent.name)
         # Per-exe opt-in mirrored from the wizards' Proton step: bypass the
         # Proton session and run bare `wine start.exe` against the resolved
         # prefix (see run_tool_winetricks_style). The prefix itself is still

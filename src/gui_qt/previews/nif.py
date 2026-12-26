@@ -3870,6 +3870,7 @@ class NifPreview(QWidget):
     # A texture source was picked: its opaque data, None = as the game loads.
     texture_source_changed = Signal(object)
 
+    @reporting_operation("nif_opengl")
     def __init__(self, path: "Path | None", display_name: str = "",
                  texture_roots: list[Path] | None = None,
                  archive_roots: list[Path] | None = None,
@@ -4033,6 +4034,7 @@ class NifPreview(QWidget):
 
         v.addWidget(bar)
 
+        mark_reporting_stage("check_opengl_support")
         gl_ok, gl_why = gl_status()
         _log(log_fn, f"viewer opening · OpenGL {'available' if gl_ok else 'UNAVAILABLE'}"
                      + (f" ({gl_why})" if not gl_ok else ""))
@@ -4045,6 +4047,7 @@ class NifPreview(QWidget):
             failure = ("qt_opengl_unavailable", None) if gl_ok else gl_probe_failure()
             if failure is not None:
                 reason, status = failure
+                mark_reporting_stage("probe_opengl")
                 report_failure(Failure.NIF_OPENGL, reason=reason, status=status, stage="probe_opengl",
                                graphics=gl_diagnostics())
             self._view = _NoGLViewport(gl_why or self.tr("Qt OpenGL support is unavailable."))

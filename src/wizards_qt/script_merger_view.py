@@ -225,7 +225,7 @@ class ScriptMergerView(WizardViewBase):
                 from Utils.wine.proton import install_dotnet_runtime
                 ok = install_dotnet_runtime(
                     "8", proton_script, env, prefix_path,
-                    log_fn=_wlog,
+                    log_fn=_wlog, wizard=self,
                     status_fn=lambda m: safe_emit(self._net8_status_sig, m, ""))
                 if not ok:
                     raise RuntimeError(

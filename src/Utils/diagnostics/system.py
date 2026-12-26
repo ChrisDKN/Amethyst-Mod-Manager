@@ -13,11 +13,46 @@ from __future__ import annotations
 import locale
 import os
 import platform
+import re
 import struct
 import sys
 from pathlib import Path
 
 _UNKNOWN = "Unknown"
+
+
+def native_build_ids() -> str:
+    libraries = re.compile(
+        r"(?:lib(?:Qt6(?:Core|Widgets|Gui|XcbQpa|WaylandClient)|python[0-9.]+|c|shiboken6|pyside6|"
+        r"GLX|EGL|xcb|wayland-client)|amethyst_filegraph\.abi3|Qt(?:Core|Gui|Widgets)\.abi3)\.so[.0-9]*"
+    )
+    identifiers = {}
+    try:
+        maps = Path("/proc/self/maps").read_text(errors="replace").splitlines()
+    except OSError:
+        return ""
+    for line in maps:
+        parts = line.split(maxsplit=5)
+        if len(parts) < 6 or "x" not in parts[1]:
+            continue
+        path = Path(parts[-1])
+        if not libraries.fullmatch(path.name) or path.name in identifiers:
+            continue
+        try:
+            with path.open("rb") as binary:
+                header = binary.read(65536)
+        except OSError:
+            continue
+        if not header.startswith(b"\x7fELF"):
+            continue
+        for length in (20, 16, 32):
+            note = struct.pack("<III4s", 4, length, 3, b"GNU\0")
+            start = header.find(note)
+            if start >= 0:
+                pos = start + len(note)
+                identifiers[path.name] = header[pos:pos + length].hex()
+                break
+    return "\n".join(f"{name} {value}" for name, value in sorted(identifiers.items()))
 
 
 def app_version() -> str:

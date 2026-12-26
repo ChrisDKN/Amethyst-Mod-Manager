@@ -714,9 +714,9 @@ class ProfileSettingsView(QWidget):
                 pass
         self.hide()
 
-    def set_current_profile(self, name: str):
+    def set_current_profile(self, name: str, *, refresh: bool = False):
         """Keep the ★ marker in sync if the top selector changes while open."""
-        if name != self._current_profile:
+        if refresh or name != self._current_profile:
             self._current_profile = name
             self._populate_list()
 

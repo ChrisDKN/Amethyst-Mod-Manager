@@ -84,8 +84,9 @@ if _MODULE_STARTUP_TIMING is not None:
 # log anyway. Shadowing the builtin makes every print(...) below crash-proof.
 from Utils.app_log import safe_print as print  # noqa: A004
 from Utils.diagnostics.crash_reports import (
-    mark_reporting_stage, record_reporting_warning, reporting_log, reporting_operation,
-    reporting_snapshot,
+    mark_reporting_stage, record_reporting_warning, reporting_breadcrumb, reporting_log,
+    record_application_warning, reporting_operation, reporting_snapshot, report_view,
+    start_watchdog, update_application, update_game_context,
 )
 from Utils.diagnostics.report_logs import classify_log_line
 
@@ -297,7 +298,7 @@ class _InstalledRoot:
 
 class MainWindow(QMainWindow, PluginPanelControls):
     _LOG_BATCH_SIZE = 1000
-    _LOG_FLUSH_INTERVAL_MS = 16
+    _LOG_FLUSH_INTERVAL_MS = 50
     _LOG_DISPLAY_LIMIT = 20000
     _LOG_DISPLAY_TRIM_AT = 22000
 
@@ -313,7 +314,6 @@ class MainWindow(QMainWindow, PluginPanelControls):
     _framework_statuses_ready = Signal(int, object)
     # Deploy/restore worker → UI thread (thread-safe queued connections).
     _op_progress = Signal(int, int, object)   # (done, total, phase|None)
-    _log_flush_ready = Signal()
     _op_done = Signal(str, bool, object, str)  # (kind, success, warnings, error)
     # Install worker → UI thread.
     _install_done = Signal(int, int, object)   # (ok_count, total, names-list)
@@ -381,9 +381,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
     # ui_hooks.warn from any backend thread → OK-only popup on the UI thread
     # ((title, message, card_h|None)).
     _warn_popup = Signal(str, str, object)
-    _play_toast_done = Signal(str, str)
+    _play_toast_done = Signal(object, str, str)
     # Game-process monitor → UI thread: (LaunchSession, is_running).
     _play_process_state = Signal(object, bool)
+    _play_dispatch_done = Signal(object)
     # Copy/Move-to-profile worker → UI thread (result dict).
     _copy_done = Signal(object)
     # Collection update: staging meta.ini scan (worker) → apply (UI).
@@ -392,6 +393,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
     _qu_resolved = Signal(object, object)         # (queue list, skipped list)
     _qu_downloaded = Signal(object, object)       # (dl_items list, failed list)
     _qu_dl_progress = Signal("qlonglong", "qlonglong")  # aggregate (cur_bytes, total_bytes; 64-bit: >2GB)
+    _reinstall_nexus_checked = Signal(object, bool, bool)
     _reinstall_downloaded = Signal(object, object, object, object)
     _reinstall_dl_progress = Signal("qlonglong", "qlonglong")  # aggregate bytes (64-bit)
     _thunderstore_reinstall_downloaded = Signal(object)
@@ -592,12 +594,15 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._op_done.connect(self._on_op_done)
         self._warn_popup.connect(self._show_warn_popup)
         self._play_toast_handle = None
-        self._play_toast_done.connect(self._end_play_toast)
-        self._play_session = None
-        self._play_stop_requested = None
+        self._play_toast_owner = None
+        self._play_toast_done.connect(self._resolve_play_toast)
+        self._play_sessions = {}
+        self._play_launching = None
+        self._play_stop_requested = set()
+        self._auto_deploy_after_play = False
         self._play_process_state.connect(self._on_play_process_state)
+        self._play_dispatch_done.connect(self._on_play_dispatched)
         self._init_log_file()   # one on-disk log file per session
-        self._log_flush_ready.connect(self._schedule_log_flush)
         app.aboutToQuit.connect(self._flush_all_logs)
         self._bsa_op_running = False
         self._bsa_op_done.connect(self._on_bsa_op_done)
@@ -786,6 +791,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._tabs.setCornerWidget(
             self._tab_notif_button, Qt.TopRightCorner)
         self._tabs.currentChanged.connect(self._sync_tab_notification_button)
+        self._tabs.currentChanged.connect(lambda _: report_view("tab", self._tabs.active_content()))
         self._sync_tab_notification_button()
         if startup_timing is not None:
             startup_timing.record(
@@ -893,10 +899,13 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # Quick Update: resolve (worker) → download (worker) → install (batch).
         self._quick_updating = False
         self._qu_dl_cancel = None
+        self._reinstall_nexus_job = None
         self._reinstall_dl_cancel = None
         self._qu_resolved.connect(self._on_qu_resolved)
         self._qu_downloaded.connect(self._on_qu_downloaded)
         self._qu_dl_progress.connect(self._on_qu_dl_progress)
+        self._nexus_connection.status_changed.connect(self._check_reinstall_nexus_account)
+        self._reinstall_nexus_checked.connect(self._on_reinstall_nexus_checked)
         self._reinstall_downloaded.connect(self._on_reinstall_downloaded)
         self._reinstall_dl_progress.connect(self._on_reinstall_dl_progress)
         self._thunderstore_reinstall_downloaded.connect(
@@ -1201,9 +1210,11 @@ class MainWindow(QMainWindow, PluginPanelControls):
         probe_started = _startup_time.perf_counter()
 
         def _run():
-            from gui_qt.runtime.gl_support import gl_status
+            from gui_qt.runtime.gl_support import gl_diagnostics, gl_status
+            from Utils.diagnostics.crash_reports import update_graphics
             try:
                 ok = gl_status()[0]
+                update_graphics(gl_diagnostics())
             except Exception:
                 ok = False
             timing = getattr(self, "_startup_timing", None)
@@ -1517,11 +1528,15 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # cached projection for the target profile.
         self._conflict_ui_profile_id = None
         self._conflict_ui_generation = 0
+        self._pending_mod_selection_view = None
+        self._mod_selection_timer = QTimer(self)
+        self._mod_selection_timer.setSingleShot(True)
+        self._mod_selection_timer.timeout.connect(self._apply_queued_mod_selection)
         mv, pv = self._modlist_view, self._plugin_view
         mv.selectionModel().selectionChanged.connect(
-            lambda *_: self._on_mod_selection_changed(mv))
+            lambda *_: self._queue_mod_selection_changed(mv))
         mv.model().groups_changed.connect(
-            lambda: self._on_mod_selection_changed()
+            lambda: self._queue_mod_selection_changed(self._selected_modlist_view())
             if mv.selectionModel().hasSelection() else None)
         pv.selectionModel().selectionChanged.connect(
             lambda *_: self._on_plugin_selection_changed())
@@ -1529,12 +1544,27 @@ class MainWindow(QMainWindow, PluginPanelControls):
     def _suppress_xpanel(self) -> bool:
         return getattr(self, "_xpanel_busy", False)
 
-    def _on_mod_selection_changed(self, view=None):
-        tab = getattr(self, "_modlist_tab", None)
-        if tab is not None and (tab.model._syncing or tab.model._publishing
-                                or tab._position is not None):
+    def _queue_mod_selection_changed(self, view):
+        if self._suppress_mod_selection():
             return
-        if self._suppress_xpanel():
+        # Qt can emit selectionChanged from inside beginRemoveRows().
+        self._pending_mod_selection_view = view
+        self._mod_selection_timer.start(0)
+
+    def _apply_queued_mod_selection(self):
+        view, self._pending_mod_selection_view = self._pending_mod_selection_view, None
+        tab = getattr(self, "_modlist_tab", None)
+        if view is self._modlist_view or (tab is not None and view is tab.view):
+            self._on_mod_selection_changed(view)
+
+    def _suppress_mod_selection(self):
+        tab = getattr(self, "_modlist_tab", None)
+        return self._suppress_xpanel() or (
+            tab is not None and (tab.model._syncing or tab.model._publishing
+                                 or tab._position is not None))
+
+    def _on_mod_selection_changed(self, view=None):
+        if self._suppress_mod_selection():
             return
         self._xpanel_busy = True
         try:
@@ -2054,6 +2084,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
     def _on_plugin_selection_changed(self, view=None):
         if self._suppress_xpanel():
             return
+        self._pending_mod_selection_view = None
         self._xpanel_busy = True
         try:
             mv, pv = self._modlist_view, view or self._plugin_view
@@ -2110,6 +2141,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         the modlist (Tk parity); a folder row clears it."""
         if self._suppress_xpanel():
             return
+        self._pending_mod_selection_view = None
         self._xpanel_busy = True
         try:
             mv = self._modlist_view
@@ -2260,12 +2292,11 @@ class MainWindow(QMainWindow, PluginPanelControls):
     def _blacklist_edit_error(self, game) -> str:
         if game is None or self._gs.game is not game:
             return self.tr("Select a game before editing its blacklist.")
-        session = getattr(self, "_play_session", None)
         if (self._deploy_running or self._install_running
                 or self._col_install_running or self._tool_busy
                 or getattr(self, "_staged_finish_running", False)
                 or getattr(self, "_staged_finish_queue", None)
-                or (session is not None and session.active)):
+                or self._play_in_use()):
             return self.tr("Wait for the current game, install, deployment, or tool operation to finish.")
         return ""
 
@@ -3103,6 +3134,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
     # ---- selector handlers -------------------------------------------------
     def _on_game_changed(self, name):
+        if name != self._gs.game_name and (self._play_in_use() or self._post_deploy_action):
+            self._notify(self.tr("Close running executables before switching games."), "warning")
+            self._game_selector.set_current(self._gs.game_name)
+            return
         if name in getattr(self, "_missing_game_paths", {}):
             if self._gs.game_name:
                 self._game_selector.set_current(self._gs.game_name)
@@ -3118,6 +3153,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             return
         self._cancel_req_manual_batch()
         self._cancel_downloads_nexus_lookup()
+        reporting_breadcrumb("application", "switch_game")
         self._gs.set_game(name)
         if getattr(self, "_fomod_choices_controller", None) is not None:
             self._fomod_choices_controller.profile_changed()
@@ -3281,6 +3317,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
     def _on_profile_changed(self, name):
         if name == self._gs.profile:
             return
+        if self._play_in_use() or self._post_deploy_action:
+            self._notify(self.tr("Close running executables before switching profiles."), "warning")
+            self._profile_selector.set_current(self._gs.profile)
+            return
         if self._tool_busy:
             self._notify(self.tr("{0} is running - switch profiles when it "
                                  "finishes.").format(self._tool_busy_label()),
@@ -3288,6 +3328,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._profile_selector.set_current(self._gs.profile)
             return
         self._cancel_req_manual_batch()
+        reporting_breadcrumb("application", "switch_profile")
         from Utils.diagnostics import performance as perftrace
         # End-to-end switch latency: the switch "feels done" only when the async
         # milestones land (meta → plugins → conflicts → final plugin pass), so
@@ -4145,12 +4186,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
         ConfirmOverlay.show_over(
             self, self.tr("Automatic diagnostic reports"),
-            self.tr("Enable automatic reporting to send crash and critical error reports to Sentry. "
-                    "Selected reports include system information and recent warnings and errors "
-                    "that may contain mod names and paths. "
-                    "Sentry receives your IP address when a report is sent.\n\n"
-                    "Reporting starts after your next restart. You can change this under "
-                    "Settings → General → Diagnostics."),
+            self.tr("Reporting starts after your next restart. Amethyst sends critical errors to Sentry "
+                     "as they happen and sends crash and freeze reports when it reopens. "
+                     "Reports can include system information, game and deployment details, plugin IDs and versions, "
+                     "mod counts, recent actions, code stacks, warnings and errors. These may contain mod names, "
+                     "paths and Nexus collection details. Sentry receives your IP address."
+                     "\n\nYou can change this under Settings → General → Diagnostics."),
             choose, confirm_label=self.tr("Enable reporting"),
             cancel_label=self.tr("Leave reporting off"), danger=False, card_h=310)
 
@@ -5469,7 +5510,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
             pause=cancel.pause, resume=cancel.resume, auto_open=False)
 
         def _worker():
-            from Nexus.nexus_download import NexusDownloader
+            from Nexus.nexus_download import DownloadResult, NexusDownloader
+            from Nexus.nexus_oauth import OAuthRefreshError
             from Utils.config_paths import get_download_cache_dir_for_game
             from gui_qt.runtime.safe_emit import safe_emit
             # Fetch mod + file info for accurate meta.ini (best-effort).
@@ -5498,12 +5540,23 @@ class MainWindow(QMainWindow, PluginPanelControls):
             )
             safe_emit(self._req_install_prog, dl_key, dl_label, 0, 0)
             downloader = NexusDownloader(api, download_dir=dest, report_api_failures=True)
-            result = downloader.download_from_nxm(
-                link, dest_dir=dest,
-                known_file_name=archive_name,
-                progress_cb=lambda d, t: safe_emit(
-                    self._req_install_prog, dl_key, dl_label, int(d), int(t)),
-                cancel=cancel)
+            try:
+                result = downloader.download_from_nxm(
+                    link, dest_dir=dest,
+                    known_file_name=archive_name,
+                    progress_cb=lambda d, t: safe_emit(
+                        self._req_install_prog, dl_key, dl_label, int(d), int(t)),
+                    cancel=cancel)
+            except OAuthRefreshError as exc:
+                if cancel.is_set():
+                    error = "Download cancelled"
+                elif exc.token_revoked:
+                    error = self.tr("Your Nexus session expired. Log in again in Settings ▸ Connections.")
+                else:
+                    error = self.tr("Could not refresh your Nexus session. Try the download again.")
+                result = DownloadResult(
+                    success=False, error=error, game_domain=link.game_domain,
+                    mod_id=link.mod_id, file_id=link.file_id)
             result.version_change = version_change
             result.fomod_request = fomod_request
             try:
@@ -6263,7 +6316,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 "_busy", "_checking", "_loading_package",
                 "_installing_mpi", "_installing_texture")))
         return not (
-            self._col_install_running or self._tool_busy or wabbajack_busy
+            self._col_install_running or self._tool_busy or wabbajack_busy or self._play_in_use()
             or getattr(self, "_install_running", False)
             or getattr(self, "_deploy_running", False)
             or getattr(self, "_filegraph_loading", False)
@@ -6339,14 +6392,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 self._reload_modlist()
                 self._reload_plugins()
             self._update_deployed_profile_highlight()
-            settings = getattr(self, "_profile_settings_view", None)
+            settings = self._tabs.content_for_key("profile_settings")
             if settings is not None:
-                settings.set_current_profile(current)
-                settings._populate_list()
-            groups = getattr(self, "_profile_groups_view", None)
+                settings.set_current_profile(current, refresh=True)
+            groups = self._tabs.content_for_key("profile_groups")
             if groups is not None:
-                groups.set_current_profile(current)
-                groups._populate()
+                groups.set_current_profile(current, refresh=True)
         self._sync_thunderstore_button()
         self._notify(self.tr("Wabbajack list '{0}' removed.").format(
             record.title), "success")
@@ -7091,6 +7142,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if record and record.get("previous"):
             self._run_collection_update(info)
             return
+        if ((installation is None or not installation.appended)
+                and self._block_deployed_collection_update(game, profile_dir)):
+            return
         try:
             if installation is None or not installation.appended:
                 write_collection_install_paused(profile_dir, False)
@@ -7131,16 +7185,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._notify(self.tr("Switch to profile '{0}' first, then Update.").format(pname),
                          "warning")
             return
-        from Utils.profiles.groups import profile_is_locked, is_group, member_of_groups
+        from Utils.profiles.groups import profile_is_locked, is_group
         if profile_is_locked(profile_dir) or is_group(profile_dir):
             self._col_install_finished()
             self._notify(self.tr("Unlock the collection profile before updating it."), "warning")
             return
-        if game.get_deploy_active() and game.get_last_deployed_profile() in {
-                pname, *member_of_groups(game, pname)}:
-            self._col_install_finished()
-            self._notify(self.tr("Restore the deployed profile or group before updating this collection."),
-                         "warning")
+        if self._block_deployed_collection_update(game, profile_dir):
             return
 
         # Compute the diff (old cached manifest vs the new mod list).
@@ -7241,6 +7291,20 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
         threading.Thread(target=worker, daemon=True,
                          name="col-update-scan").start()
+
+    def _block_deployed_collection_update(self, game, profile_dir):
+        from Utils.profiles.manage import ProfileError, _deployed_use
+
+        try:
+            if _deployed_use(game, profile_dir) is None:
+                return False
+        except ProfileError as exc:
+            self._notify(str(exc), "error")
+        else:
+            self._notify(self.tr("Restore the deployed profile or group before updating this collection."),
+                         "warning")
+        self._col_install_finished()
+        return True
 
     def _finish_collection_update(self, payload):
         if payload.get("error"):
@@ -7377,6 +7441,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
             if not profile_dir.is_dir():
                 self._col_install_finished()
                 self._notify(self.tr("Profile '{0}' not found.").format(append_profile_name), "error")
+                return
+            if ((update_context is not None or mode != "append")
+                    and self._block_deployed_collection_update(game, profile_dir)):
                 return
             if mode == "append":
                 overwrite_existing = bool(ov_existing)
@@ -7583,8 +7650,13 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
                     from Utils.operations import OperationBusy, OperationCancelled
                     if not isinstance(exc, (OperationBusy, OperationCancelled, InterruptedError)):
+                        from Utils.collections.installed import collection_diagnostics
+
                         report_failure(Failure.COLLECTION_INSTALL,
-                                       component=built_in_component(game, "Games"), error=exc)
+                                       component=built_in_component(game, "Games"), error=exc,
+                                       collection=collection_diagnostics(
+                                           game, ownership.record if ownership is not None else {}, mode=mode,
+                                           local=bool(info.get("bundle_zip") or self._col_r2_import)))
                 if ownership is not None:
                     try:
                         ownership.finish("incomplete")
@@ -8283,11 +8355,14 @@ class MainWindow(QMainWindow, PluginPanelControls):
             report.required_folders.extend(staged)
             if error:
                 if not report.has_failures:
+                    from Utils.collections.installed import collection_diagnostics
                     from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
 
+                    record = self._col_ownership.record if self._col_ownership is not None else {}
                     report_failure(Failure.COLLECTION_INSTALL, component=built_in_component(game, "Games"),
                                    reason="finalization_failed", workflow="collection_install",
-                                   stage="restore_local_bundle")
+                                   stage="restore_local_bundle",
+                                   collection=collection_diagnostics(game, record, mode="import", local=True))
                 report.failed_stages.append(error)
             else:
                 from Utils.collections.options import BUNDLE_PENDING
@@ -8389,13 +8464,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if not read_profile_settings(pdir).get("wabbajack_install_id"):
             self._notify(self.tr("The active profile isn't a Wabbajack profile."), "warning")
             return
-        session = getattr(self, "_play_session", None)
         if (self._tool_busy or self._deploy_running or self._install_running
                 or self._col_install_running or self._sort_running
                 or getattr(self, "_filegraph_loading", False)
                 or getattr(self, "_pending_rescan_index", False)
                 or getattr(self, "_staged_finish_running", False)
-                or (session is not None and session.active)):
+                or self._play_in_use()):
             self._notify(self.tr("Wait for the current operation to finish before resetting the load order."), "warning")
             return
         self._reset_running = True
@@ -9422,47 +9496,88 @@ class MainWindow(QMainWindow, PluginPanelControls):
                         "Downloads tab.").format(len(downloads)), "success")
 
     def _redownload_and_reinstall(self, items, version_changes=None, fomod_request=None):
-        """Reinstall mods whose install archive is gone by redownloading the
-        exact recorded file from Nexus (modid + fileid from meta.ini), then
-        installing via _install_paths with the mod's folder name forced (silent
-        Replace-All). Premium users get a direct download; non-premium users get
-        each mod's Nexus files page opened in the browser (site 'Download with
-        Mod Manager' flow). `items` = [(mod_name, domain, mod_id, file_id,
-        filename, installed_meta, installed_thunderstore_meta), …]."""
-        api = self._ensure_nexus_api()
+        if self._reinstall_nexus_job is not None or self._reinstall_dl_cancel is not None:
+            message = self.tr("A Nexus reinstall is already in progress.")
+            self._finish_fomod_reinstall(fomod_request, message=message)
+            self._notify(message, "warning")
+            return
+        connection = self._nexus_connection
+        self._reinstall_nexus_job = {
+            "game": self._gs.game, "profile": self._gs.profile_dir(),
+            "generation": connection.generation, "api": None,
+            "items": items, "version_changes": version_changes,
+            "fomod_request": fomod_request,
+        }
+        self._notify(self.tr("Checking Nexus account…"), "info")
+        if connection.api is None and not connection.clearing:
+            reporting_breadcrumb("reinstall", "restore_nexus_session")
+            connection.start_saved_login()
+        self._check_reinstall_nexus_account()
+
+    def _check_reinstall_nexus_account(self):
+        job = self._reinstall_nexus_job
+        connection = self._nexus_connection
+        if job is None or job["api"] is not None or connection.restoring:
+            return
+        if connection.generation != job["generation"]:
+            self._on_reinstall_nexus_checked(job, False, False)
+            return
+        api = connection.api
         if api is None:
-            self._finish_fomod_reinstall(fomod_request)
+            self._reinstall_nexus_job = None
+            self._finish_fomod_reinstall(job["fomod_request"])
             self._notify(
                 self.tr("Log in first: Settings ▸ Connections ▸ Nexus ▸ Login via SSO."),
                 "warning")
             return
-        game = self._gs.game
-        is_premium = False
-        try:
-            is_premium = bool(api.validate().is_premium)
-            if is_premium:
-                # [dev] force_manual_install = true → exercise the manual
-                # browser-download flow even on a premium account (same switch
-                # the browser / Change Version tabs honour).
-                from Utils.ui.config import load_force_manual_install
-                if load_force_manual_install():
-                    self._append_log("[reinstall] [dev] force_manual_install - "
-                                     "using the manual browser-download flow.")
-                    is_premium = False
-        except Exception:
-            pass
 
-        if not is_premium:
-            # Non-premium: same manual browser-download flow as the Nexus browser
-            # and Change Version tabs - if the archive is already on disk install
-            # it straight away, otherwise open the file's download page and watch
-            # the download folders so it auto-installs when the browser download
-            # lands (nxm:// 'Download with Mod Manager' also works and cancels
-            # the watch to avoid a double install).
-            self._start_reinstall_manual(items, version_changes=version_changes,
-                                         fomod_request=fomod_request)
+        job["api"] = api
+
+        def check():
+            reporting_breadcrumb("reinstall", "check_nexus_account")
+            try:
+                is_premium = bool(api.validate().is_premium)
+            except Exception as exc:
+                self._append_log(f"[reinstall] Nexus account check failed ({type(exc).__name__})")
+                return job, False, False
+            if not is_premium:
+                return job, False, False
+            try:
+                from Utils.ui.config import load_force_manual_install
+                return job, True, bool(load_force_manual_install())
+            except Exception:
+                return job, True, False
+
+        from gui_qt.runtime.worker import run_in_worker
+        run_in_worker(check, self._reinstall_nexus_checked, unpack=True,
+                      name="reinstall-nexus-account", error_result=(job, False, False))
+
+    def _on_reinstall_nexus_checked(self, job, is_premium, force_manual):
+        if job is not self._reinstall_nexus_job:
+            return
+        self._reinstall_nexus_job = None
+        connection = self._nexus_connection
+        request = job["fomod_request"]
+        if (connection.generation != job["generation"] or connection.api is not job["api"]
+                or self._gs.game is not job["game"] or self._gs.profile_dir() != job["profile"]):
+            message = self.tr("The game, profile, or Nexus login changed. Retry the reinstall.")
+            self._finish_fomod_reinstall(request, message=message)
+            self._notify(message, "warning")
+            return
+        if request is not None and not self._fomod_controller().valid_target(request):
             return
 
+        if force_manual:
+            self._append_log("[reinstall] [dev] force_manual_install - "
+                             "using the manual browser-download flow.")
+        if not is_premium or force_manual:
+            self._start_reinstall_manual(job["items"], version_changes=job["version_changes"],
+                                         fomod_request=request)
+            return
+        self._start_nexus_reinstall_downloads(job["api"], job["game"], job["items"],
+                                             job["version_changes"], request)
+
+    def _start_nexus_reinstall_downloads(self, api, game, items, version_changes, fomod_request):
         self._append_log(
             f"[reinstall] redownloading {len(items)} missing archive(s)…")
         self._notify(
@@ -9476,6 +9591,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             dl_workers = 8
 
         import threading
+        from gui_qt.runtime.worker import run_in_worker
         cancel = threading.Event()
         self._reinstall_dl_cancel = cancel
 
@@ -9566,10 +9682,11 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
             with ThreadPoolExecutor(max_workers=dl_workers) as pool:
                 list(pool.map(_one, items))
-            self._reinstall_downloaded.emit(dl_items, failed, fomod_request, cancel)
+            return dl_items, failed, fomod_request, cancel
 
-        threading.Thread(target=_download_all, daemon=True,
-                         name="reinstall-dl").start()
+        failed = [(name, "could not complete the download batch") for name, *_ in items]
+        run_in_worker(_download_all, self._reinstall_downloaded, name="reinstall-dl",
+                      unpack=True, error_result=([], failed, fomod_request, cancel))
 
     # ---- non-premium reinstall: browser download + folder watch ------------
     def _start_reinstall_manual(self, items, version_changes=None, fomod_request=None):
@@ -12343,8 +12460,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._tabs.close_tab("add_game")
         if name in self._gs.game_names:
             self._on_game_changed(name)
-            self._game_selector.set_current(name)
-        self._append_log(f"[game] selected {name}")
+            self._append_log(f"[game] selected {self._gs.game_name}")
 
     def _on_add_game_add(self, name: str):
         """An unconfigured game was picked → open the configure-game tab."""
@@ -12600,6 +12716,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._open_profile_groups_tab()
         elif which == "export":
             self._open_export_profile_tab()
+        elif which == "export_modlist":
+            self._export_modlist()
         elif which == "import":
             self._import_profile()
         elif which == "export_code":
@@ -12608,6 +12726,19 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._import_profile_code()
         else:
             self._append_log(f"[profile] {which} (not wired yet)")
+
+    def _export_modlist(self):
+        game = self._gs.game
+        if game is None or not game.is_configured():
+            self._notify(self.tr("No configured game selected."), "warning")
+            return
+        modlist_path = self._gs.modlist_path()
+        if modlist_path is None or not modlist_path.is_file():
+            self._notify(self.tr("No active profile to export."), "warning")
+            return
+        from gui_qt.profiles.modlist_export import ModListExportOverlay
+        ModListExportOverlay(self.window(), modlist_path, self._gs.staging_dir(),
+                             nexus_domain=game.nexus_game_domain)
 
     def _open_export_profile_tab(self):
         """Open the Export Profile panel scoped over the MODLIST panel (like Profile
@@ -13237,6 +13368,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         Tk top_bar._on_add_profile flow: reject an existing name, create via the
         neutral _create_profile, repopulate the selector, select + reload."""
         from Utils.games.registry import _create_profile, _profiles_for_game
+        if self._play_in_use() or self._post_deploy_action:
+            self._notify(self.tr("Close running executables before creating a profile."), "warning")
+            return
         game_name = self._gs.game_name
         if not game_name:
             return
@@ -13284,6 +13418,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         same backend state the Tk app writes (game deploy-state JSON via
         get_deploy_active / get_last_deployed_profile)."""
         game = self._gs.game
+        update_game_context(game)
         deployed = None
         try:
             if game is not None and game.get_deploy_active():
@@ -13326,6 +13461,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
             if p.name not in items:
                 self._play_exe_paths[p.name] = p
                 items.append(p.name)
+        scope = self._play_key(game.name)[:2]
+        items.extend(label for instance, profile, label in self._play_sessions
+                     if (instance, profile) == scope and label not in items)
         current = game.name
         pdir = self._gs.profile_dir()
         if pdir is not None:
@@ -13369,13 +13507,36 @@ class MainWindow(QMainWindow, PluginPanelControls):
         return icons
 
     def _update_play_btn_label(self, label: str):
-        session = getattr(self, "_play_session", None)
-        if session is not None and session.active:
-            self._play_btn.setText(self.tr("■  Stop"))
+        btn = getattr(self, "_play_btn", None)
+        if btn is None:
+            return
+        session = self._play_sessions.get(self._play_key(label))
+        running = bool(session and session.active
+                       and (session is not self._play_launching or session.preparing))
+        if bool(btn.property("running")) != running:
+            btn.setProperty("running", running)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+            btn.update()
+        if session is not None:
+            if running:
+                btn.setText(self.tr("■  Stopping…") if session.stopping else self.tr("■  Stop"))
+            else:
+                btn.setText(self.tr("Starting…"))
+            btn.setEnabled(running and not session.stopping)
             return
         game = self._gs.game
         is_game = game is not None and (label == game.name or self._is_nvforever_entry(label))
-        self._play_btn.setText(self.tr("▶  Play") if is_game else self.tr("▶  Run"))
+        btn.setText(self.tr("▶  Play") if is_game else self.tr("▶  Run"))
+        btn.setEnabled(getattr(self, "_deploy_controls_available", True)
+                       and self._play_launching is None)
+
+    def _play_key(self, label):
+        game = self._gs.game
+        return (game.instance_id, self._gs.profile_dir(), label) if game is not None else None
+
+    def _play_in_use(self):
+        return bool(self._play_sessions or self._play_launching)
 
     def _on_play_exe_selected(self, label):
         game = self._gs.game
@@ -13488,9 +13649,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._on_play_exe_selected(paths[0].name)
 
     def _on_play(self):
-        session = getattr(self, "_play_session", None)
-        if session is not None and session.active:
-            self._stop_play_session(session)
+        session = self._play_sessions.get(self._play_key(self._play_exe_selector.current()))
+        if session is not None:
+            if session.active and (session is not self._play_launching or session.preparing):
+                self._stop_play_session(session)
             return
         # An exception escaping a Qt slot only prints to stderr - invisible in
         # a flatpak/AppImage GUI launch, so the button would "do nothing".
@@ -13504,61 +13666,53 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 self._append_log(f"Play error:   {ln}")
             self._play_failed(f"{exc!r}")
 
-    def _new_play_session(self, label: str):
-        """Create the backend tracker used by this Play/Run attempt."""
+    def _new_play_session(self, entry: str, label: str, companions=()):
         from Utils.processes.game import LaunchSession
-        old = getattr(self, "_play_session", None)
-        if old is not None and not old.active:
-            old.cancel()
-        session = LaunchSession(label, log_fn=self._append_log)
+        session = LaunchSession(
+            label, log_fn=self._append_log, allow_exclusive=not companions,
+            companion_prefixes=frozenset(prefix for peer in companions
+                                         for prefix in peer.wine_prefixes))
         session.set_state_callback(
             lambda active, s=session: self._play_process_state.emit(s, active))
-        self._play_session = session
+        self._play_sessions[self._play_key(entry)] = session
+        self._play_launching = session
+        self._play_toast_owner = session
+        self._refresh_play_controls()
         return session
 
     def _on_play_process_state(self, session, running: bool):
-        """Reflect a worker-side launch lifecycle on the Play button."""
-        if session is not getattr(self, "_play_session", None):
+        key = next((key for key, value in self._play_sessions.items() if value is session), None)
+        if key is None:
             return
-        btn = getattr(self, "_play_btn", None)
-        if btn is None:
-            return
-        btn.setProperty("running", bool(running))
-        style = btn.style()
-        style.unpolish(btn)
-        style.polish(btn)
-        btn.update()
-        if running:
-            btn.setText(self.tr("■  Stop"))
-            self._play_exe_selector.setEnabled(False)
-            self._refresh_exe_settings_actions()
-            # The launched game/tool is using the deployed files until its
-            # Stop control disappears.  Keep Stop reachable, but prevent the
-            # neighbouring actions from changing those files underneath it.
-            self._set_deploy_buttons_enabled(False)
-            return
+        if not running:
+            del self._play_sessions[key]
+            if key[2] not in self._play_exe_paths and key[2] != self._gs.game_name:
+                self._refresh_play_selector()
+            if session in self._play_stop_requested:
+                self._play_stop_requested.discard(session)
+                self._notify(self.tr("{0} stopped").format(session.label), "info")
+        elif session in self._play_stop_requested and not session.stopping and session.active:
+            self._play_stop_requested.discard(session)
+            self._notify(self.tr("Could not confirm that {0} stopped.").format(session.label), "warning")
+        self._refresh_play_controls()
 
-        stopped_by_user = self._play_stop_requested is session
-        self._play_stop_requested = None
-        self._play_session = None
-        self._play_exe_selector.setEnabled(True)
+    def _on_play_dispatched(self, session):
+        if self._play_launching is session:
+            self._play_launching = None
+        self._refresh_play_controls()
+
+    def _refresh_play_controls(self):
+        self._set_deploy_buttons_enabled(getattr(self, "_deploy_controls_available", True))
         self._refresh_exe_settings_actions()
-        self._update_play_btn_label(self._play_exe_selector.current())
-        busy = (getattr(self, "_deploy_running", False)
-                or getattr(self, "_install_running", False)
-                or self._col_install_running or self._tool_busy)
-        self._set_deploy_buttons_enabled(not busy)
-        if stopped_by_user:
-            self._notify(self.tr("{0} stopped").format(session.label), "info")
+        if not self._play_in_use() and self._auto_deploy_after_play:
+            self._auto_deploy_after_play = False
+            self._maybe_auto_deploy()
 
     def _stop_play_session(self, session) -> None:
         """Handle the red Stop click without blocking the Qt event loop."""
-        if session.stopping:
-            return
         if session.stop():
-            self._play_stop_requested = session
-            self._play_btn.setText(self.tr("■  Stopping…"))
-            self._play_btn.setEnabled(False)
+            self._play_stop_requested.add(session)
+            self._refresh_play_controls()
             self._notify(
                 self.tr("Stopping {0}…").format(session.label), "info")
 
@@ -13592,6 +13746,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         """Resolve the Play toast. UI thread only - worker threads emit
         `_play_toast_done` instead. With no *text* the toast just disappears."""
         handle, self._play_toast_handle = self._play_toast_handle, None
+        self._play_toast_owner = None
         if handle is not None:
             handle.dismiss(text or None, state if text else None)
         elif text:
@@ -13599,7 +13754,13 @@ class MainWindow(QMainWindow, PluginPanelControls):
             # game dying seconds after it started. Say so anyway.
             self._notify(text, state)
 
-    def _play_failed(self, detail: str = "", entry: str = ""):
+    def _resolve_play_toast(self, session, text, state):
+        if self._play_toast_owner is session:
+            self._end_play_toast(text, state)
+        elif text and state == "error":
+            self._notify(text, state)
+
+    def _play_failed(self, detail: str = "", entry: str = "", *, session=None):
         """Popup for a Play click that never got anything running.
 
         Thread-safe - the signal hop puts the card on the UI thread. The advice
@@ -13629,11 +13790,60 @@ class MainWindow(QMainWindow, PluginPanelControls):
             if detail:
                 body += "\n\n" + self.tr("Details: {0}").format(detail)
         self._play_toast_done.emit(
-            self.tr("{0} did not launch").format(target), "error")
+            session, self.tr("{0} did not launch").format(target), "error")
         # The diagnosed message is several lines of instructions - give it room
         # so the fix is not scrolled out of sight.
         height = 420 if actionable else (340 if detail else 280)
         self._warn_popup.emit(self.tr("The game did not launch"), body, height)
+
+    def _dispatch_play(self, game, entry, label, executable, companions, launch, *, deploy_required):
+        from copy import copy
+        from threading import Thread
+        from Utils.executables.logs import capture
+        from Utils.operations import OperationBusy
+        from Utils.processes import game as game_process, report as launch_report
+        from Utils.processes.leases import register_desktop_launch
+
+        profile_dir = self._gs.profile_dir()
+        target_game = copy(game)
+        session = self._new_play_session(entry, label, companions)
+
+        def failed(detail):
+            session.discard_failed_handoff()
+            self._play_failed(detail, entry=label, session=session)
+
+        def run():
+            try:
+                with game_process.bind(session), capture(
+                        target_game, executable, label=label, log_fn=self._play_log) as log:
+                    with launch_report.report(failed, log_fn=self._append_log) as report:
+                        session.attach_launch_report(report)
+                        try:
+                            with register_desktop_launch(target_game, session, profile_dir, companions,
+                                                         deploy_required=deploy_required):
+                                launch(target_game, log)
+                        except (OperationBusy, game_process.LaunchConflict) as exc:
+                            report.mark_failed(launch_report.actionable(str(exc)), step="launch_conflict")
+                        except Exception as exc:
+                            log(f"Play error: {exc!r}")
+                            report.mark_failed(str(exc), step="launch_exception", error=exc)
+                        else:
+                            report.finish()
+                            if report.spawned:
+                                self._play_toast_done.emit(session, self.tr("{0} started").format(label), "success")
+            except Exception as exc:
+                self._append_log(f"Play error: {exc!r}")
+                failed(str(exc))
+            finally:
+                session.finish_dispatch()
+                self._play_dispatch_done.emit(session)
+
+        try:
+            Thread(target=run, daemon=True, name=f"play-{session.token[:8]}").start()
+        except Exception as exc:
+            session.cancel()
+            self._on_play_dispatched(session)
+            failed(str(exc))
 
     def _do_play(self, *, together_choice=None):
         game = self._gs.game
@@ -13648,9 +13858,30 @@ class MainWindow(QMainWindow, PluginPanelControls):
                                  "finishes.").format(self._tool_busy_label()),
                          "warning")
             return
-        import threading
         from Utils.executables import launch as exe_launch
-        label = self._play_exe_selector.current()
+        entry = label = self._play_exe_selector.current()
+        key = self._play_key(entry)
+        if key in self._play_sessions or self._play_launching is not None:
+            return
+        if (self._deploy_running or self._install_running or self._col_install_running
+                or self._staged_finish_running or self._staged_finish_queue or self._post_deploy_action):
+            self._notify(self.tr("Wait for the current manager operation to finish."), "warning")
+            return
+        companions = tuple(self._play_sessions.values())
+        if companions:
+            from Utils.bethesda import nvforever
+            from Utils.vfs import has_deployment_state
+            from Utils.wabbajack.runtime import uses_stock_game
+
+            if (self._is_nvforever_entry(entry) or any(
+                    active_key[:2] != key[:2] or active_key[2] == nvforever.LABEL
+                    for active_key in self._play_sessions)
+                    or getattr(game, "vfs_launch_enabled", False)
+                    or has_deployment_state(game) or uses_stock_game(game)
+                    or getattr(game, "native_launch_required", False)
+                    or any(peer.exclusive or peer.stopping for peer in companions)):
+                self._notify(self.tr("Close the running executables before using this launch route."), "warning")
+                return
         if self._is_nvforever_entry(label):
             self._play_nvforever(game)
             return
@@ -13691,13 +13922,20 @@ class MainWindow(QMainWindow, PluginPanelControls):
                            and skyrim_together.is_launcher(game, exe_path))
         if together_launch:
             exe_path = skyrim_together.find_launcher(game) or exe_path
+        if companions and (exe_path is None or exe_launch.is_game_launch_exe(game, exe_path)):
+            if any(name == game.name or (
+                    (path := self._play_exe_paths.get(name)) is not None
+                    and exe_launch.is_game_launch_exe(game, path))
+                    for _, _, name in self._play_sessions):
+                self._notify(self.tr("This game is already running."), "warning")
+                return
         # First breadcrumb of every launch: proves the click reached the
         # handler and records which dropdown entry it resolved to.
         self._append_log(
             f"Play: pressed - game '{game.name}', entry '{label}'"
             + ("" if exe_path is None else f" ({exe_path})"))
         callback = game.play_button_callback
-        if callback is not None:
+        if callback is not None and not companions:
             callback()
         self._start_play_toast(self.tr("Launching {0}…").format(label))
         if exe_path is not None:
@@ -13709,7 +13947,11 @@ class MainWindow(QMainWindow, PluginPanelControls):
             from Utils.wizards.plugins import wizard_tool_for_exe
             tool = wizard_tool_for_exe(game, exe_path.name)
             from Utils.wabbajack.runtime import authored_executable
-            if authored_executable(game, exe_path):
+            authored = authored_executable(game, exe_path)
+            if companions and (authored or tool is not None):
+                self._end_play_toast(self.tr("Close the running executables before starting this tool."), "warning")
+                return
+            if authored:
                 tool = None
             if tool is not None:
                 from wizards_qt import get_spec
@@ -13734,8 +13976,6 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 target = exe_launch.launch_shell_script
             else:
                 target = exe_launch.launch_exe_via_proton
-            workflow = ("play_framework" if exe_launch.is_framework_launch_exe(game, exe_path.name)
-                        else "play_executable")
 
             def _launch_exe():
                 # Physical deploys materialise the loader in the game root;
@@ -13749,40 +13989,15 @@ class MainWindow(QMainWindow, PluginPanelControls):
                         entry=label)
                     return
 
-                session = self._new_play_session(label)
+                def launch(launch_game, log):
+                    if together_choice:
+                        target(run_path, launch_game, log_fn=log,
+                               launch_settings_key=exe_launch.game_exe_key(launch_game))
+                    else:
+                        target(run_path, launch_game, log_fn=log)
 
-                def _run(run_path=run_path, session=session):
-                    # Worker-thread exceptions otherwise vanish to stderr, and
-                    # most launch paths fail by logging and returning - the
-                    # report catches both, plus a process that dies instantly.
-                    from Utils.processes import report as launch_report
-                    def _failed(detail):
-                        session.cancel()
-                        self._play_failed(detail, entry=label)
-
-                    from Utils.processes import game as game_process
-                    from Utils.executables.logs import capture
-                    with game_process.bind(session), capture(
-                            game, log_executable, label=label,
-                            log_fn=self._play_log) as log:
-                        with launch_report.report(_failed, game=game, workflow=workflow) as rep:
-                            session.attach_launch_report(rep)
-                            try:
-                                if together_choice:
-                                    target(run_path, game, log_fn=log,
-                                           launch_settings_key=exe_launch.game_exe_key(game))
-                                else:
-                                    target(run_path, game, log_fn=log)
-                            except Exception as exc:
-                                log(f"Run EXE error: {exc!r}")
-                                rep.mark_failed(f"{exc!r}", step="launch_exception", error=exc)
-                            else:
-                                rep.finish()
-                                if rep.spawned:
-                                    self._play_toast_done.emit(
-                                        self.tr("{0} started").format(label),
-                                        "success")
-                threading.Thread(target=_run, daemon=True).start()
+                self._dispatch_play(game, entry, label, log_executable, companions, launch,
+                                    deploy_required=needs_deploy)
 
             # Auto-detected script extenders must run against the CURRENT
             # profile's files: deploy first when the exe is only staged (not
@@ -13801,12 +14016,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
                         deployed = None
                     force_deploy = deployed != self._gs.profile
 
-            # Deploy exactly like the Deploy button, then launch once the
-            # (final, non-coalesced) deploy succeeds.
-            if can_deploy and (force_deploy
-                               or (together_choice
-                                   and exe_launch.load_deploy_before_launch(game))
-                               or exe_launch.load_deploy_on_run(game, exe_path.name)):
+            def _deploy_and_launch():
+                if self._play_in_use() or self._post_deploy_action:
+                    self._end_play_toast(self.tr("Wait for the current launch to finish."), "warning")
+                    return
                 self._set_play_toast(
                     self.tr("Deploying, then launching {0}…").format(label))
 
@@ -13817,43 +14030,53 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
                 self._post_deploy_action = _deploy_then_launch
                 self._on_deploy()
+
+            needs_deploy = can_deploy and (force_deploy
+                                           or (together_choice and exe_launch.load_deploy_before_launch(game))
+                                           or exe_launch.load_deploy_on_run(game, exe_path.name))
+            if companions:
+                if force_deploy:
+                    self._end_play_toast(self.tr("Close the running executables before deploying this executable."), "warning")
+                else:
+                    _launch_exe()
+            elif needs_deploy:
+                _deploy_and_launch()
             else:
+                if can_deploy and getattr(game, "vfs_launch_enabled", False):
+                    from Utils.vfs import has_deployment_state
+
+                    if not has_deployment_state(game):
+                        from gui_qt.dialogs.confirm import ConfirmOverlay
+
+                        self._end_play_toast()
+                        profile = self._gs.profile
+                        selected_entry = self._play_exe_selector.current()
+
+                        def _confirm_deploy(accepted):
+                            if (accepted and self._gs.game is game
+                                    and self._gs.profile == profile
+                                    and self._play_exe_selector.current() == selected_entry):
+                                self._start_play_toast(self.tr("Deploying, then launching {0}…").format(label))
+                                _deploy_and_launch()
+
+                        ConfirmOverlay.show_over(
+                            self, self.tr("Deploy profile before launching?"),
+                            self.tr("The selected executable needs the profile's virtual filesystem. "
+                                    "Deploy this profile, then launch {0}?").format(label),
+                            _confirm_deploy, confirm_label=self.tr("Deploy and Launch"),
+                            danger=False)
+                        return
                 _launch_exe()
             return
 
         # Game entry → optional deploy first, then Steam/Heroic/Proton routing.
+        needs_deploy = hasattr(game, "deploy") and exe_launch.load_deploy_before_launch(game)
+
         def _launch():
-            session = self._new_play_session(game.name)
+            self._dispatch_play(game, entry, label, None, companions, exe_launch.launch_game,
+                                deploy_required=needs_deploy)
 
-            def _run(session=session):
-                # Worker-thread exceptions otherwise vanish to stderr, and most
-                # launch paths fail by logging and returning - the report
-                # catches both, plus a process that dies instantly.
-                from Utils.processes import report as launch_report
-                def _failed(detail):
-                    session.cancel()
-                    self._play_failed(detail)
-
-                from Utils.processes import game as game_process
-                from Utils.executables.logs import capture
-                with game_process.bind(session), capture(
-                        game, label=game.name, log_fn=self._play_log) as log:
-                    with launch_report.report(_failed, game=game, workflow="play_game") as rep:
-                        session.attach_launch_report(rep)
-                        try:
-                            exe_launch.launch_game(game, log_fn=log)
-                        except Exception as exc:
-                            log(f"Play error: {exc!r}")
-                            rep.mark_failed(f"{exc!r}", step="launch_exception", error=exc)
-                        else:
-                            rep.finish()
-                            if rep.spawned:
-                                self._play_toast_done.emit(
-                                    self.tr("{0} started").format(game.name),
-                                    "success")
-            threading.Thread(target=_run, daemon=True).start()
-
-        if exe_launch.load_deploy_before_launch(game) and hasattr(game, "deploy"):
+        if not companions and needs_deploy:
             self._set_play_toast(
                 self.tr("Deploying, then launching {0}…").format(game.name))
 
@@ -13867,7 +14090,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         else:
             _launch()
 
-    def _play_nvforever(self, game):
+    def _play_nvforever(self, game, *, launcher=False):
         import threading
         from Utils.bethesda import nvforever
         from Utils.processes import game as game_process
@@ -13880,23 +14103,28 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if profile_dir is None:
             self._notify(self.tr("Select a New Vegas profile."), "warning")
             return
+        if launcher and (self._play_in_use() or self._tool_busy or self._deploy_running
+                         or self._install_running or self._col_install_running
+                         or self._staged_finish_running or self._staged_finish_queue or self._post_deploy_action):
+            self._notify(self.tr("Wait for the current manager operation to finish."), "warning")
+            return
 
-        label = nvforever.LABEL
+        label = self.tr("NVForever Launcher") if launcher else nvforever.LABEL
         self._start_play_toast(self.tr("Preparing {0}…").format(label))
-        session = self._new_play_session(label)
+        session = self._new_play_session(nvforever.LABEL, label)
         session.begin_preparation()
 
         def failed(detail):
-            session.cancel()
-            self._play_failed(launch_report.actionable(launch_report.strip_marker(detail)), entry=label)
+            self._play_failed(launch_report.actionable(launch_report.strip_marker(detail)),
+                              entry=label, session=session)
 
         def run():
             with game_process.bind(session), launch_report.report(
-                    failed, game=game, workflow="play_nvforever") as report:
+                    failed, log_fn=self._append_log) as report:
                 session.attach_launch_report(report)
                 report.set_route("native")
                 try:
-                    nvforever.launch(game, profile_dir, session, log_fn=self._play_log)
+                    nvforever.launch(game, profile_dir, session, log_fn=self._play_log, launcher=launcher)
                 except Exception as exc:
                     self._play_log(f"NVForever: {exc}")
                     if not session.stopping:
@@ -13905,12 +14133,20 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     if session.end_preparation():
                         report.finish()
                         if report.spawned and not session.finished:
-                            self._play_toast_done.emit(self.tr("{0} started").format(label), "success")
+                            message = (self.tr("NVForever Launcher opened. Close it and use Amethyst’s Play button to launch with your active mods.")
+                                       if launcher else self.tr("{0} started").format(label))
+                            self._play_toast_done.emit(session, message, "success")
                     elif session.stopping:
-                        self._play_toast_done.emit("", "info")
+                        self._play_toast_done.emit(session, "", "info")
                     session.finish_dispatch()
+                    self._play_dispatch_done.emit(session)
 
-        threading.Thread(target=run, daemon=True, name="nvforever-play").start()
+        try:
+            threading.Thread(target=run, daemon=True, name="nvforever-play").start()
+        except Exception as exc:
+            session.cancel()
+            self._on_play_dispatched(session)
+            failed(str(exc))
 
     def _on_play_action(self, which):
         game = self._gs.game
@@ -13919,12 +14155,14 @@ class MainWindow(QMainWindow, PluginPanelControls):
             return
         label = self._play_exe_selector.current()
         if self._is_nvforever_entry(label) and which in (
-                "settings", "display", "nvforever_folder", "logs", "steam"):
+                "settings", "display", "nvforever_launcher", "nvforever_folder", "logs", "steam"):
             from Utils.bethesda import nvforever
             if which == "settings":
                 self._open_wizard_tool_by_id(nvforever.WIZARD_ID)
             elif which == "display":
                 self._open_nvforever_display(game)
+            elif which == "nvforever_launcher":
+                self._play_nvforever(game, launcher=True)
             elif which == "steam":
                 self._open_nvforever_steam_shortcut(game)
             else:
@@ -13977,8 +14215,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if btn is None:
             return
         game = self._gs.game
-        session = getattr(self, "_play_session", None)
-        running = session is not None and session.active
+        running = self._play_in_use()
 
         actions = [
             (self.tr("Settings"),
@@ -13992,6 +14229,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
             actions = [
                 (self.tr("Install or Update NVForever"),
                  lambda: self._on_play_action("settings"), {"enabled": not running}),
+                (self.tr("Open NVForever Launcher"),
+                 lambda: self._on_play_action("nvforever_launcher"), {"enabled": not running}),
                 (self.tr("NVForever display settings…"),
                  lambda: self._on_play_action("display"), {"enabled": not running}),
                 (self.tr("Steam launch command…"), lambda: self._on_play_action("steam")),
@@ -14247,19 +14486,13 @@ class MainWindow(QMainWindow, PluginPanelControls):
             card_h=card_h if isinstance(card_h, int) else None)
 
     def _set_deploy_buttons_enabled(self, enabled: bool):
-        session = getattr(self, "_play_session", None)
-        play_running = session is not None and session.active
-        for b in (getattr(self, "_deploy_btn", None), getattr(self, "_restore_btn", None),
-                  getattr(self, "_play_btn", None)):
-            if b is not None:
-                # A running game's red Stop control must remain reachable even
-                # if its own play lock (or an install/deploy lock) disables the
-                # neighbouring actions.  Deploy/Restore remain disabled until
-                # the Stop control has returned to Play/Run.
-                if b is getattr(self, "_play_btn", None) and play_running:
-                    b.setEnabled(not session.stopping)
-                else:
-                    b.setEnabled(enabled and not play_running)
+        self._deploy_controls_available = enabled
+        mutation_enabled = enabled and not self._play_in_use()
+        for button in (getattr(self, "_deploy_btn", None), getattr(self, "_restore_btn", None)):
+            if button is not None:
+                button.setEnabled(mutation_enabled)
+        if getattr(self, "_play_exe_selector", None) is not None:
+            self._update_play_btn_label(self._play_exe_selector.current())
 
     @property
     def _col_install_running(self) -> bool:
@@ -14326,6 +14559,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         profile = self._gs.profile
 
         def _on_choice(result):
+            if result != "repack" and self._post_deploy_action is not None:
+                self._post_deploy_action = None
+                self._end_play_toast()
             if result is None:
                 return
             if result == "steam":
@@ -14409,6 +14645,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                       timing_origin=None):
         """Run the deploy worker for *game* / *profile* without re-prompting
         (used by the Mewgenics 'repack' choice, which has already decided)."""
+        if self._defer_deploy_for_play(silent):
+            return
         if self._deploy_running:
             self._deploy_rerun_pending = True
             self._auto_deploy_in_progress = False
@@ -14521,6 +14759,16 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def _defer_deploy_for_play(self, silent):
+        if not self._play_in_use():
+            return False
+        self._auto_deploy_in_progress = False
+        if silent:
+            self._auto_deploy_after_play = True
+        else:
+            self._notify(self.tr("Close the running executables before deploying."), "warning")
+        return True
+
     def _on_deploy(self, silent: bool = False):
         """Deploy the current game/profile. *silent* (used by auto-deploy)
         suppresses the progress popup + interim toast so rapid mod toggles
@@ -14528,6 +14776,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
         surface (Tk parity: top_bar._run_deploy silent=)."""
         import time
         timing_origin = time.perf_counter()
+        if self._defer_deploy_for_play(silent):
+            return
         game = self._gs.game
         if game is None or not game.is_configured():
             self._auto_deploy_in_progress = False
@@ -14583,6 +14833,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
         Restore is synchronous because the app is exiting and mirrors the Tk
         gui.py shutdown path.
         """
+        if self._play_launching is not None or any(session.stopping for session in self._play_sessions.values()):
+            event.ignore()
+            self._notify(self.tr("Wait for the executable to start or stop before closing Amethyst."), "warning")
+            return
         store = getattr(self, "_plugin_store", None)
         if store is not None:
             if store.busy or store.confirming:
@@ -14622,7 +14876,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
             if not self._wabbajack_shutdown_timer.isActive():
                 self._wabbajack_shutdown_timer.start(100)
             return
+        update_application(phase="shutdown")
+        reporting_breadcrumb("application", "close_main_window")
         self._cancel_downloads_nexus_lookup()
+        self._reinstall_nexus_job = None
         archive_preview = self._tabs.content_for_key("downloads_archive_preview")
         if archive_preview is not None:
             archive_preview.tab_closing()
@@ -14666,7 +14923,11 @@ class MainWindow(QMainWindow, PluginPanelControls):
             return
         log_fn = lambda m: print(f"[restore-on-close] {m}", flush=True)
         log_fn(f"restoring {len(games)} game(s)...")
+        running_games = {game_id for game_id, _, _ in self._play_sessions}
         for game in games:
+            if game.instance_id in running_games:
+                log_fn(f"skipping {game.name} because an executable is still running")
+                continue
             original_profile_dir = getattr(game, "_active_profile_dir", None)
             try:
                 profile = (
@@ -14687,6 +14948,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         game = self._gs.game
         if game is None:
             self._notify(self.tr("No configured game selected."), "warning")
+            return
+        if self._play_in_use():
+            self._notify(self.tr("Close the running executables before restoring."), "warning")
             return
         if self._deploy_running:
             self._notify(self.tr("A deploy is in progress - try again shortly."), "warning")
@@ -15115,6 +15379,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         actions.extend([
             (self.tr("Export profile…"), lambda: self._on_profile_action("export")),
             (self.tr("Import profile…"), lambda: self._on_profile_action("import")),
+            (self.tr("Export mod list…"), lambda: self._on_profile_action("export_modlist")),
             (self.tr("Export code…"), lambda: self._on_profile_action("export_code")),
             (self.tr("Import code…"), lambda: self._on_profile_action("import_code")),
         ])
@@ -15784,7 +16049,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             busy |= (not self._can_remove_installed_wabbajack()
                      or any(bool(getattr(self, name, False)) for name in (
                          "_reset_running", "_staged_finish_queue", "_active_downloads",
-                         "_play_session", "_xpanel_busy", "_copy_running", "_manifest_dl_running",
+                         "_xpanel_busy", "_copy_running", "_manifest_dl_running",
                          "_sort_running", "_overlap_running", "_requirement_save_running",
                          "_manual_app_update_running"))
                      or getattr(getattr(self, "_installed_wabbajack_view", None), "_busy", False))
@@ -16114,6 +16379,16 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._set_tool_lock(key, "", False)
             raise
 
+    def _mod_has_nif_meshes(self, mod_name: str) -> bool:
+        from Utils.assets.catalog import mod_has_assets
+
+        data = self._conflict_data
+        profile_dir = self._gs.profile_dir()
+        if (data is None or profile_dir is None
+                or data.profile_id != str(profile_dir.resolve(strict=False))):
+            return False
+        return mod_has_assets(data.snapshot, mod_name, game=self._gs.game)
+
     def _open_nif_viewer_for_mod(self, mod_name: str):
         """Right-click ▸ Open in NIF Viewer: the mesh browser scoped to one
         mod's meshes. One tab per mod, but still under the wizard: key prefix
@@ -16179,7 +16454,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             return False
         # _start_deploy refuses while a texture tool holds the lock - bail here
         # so the on_done hook isn't left dangling for the next deploy to fire.
-        if self._tool_busy:
+        if self._tool_busy or self._play_in_use():
             return False
         self._deploy_done_hooks.append(on_done)
         self._on_deploy()
@@ -16200,7 +16475,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # refuses while an install (or a texture tool) owns the shared game.
         if getattr(self, "_install_running", False) or self._col_install_running:
             return False
-        if self._tool_busy:
+        if self._tool_busy or self._play_in_use():
             return False
         self._restore_done_hooks.append(on_done)
         self._on_restore()
@@ -17002,6 +17277,55 @@ class MainWindow(QMainWindow, PluginPanelControls):
             card_h=400,
         )
 
+    def _repair_truncated_install_archive(self, archive: Path) -> Path | None:
+        from Nexus.nexus_download import NexusDownloader
+        from Nexus.nexus_meta import managed_download_identity
+        from Utils.archives.identify import is_truncated_7z
+        from Utils.config_paths import get_download_cache_dir_for_game
+
+        if not is_truncated_7z(archive) or archive.is_symlink():
+            return archive
+        identity = managed_download_identity(archive)
+        cache = get_download_cache_dir_for_game(self._install_game.name)
+        if identity is None or archive.parent.resolve() != cache.resolve():
+            return archive
+
+        domain, mod_id, file_id = identity
+        if not re.fullmatch(r"[a-z0-9_-]+", domain):
+            return archive
+        api = self._nexus_api
+        if api is None:
+            self._append_log(f"Install failed: {archive.name} is incomplete. "
+                             "Sign in to Nexus Mods and try again.")
+            return None
+
+        import time
+        link = getattr(self, "_nxm_resume_links", {}).get(identity)
+        valid_link = link is not None and link.expires > time.time()
+        if not valid_link and not api.validate().is_premium:
+            self._append_log(f"Install failed: {archive.name} is incomplete. "
+                             "Click Mod Manager Download on Nexus to replace it: "
+                             f"https://www.nexusmods.com/{domain}/mods/{mod_id}"
+                             f"?tab=files&file_id={file_id}")
+            return None
+
+        self._append_log(f"{archive.name} is incomplete. Downloading a fresh copy from Nexus Mods.")
+
+        def progress(done, total):
+            percent = min(100, done * 100 // total) if total else 0
+            self._op_progress.emit(percent, 100 if total else 0, self.tr("Redownloading archive…"))
+
+        downloader = NexusDownloader(api, download_dir=archive.parent, report_api_failures=True)
+        if valid_link:
+            result = downloader.download_from_nxm(link, known_file_name=archive.name, progress_cb=progress)
+        else:
+            result = downloader.download_file(domain, mod_id, file_id,
+                                              known_file_name=archive.name, progress_cb=progress)
+        if result.success and result.file_path:
+            return result.file_path
+        self._append_log(f"Could not redownload {archive.name}: {result.error}")
+        return None
+
     def _install_next(self):
         """Pop the next queued archive: prepare it on a worker; the prepared
         result comes back on _prepared_ready (UI thread)."""
@@ -17027,8 +17351,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
             from Utils.mods.install import prepare_archive
             prepared = None
             try:
+                archive = self._repair_truncated_install_archive(Path(path))
+                if archive is None:
+                    self._prepared_ready.emit(None)
+                    return
                 prepared = prepare_archive(
-                    path, self._install_game, self._install_profile_dir,
+                    str(archive), self._install_game, self._install_profile_dir,
                     log_fn=lambda m: self._append_log(str(m)),
                     progress_fn=lambda d, t, ph=None: self._op_progress.emit(d, t, ph),
                     prebuilt_meta=meta,
@@ -17076,6 +17404,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
         def driver():
             from concurrent.futures import ThreadPoolExecutor
+            from Utils.archives.identify import is_truncated_7z
             from Utils.mods.install import prepare_archive, finish_install
             from Utils.archives.budget import (ExtractionMemoryBudget,
                                               probe_archive)
@@ -17099,6 +17428,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 est = 0
                 acquired = False
                 try:
+                    if is_truncated_7z(Path(path)):
+                        with lock:
+                            deferred.append(path)
+                        return
                     self._append_log(f"Installing: {name_for_log}")
                     # One archive probe supplies FOMOD detection, the memory
                     # reservation and extraction placement below.
@@ -17177,7 +17510,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         def _proceed():
             if deferred:
                 self._append_log(
-                    f"Installing {len(deferred)} deferred FOMOD/BAIN mod(s)…")
+                    f"Installing {len(deferred)} deferred mod(s)…")
             self._install_queue = deferred
             self._install_next()
 
@@ -17259,9 +17592,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             # handoff sentinel so _on_one_install_done just advances the queue
             # without a rename prompt or an ok-count (the wizard owns those).
             self._install_handoffs = getattr(self, "_install_handoffs", 0) + 1
-            archive = getattr(prepared, "archive", None)
-            if archive is not None:
-                self._install_handoff_paths.add(str(archive))
+            self._install_handoff_paths.add(self._install_current_path)
             self._one_install_done.emit(_WIZARD_HANDOFF)
         else:
             self._run_finish_install(prepared, None)
@@ -18277,9 +18608,13 @@ class MainWindow(QMainWindow, PluginPanelControls):
         for sig in (self._modlist_model.layoutChanged,
                     self._modlist_model.groups_changed,
                     self._modlist_model.rowsMoved,
-                    self._modlist_model.rowsInserted,
-                    self._modlist_model.rowsRemoved):
+                    self._modlist_model.rowsInserted):
             sig.connect(self._on_modlist_layout_changed)
+        # Defer row hiding until Qt has finished processing the removal.
+        removal_refresh = QTimer(self)
+        removal_refresh.setSingleShot(True)
+        removal_refresh.timeout.connect(self._on_modlist_layout_changed)
+        self._modlist_model.rowsRemoved.connect(lambda *_: removal_refresh.start())
         return self._modlist_view
 
     def _selected_modlist_view(self):
@@ -18981,8 +19316,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 or self._col_install_running or self._tool_busy
                 or self._staged_finish_running or self._staged_finish_queue):
             return self.tr("Wait for the current archive, install, deployment, or tool operation to finish.")
-        session = getattr(self, "_play_session", None)
-        if session is not None and session.active:
+        if self._play_in_use():
             return self.tr("Close the game before packing or unpacking.")
         if ops.is_profile_deployed(game, profile_dir):
             return self.tr("These mod folders are deployed. Run Restore before packing or unpacking.")
@@ -20046,6 +20380,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._modlist_view.on_clear_conflict_filter = self._clear_conflict_filter
         self._modlist_view.conflict_filter_anchor = self._conflict_filter_anchor
         # Open in NIF Viewer: right-click item on a Bethesda mod with meshes.
+        self._modlist_view.has_nif_meshes = self._mod_has_nif_meshes
         self._modlist_view.on_open_nif_viewer = self._open_nif_viewer_for_mod
         # Mod removal strips plugins from plugins.txt/loadorder.txt - reload the
         # plugin panel so the removed plugins disappear without a manual refresh.
@@ -20187,6 +20522,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
         meta_started = False
         if entries and staging is not None:
             import threading
+            from gui_qt.runtime.safe_emit import safe_emit
+            meta_ready = self._modlist_meta_ready
             if context_changed:
                 self._set_filegraph_loading(True)
             ignored = self._ignored_missing_reqs
@@ -20233,7 +20570,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     # substantially larger than the actual model update.
                     startup_meta_timings[meta_gen] = (
                         startup_meta, _startup_time.perf_counter())
-                self._modlist_meta_ready.emit(meta_gen, payload)
+                safe_emit(meta_ready, meta_gen, payload)
 
             self._conflicts_after_meta = (
                 meta_gen, rescan_index, startup_timing)
@@ -20533,6 +20870,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         entries = self._modlist_model.natural_entries()
         mods = [e for e in entries if not e.is_separator and not e.is_group_header]
         enabled = sum(1 for e in mods if e.enabled)
+        update_application(mod_count=len(mods), enabled_mod_count=enabled)
         lbl.setText(f"{enabled} / {len(mods)}")
         lbl.setToolTip(self.tr("{0} enabled of {1} mods").format(enabled, len(mods)))
 
@@ -21884,7 +22222,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
                 record_reporting_warning("LOOT plugin source preparation failed", exc)
                 report_failure(Failure.LOOT_SORT, component=built_in_component(game, "Games"),
-                               reason="plugin_sources")
+                               reason="plugin_sources", error=exc)
             return
         # Snapshot what the apply step needs (no model access mid-flight).
         from threading import Event
@@ -21939,6 +22277,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
         @reporting_operation("loot_sort")
         def sort():
+            from LOOT.game_view import LootSourceChangedError
             from LOOT.loot_sorter import LootCycleError, LootMasterlistError, LootPluginError, sort_plugins
             from Utils.app_log import app_log
             # Route libloot's status lines (and, via run_in_worker's exception
@@ -21947,13 +22286,17 @@ class MainWindow(QMainWindow, PluginPanelControls):
             # to a stdout print(), so users never saw why a sort failed.
             try:
                 return sort_plugins(log_fn=reporting_log(lambda m: app_log(f"[loot] {m}")), **kw)
+            except (LootCycleError, LootSourceChangedError) as exc:
+                app_log(f"[loot] {exc}")
+                return exc
             except Exception as exc:
                 if (not refresh and not cancel_event.is_set()
-                        and not isinstance(exc, (LootCycleError, LootPluginError))):
+                        and not isinstance(exc, LootPluginError)):
                     from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
                     record_reporting_warning("LOOT sort failed", exc)
                     report_failure(Failure.LOOT_SORT, component=built_in_component(game, "Games"),
-                                   reason="masterlist" if isinstance(exc, LootMasterlistError) else "sort_worker")
+                                   reason="masterlist" if isinstance(exc, LootMasterlistError) else "sort_worker",
+                                   error=exc)
                 raise
 
         run_in_worker(sort, self._sort_plugins_ready, name="loot-sort")
@@ -21981,6 +22324,14 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if (ctx.get("input_state") != self._loot_input_state(ctx.get("userlist_path"))
                 or getattr(self, "_deploy_running", False)):
             self._notify(self.tr("Plugin state changed while LOOT was running. Run LOOT again."), "info")
+            return
+        from LOOT.game_view import LootSourceChangedError
+        from LOOT.loot_sorter import LootCycleError
+        if isinstance(result, LootCycleError):
+            self._notify(self.tr("LOOT found a cyclic plugin dependency. See the log for details."), "warning")
+            return
+        if isinstance(result, LootSourceChangedError):
+            self._notify(self.tr("Files changed while LOOT was running. Run LOOT again."), "warning")
             return
         if result is None:
             self._notify(
@@ -22709,11 +23060,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
         elif isinstance(error, Exception) and not isinstance(
                 error, (FileGraphBusy, FileGraphCancelled, FileGraphStale,
                         OperationBusy, OperationCancelled, InterruptedError)):
-            from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
+            from Utils.diagnostics.crash_reports import Failure, report_failure
 
-            report_failure(Failure.FILEGRAPH_PROFILE_LOAD,
-                           component=built_in_component(self._gs.game, "Games"), error=error,
-                           workflow="filegraph", stage="build_profile_graph", **(diagnostics or {}))
+            stages = (diagnostics or {}).get("breadcrumbs", ())
+            stage = stages[-1]["message"] if stages else "build_profile_graph"
+            report_failure(Failure.FILEGRAPH_PROFILE_LOAD, game=self._gs.game, error=error,
+                           workflow="filegraph", stage=stage, **(diagnostics or {}))
         self._notify(self.tr(
             "Could not load the profile file graph. See the log for details."),
             "error")
@@ -22813,6 +23165,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             return
         self._clear_filegraph_progress(gen)
         self._set_filegraph_loading(False)
+        snapshot = data.snapshot
         if timing is not None:
             timing.mark("conflict result reached the Qt thread")
         # This build's result is accepted. If it performed the latched full
@@ -22820,7 +23173,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # A rescan that was superseded mid-build never reaches here, so its
         # latch survives for the next build - the request can't be lost.
         _did = getattr(self, "_conflict_gen_did_rescan", None)
-        if _did is not None and _did[0] == gen and _did[1]:
+        if snapshot is not None and _did is not None and _did[0] == gen and _did[1]:
             self._pending_rescan_index = False
         from Utils.diagnostics.performance import span
         # Profile-switch milestone: the conflict/filemap build (usually the
@@ -22844,7 +23197,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 == resolution_delta.base_generation
         )
         incremental_delta = bool(
-            getattr(data, "projection_is_incremental", False)
+            snapshot is not None
+            and getattr(data, "projection_is_incremental", False)
             and resolution_delta is not None
             and not resolution_delta.full_rebuild
             and resolution_delta.base_generation > 0
@@ -22878,7 +23232,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             # These maps now describe the on-disk modlist - arm the move
             # fast-path (see _move_skips_rebuild). Only valid if no newer
             # rebuild was queued meanwhile; the gen check above ensures that.
-            self._conflict_maps_current = True
+            self._conflict_maps_current = snapshot is not None
             phase_started = timing.now() if timing is not None else None
             with span("model.apply_conflict_delta" if incremental_delta
                       else "model.set_filemap_results"):
@@ -23017,8 +23371,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
             # immutable snapshot.  Record the baseline only after they have all
             # accepted it, so a later native delta cannot be applied to a
             # partially reset/profile-mismatched UI.
-            self._conflict_ui_profile_id = data.profile_id
-            self._conflict_ui_generation = data.snapshot.generation
+            self._conflict_ui_profile_id = data.profile_id if snapshot is not None else None
+            self._conflict_ui_generation = snapshot.generation if snapshot is not None else 0
             if timing is not None and plugins_reload_needed:
                 timing.mark("post-conflict Plugins reload queued")
         if getattr(self, "_deploy_refresh_pending", False):
@@ -23044,7 +23398,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 self._restore_refresh_pending = False
                 self._restore_refresh_conflicts_done = False
         phase_started = timing.now() if timing is not None else None
-        self._maybe_auto_deploy()
+        if snapshot is not None:
+            self._maybe_auto_deploy()
         if timing is not None:
             timing.mark("post-conflict auto-deploy check complete",
                         phase_started=phase_started)
@@ -23398,6 +23753,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
             view.on_move = lambda paths: self._archive_actions.move(paths, view=view)
             view.on_toggle_hidden = self._on_downloads_toggle_hidden
             view.on_remove = lambda paths: self._archive_actions.remove(paths, view=view)
+            view.on_open_file = self._open_disk_path
+            view.on_open_folder = lambda folder: self._open_folder_path(
+                folder, self.tr("File location"))
             view.on_inspect = self._open_download_archive_tab
             view.on_nexus_page = self._on_downloads_nexus_page
             view.on_cancel_download = self._cancel_download
@@ -23771,7 +24129,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
         # Nexus username at the far right; hover shows API rate-limit usage.
         from gui_qt.nexus.footer import NexusFooterLabel
-        self._nexus_footer = NexusFooterLabel(lambda: getattr(self, "_nexus_api", None))
+        self._nexus_footer = NexusFooterLabel(self._nexus_connection, bar)
         h.addWidget(self._nexus_footer)
 
         self._log_open_widgets = [self._errors_lbl, self._warnings_lbl,
@@ -23847,11 +24205,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
         kept in sync with the on-screen log by the batched log drain."""
         self._log_pending = deque()
         self._log_pending_lock = Lock()
-        self._log_flush_scheduled = False
         self._log_flush_timer = QTimer(self)
-        self._log_flush_timer.setSingleShot(True)
         self._log_flush_timer.setInterval(self._LOG_FLUSH_INTERVAL_MS)
         self._log_flush_timer.timeout.connect(self._flush_log_queue)
+        self._log_flush_timer.start()
         self._log_file = None
         self._log_file_error = None
         self._log_file_error_reported = False
@@ -23950,35 +24307,18 @@ class MainWindow(QMainWindow, PluginPanelControls):
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         with self._log_pending_lock:
             self._log_pending.append((line, timestamp))
-            request_flush = not self._log_flush_scheduled
-            self._log_flush_scheduled = True
-        if request_flush:
-            self._log_flush_ready.emit()
-
-    def _schedule_log_flush(self):
-        if not self._log_flush_timer.isActive():
-            self._log_flush_timer.start()
 
     def _flush_log_queue(self):
         batch = []
         with self._log_pending_lock:
             while self._log_pending and len(batch) < self._LOG_BATCH_SIZE:
                 batch.append(self._log_pending.popleft())
-            more = bool(self._log_pending)
-            if not more:
-                self._log_flush_scheduled = False
         self._append_log_batch(batch)
-        if more:
-            self._log_flush_timer.start()
 
     def _flush_all_logs(self):
-        timer = getattr(self, "_log_flush_timer", None)
-        if timer is not None:
-            timer.stop()
         while True:
             with self._log_pending_lock:
                 if not self._log_pending:
-                    self._log_flush_scheduled = False
                     break
                 batch = list(self._log_pending)
                 self._log_pending.clear()
@@ -23993,6 +24333,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
             (line, classify_log_line(line), timestamp)
             for line, timestamp in batch
         ]
+        for line, severity, _ in records:
+            if severity:
+                record_application_warning(line, severity)
         self._log_lines.extend(records)
         banner_len = min(getattr(self, "_log_banner_len", 0),
                          len(self._log_lines))
@@ -24681,7 +25024,10 @@ def run(startup_timing=None) -> int:
     # mid-resize (see _Viewport.resizeEvent). Users can still opt in by exporting
     # QT_XCB_GL_INTEGRATION themselves - Qt reads it without our help.
     phase_started = _startup_time.perf_counter()
+    reporting_breadcrumb("application", "create_qt_application")
     app = QApplication(sys.argv)
+    from gui_qt.runtime.safe_emit import stop_signal_delivery
+    app.aboutToQuit.connect(stop_signal_delivery)
     if startup_timing is not None:
         startup_timing.record(
             "Construct QApplication", phase_started=phase_started,
@@ -24784,6 +25130,7 @@ def run(startup_timing=None) -> int:
         if _splash is not None:
             _splash.reload_logo()
 
+    reporting_breadcrumb("application", "create_main_window")
     win = MainWindow(
         app, splash=_splash, startup_timing=startup_timing)
     for message in plugin_store_messages:
@@ -24848,7 +25195,13 @@ def run(startup_timing=None) -> int:
             category="services")
         win._startup_event_loop_wait_started = _startup_time.perf_counter()
         QTimer.singleShot(0, win._startup_event_loop_started)
+    update_game_context(win._gs.game)
+    report_view("tab", win._tabs.active_content())
+    update_application(phase="running", qt_platform=app.platformName())
+    reporting_breadcrumb("application", "enter_event_loop")
+    start_watchdog(app)
     rc = app.exec()
+    reporting_breadcrumb("application", "leave_event_loop")
 
     # A language change requests a clean self-restart so the whole UI rebuilds
     # in the new language (no partial live-retranslate). The window's closeEvent

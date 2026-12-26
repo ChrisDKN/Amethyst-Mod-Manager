@@ -7,6 +7,7 @@ py.install_sources(
   'report_logs.py',
   'stderr.py',
   'system.py',
+  'watchdog.py',
   subdir: 'Utils/diagnostics',
 )
 

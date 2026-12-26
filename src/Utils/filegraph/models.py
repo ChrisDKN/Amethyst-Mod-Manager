@@ -466,7 +466,21 @@ class FileGraphRecoveryRequired(RuntimeError):
 
 
 class FileGraphBusy(RuntimeError):
-    """Another process owns the writer lock for this mod library."""
+    """The mod library is temporarily unavailable."""
+
+
+class FileGraphLockBusy(FileGraphBusy):
+    """A Filegraph or SQLite lock is held by another operation."""
+
+
+def is_filegraph_lock_contention(error: BaseException | None) -> bool:
+    seen: set[int] = set()
+    while error is not None and id(error) not in seen:
+        if isinstance(error, FileGraphLockBusy):
+            return True
+        seen.add(id(error))
+        error = error.__cause__
+    return False
 
 
 def partner_maps(

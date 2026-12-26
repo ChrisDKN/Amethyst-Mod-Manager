@@ -11,8 +11,10 @@ import configparser
 import os
 import threading
 from contextlib import contextmanager
-from functools import lru_cache, wraps
+from functools import wraps
 from pathlib import Path
+
+from Utils.memory_cache import ByteLruCache
 
 
 # A fixed stripe table avoids an unbounded path-to-lock cache. Hash collisions
@@ -21,30 +23,34 @@ _LOCKS = tuple(threading.RLock() for _ in range(64))
 _held = threading.local()
 
 
-def _lock_for(path) -> threading.RLock:
-    key = os.path.normcase(str(Path(path).resolve(strict=False)))
-    return _LOCKS[hash(key) % len(_LOCKS)]
+def _lock_for(key: str) -> threading.RLock:
+    return _LOCKS[hash(os.path.normcase(key)) % len(_LOCKS)]
+
+
+@contextmanager
+def _meta_file_lease(key):
+    """Acquire the cross-process lease while holding the path's stripe lock."""
+    from Utils.operations import acquire_resource_operation
+
+    held = getattr(_held, "paths", None)
+    if held is None:
+        held = _held.paths = set()
+    if key in held:
+        yield
+        return
+    with acquire_resource_operation(f"mod-metadata:{key}", "Mod metadata edit"):
+        held.add(key)
+        try:
+            yield
+        finally:
+            held.remove(key)
 
 
 @contextmanager
 def meta_file_lock(path):
-    from Utils.operations import acquire_resource_operation
-
     key = str(Path(path).resolve(strict=False))
-    lock = _lock_for(path)
-    with lock:
-        held = getattr(_held, "paths", None)
-        if held is None:
-            held = _held.paths = set()
-        if key in held:
-            yield
-            return
-        with acquire_resource_operation(f"mod-metadata:{key}", "Mod metadata edit"):
-            held.add(key)
-            try:
-                yield
-            finally:
-                held.remove(key)
+    with _lock_for(key), _meta_file_lease(key):
+        yield
 
 
 def meta_file_identity(path):
@@ -60,32 +66,40 @@ def meta_file_signature(path) -> tuple | None:
         return None
 
 
-def _parse_meta_ini(path, signature):
-    parser = configparser.ConfigParser(allow_no_value=True, strict=False)
-    error = False
-    try:
-        parser.read(path, encoding="utf-8")
-    except configparser.Error as exc:
-        from Utils.app_log import app_log
-        app_log(f"read_meta: tolerating malformed metadata {path}: {exc}")
-        error = True
-    return parser, error
-
-
-_cached_meta_ini = lru_cache(maxsize=64)(_parse_meta_ini)
+_META_INI_CACHE = ByteLruCache(8 * 1024 * 1024)
 
 
 def read_meta_ini(path):
     """Return (signature, read-only parser, parse error) shared by metadata readers."""
     path = os.path.abspath(path)
-    with meta_file_lock(path):
+    signature = meta_file_signature(path)
+    cached = _META_INI_CACHE.get(path)
+    if signature is not None and cached is not None and cached[0] == signature:
+        return cached
+
+    key = str(Path(path).resolve(strict=False))
+    with _lock_for(key):
         signature = meta_file_signature(path)
-        reader = (_cached_meta_ini if signature is not None
-                  and signature[2] <= 128 * 1024 else _parse_meta_ini)
-        parser, error = reader(path, signature)
-        if meta_file_signature(path) != signature:
-            signature = None
-        return signature, parser, error
+        cached = _META_INI_CACHE.get(path)
+        if signature is not None and cached is not None and cached[0] == signature:
+            return cached
+
+        with _meta_file_lease(key):
+            signature = meta_file_signature(path)
+            parser = configparser.ConfigParser(allow_no_value=True, strict=False)
+            error = False
+            try:
+                loaded = bool(parser.read(path, encoding="utf-8"))
+            except configparser.Error as exc:
+                from Utils.app_log import app_log
+                app_log(f"read_meta: tolerating malformed metadata {path}: {exc}")
+                loaded = error = True
+            if not loaded or meta_file_signature(path) != signature:
+                signature = None
+            result = signature, parser, error
+            if signature is not None and signature[2] <= 128 * 1024:
+                _META_INI_CACHE.put(path, result)
+            return result
 
 
 def locked_meta_write(func):

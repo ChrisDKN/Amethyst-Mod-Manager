@@ -8,11 +8,13 @@ gets an actionable error instead of silently deploying stale state.
 
 from __future__ import annotations
 
+import os
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Iterator
 
+from Utils.filegraph.constants import ROOT_FOLDER_NAME
 from Utils.filegraph.models import DeployEntry, DeploymentPlan
 
 
@@ -28,6 +30,34 @@ class ActiveDeployment:
 _local = threading.local()
 
 
+def missing_source(plan: DeploymentPlan, *, root_folder_enabled: bool) -> Path | None:
+    """Find a stale source using one directory listing per source directory."""
+    directories: dict[bytes, set[bytes]] = {}
+    roots: dict[Path, bytes] = {}
+    for entry in plan.entries:
+        if entry.source_root is None:
+            continue
+        if entry.mod_name == ROOT_FOLDER_NAME and not root_folder_enabled:
+            continue
+        root = roots.get(entry.source_root)
+        if root is None:
+            root = roots[entry.source_root] = os.fsencode(entry.source_root)
+        source = os.path.join(root, entry.source_rel)
+        directory, name = os.path.split(source)
+        files = directories.get(directory)
+        if files is None:
+            try:
+                with os.scandir(directory) as listing:
+                    files = {item.name for item in listing
+                             if item.is_file(follow_symlinks=False)}
+            except (FileNotFoundError, NotADirectoryError):
+                return Path(os.fsdecode(source))
+            directories[directory] = files
+        if name not in files:
+            return Path(os.fsdecode(source))
+    return None
+
+
 def begin(profile_session, snapshot_generation: int, link_mode: str) -> ActiveDeployment:
     """Journal and publish a pinned plan for the current deploy thread."""
     if getattr(_local, "deployment", None) is not None:
@@ -36,6 +66,8 @@ def begin(profile_session, snapshot_generation: int, link_mode: str) -> ActiveDe
         snapshot_generation, link_mode)
     active = ActiveDeployment(profile_session, transaction_id, plan, link_mode)
     _local.deployment = active
+    from Utils.diagnostics.crash_reports import operation_details
+    operation_details(journal_phase=active.phase, journal_mode=link_mode)
     return active
 
 
@@ -62,6 +94,8 @@ def mark_phase(phase: str) -> None:
     active.profile_session.update_deployment_phase(
         active.transaction_id, phase)
     active.phase = phase
+    from Utils.diagnostics.crash_reports import operation_details
+    operation_details(journal_phase=phase)
 
 
 def finish(*, success: bool) -> None:
@@ -175,6 +209,17 @@ def entry_relative_to(
     destination = target_root + "/" + entry.destination.lstrip("/")
     root_string = str(root).rstrip("/")
     prefix = root_string + "/"
+    if not destination.startswith(prefix) and entry.target.startswith("custom:"):
+        # custom: targets are catalogued resolved, but callers pass the
+        # handler's path, which may reach the same folder through a symlink
+        # (e.g. a Proton prefix under ~/.steam/steam). Compare against the
+        # resolved root too, cached alongside the target roots.
+        key = "\0realpath:" + root_string
+        resolved = roots.get(key)
+        if resolved is None:
+            resolved = os.path.realpath(root_string or "/").rstrip("/")
+            roots[key] = resolved
+        prefix = resolved + "/"
     if not destination.startswith(prefix):
         return None
     relative = destination[len(prefix):]

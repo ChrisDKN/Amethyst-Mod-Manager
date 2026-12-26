@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QFrame, QCheckBox, QToolButton, QMenu,
     QSplitter, QCompleter, QComboBox,
 )
+from shiboken6 import isValid
 
 from gui_qt.appearance.theme import active_palette, _c
 from gui_qt.widgets.flow_layout import FlowLayout
@@ -40,6 +41,7 @@ from gui_qt.nexus.mod_card import NexusModCard
 from gui_qt.widgets.card_helpers import ThumbnailLoader, CARD_W
 from gui_qt.runtime.mouse_navigation import MouseNavigationFilter
 from Utils.diagnostics import performance as perftrace
+from Utils.diagnostics.crash_reports import reporting_breadcrumb
 
 # label → API value (verbatim from Tk browse_mods_panel.SORT_KEYS / TIME_RANGES)
 SORT_KEYS = [
@@ -2650,7 +2652,6 @@ class NexusBrowserView(QWidget):
             dl_key, dl_label, 0, 0, cancel.cancel,
             cancel.pause, cancel.resume)
         progress_signal = self._download_progress
-        done_signal = self._download_done
         progress_error = [False]
 
         def report_progress(downloaded, total):
@@ -2669,6 +2670,7 @@ class NexusBrowserView(QWidget):
                 self._log(f"Nexus: progress display failed: {exc}")
 
         def worker():
+            reporting_breadcrumb("nexus_browser", "download_archive")
             archive = None
             meta = None
             try:
@@ -2720,7 +2722,11 @@ class NexusBrowserView(QWidget):
                                   f"{result.error or 'unknown error'}")
             except Exception as exc:
                 self._log(f"Nexus: download error: {exc}")
-            safe_emit(done_signal, archive, meta, dl_key)
+            try:
+                QTimer.singleShot(0, self, lambda: self._on_download_done(archive, meta, dl_key))
+            except RuntimeError:
+                if isValid(self):
+                    raise
 
         threading.Thread(target=worker, daemon=True).start()
         # The download is underway on its own thread with its own progress

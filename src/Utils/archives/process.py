@@ -260,6 +260,12 @@ def run_listing(cmd, cancel=None, *, timeout=120):
             errors.read().decode("utf-8", "replace"))
 
 
+def is_zip_root_directory(member):
+    return (member.orig_filename in ("/", "./")
+            and member.is_dir() and member.file_size == 0 and member.CRC == 0
+            and stat.S_IFMT(member.external_attr >> 16) in (0, stat.S_IFDIR))
+
+
 def extract_zip_member(archive, member, target):
     name = member.filename.replace("\\", "/")
     if stat.S_ISDIR(member.external_attr >> 16) or member.external_attr & 0x10:
@@ -292,6 +298,8 @@ def _python_extract(kind, archive, target):
         with zipfile.ZipFile(archive, "r") as source:
             permissions = []
             for item in source.infolist():
+                if is_zip_root_directory(item):
+                    continue
                 extracted = extract_zip_member(source, item, target)
                 mode = (item.external_attr >> 16) & 0o777
                 if mode:

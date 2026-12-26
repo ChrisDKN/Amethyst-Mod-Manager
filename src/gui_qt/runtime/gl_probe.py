@@ -19,12 +19,16 @@ from gui_qt.runtime.gl_support import (
 
 
 def main() -> int:
+    def checkpoint(step, **fields):
+        print(_PROBE_INFO_PREFIX + json.dumps({"probe_step": step, **fields}), flush=True)
+
     foreign = _foreign_gl_libs()
     if foreign:
         print(", ".join(foreign), file=sys.stderr)
         return 9
 
     QSurfaceFormat.setDefaultFormat(preview_surface_format())
+    checkpoint("create_application")
     app = QApplication(sys.argv)
     result = None
     stage = 0
@@ -62,12 +66,13 @@ def main() -> int:
                 finish(4)
                 return
             self.info = context_details(ctx)
-            print(_PROBE_INFO_PREFIX + json.dumps(self.info), flush=True)
+            checkpoint("validate_context", **self.info)
             fmt = ctx.format()
             if ctx.isOpenGLES() or fmt.version() < (3, 3):
                 finish(6, f"Received {'OpenGL ES' if ctx.isOpenGLES() else 'OpenGL'} "
                           f"{fmt.majorVersion()}.{fmt.minorVersion()}")
                 return
+            checkpoint("build_shaders")
             self.program = QOpenGLShaderProgram(self)
             vertex = """#version 330 core
 const vec2 vertices[3] = vec2[3](vec2(-1, -1), vec2(3, -1), vec2(-1, 3));
@@ -124,6 +129,7 @@ void main() { color = vec4(0.25, 0.5, 0.75, 1); }
         if not viewport.isValid():
             finish(2)
             return
+        checkpoint("check_composited_frame" if stage else "check_first_frame")
         image = viewport.grabFramebuffer()
         if image.isNull():
             finish(7, "Framebuffer readback failed")
@@ -135,6 +141,7 @@ void main() { color = vec4(0.25, 0.5, 0.75, 1); }
             return
         if stage == 0:
             stage = 1
+            checkpoint("resize_and_composite")
             window.resize(40, 40)
             viewport.setGeometry(window.rect())
             overlay.show()
@@ -152,8 +159,11 @@ void main() { color = vec4(0.25, 0.5, 0.75, 1); }
 
     viewport.frameSwapped.connect(frame_swapped)
     QTimer.singleShot(10000, lambda: finish(8))
+    checkpoint("show_window")
     window.show()
     app.exec()
+    if result == 0:
+        checkpoint("release_resources")
     info = viewport.info
     if result == 0 and not viewport.isValid():
         result = 2
@@ -171,5 +181,5 @@ void main() { color = vec4(0.25, 0.5, 0.75, 1); }
     window.close()
     delete(window)
     if result == 0:
-        print(_PROBE_INFO_PREFIX + json.dumps({**info, "validated": True}), flush=True)
+        checkpoint("validated", **info, validated=True)
     return result if result is not None else 8

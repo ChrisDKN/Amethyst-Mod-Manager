@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import traceback
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable
 
@@ -111,9 +112,11 @@ def discover_installations(
                 getattr(game, "exe_name_alts", []) or [])
             exe_names = [exe for exe in exe_names if exe]
         heroic_names = heroic_app_names(game)
+        resolve_epic_path = getattr(game, "resolve_heroic_epic_path", None)
         if heroic_names:
             log(f"[Configure Game] Checking Heroic app names: {heroic_names}")
-            info = find_heroic_game_info_by_app_names(heroic_names, **scan_options)
+            info = find_heroic_game_info_by_app_names(
+                heroic_names, resolve_epic_path=resolve_epic_path, **scan_options)
             if info:
                 add("heroic", info[0], info[1], info[2])
                 log(f"[Configure Game] Found via Heroic app name "
@@ -279,14 +282,21 @@ def discover_prefix(
             getattr(game, "exe_name_alts", []) or [])
         exe_names = [name for name in exe_names if name]
         if not found and preferred_source in (None, "heroic"):
-            names = ([str(launcher_id)] if launcher_id
-                     else heroic_app_names(game))
+            from Games.heroic_appnames import canonical_heroic_app_name
+
+            names = heroic_app_names(game)
+            if launcher_id:
+                names = [canonical_heroic_app_name(getattr(game, "game_id", ""), str(launcher_id))]
             if scan_options:
                 from Utils.launchers.heroic import (
                     find_heroic_game_info_by_app_names, find_heroic_game_info_by_exe,
                 )
                 if names:
-                    info = find_heroic_game_info_by_app_names(names, **scan_options)
+                    resolve_epic_path = getattr(game, "resolve_heroic_epic_path", None)
+                    if resolve_epic_path is not None:
+                        resolve_epic_path = partial(resolve_epic_path, preferred_path=game_path)
+                    info = find_heroic_game_info_by_app_names(
+                        names, resolve_epic_path=resolve_epic_path, **scan_options)
                     found = info[1] if info else None
                 else:
                     for exe in getattr(game, "configure_exe_names", ()) or exe_names:

@@ -37,6 +37,10 @@ _MISSING_POLLS_TO_FINISH = 2
 _local = threading.local()
 
 
+class LaunchConflict(RuntimeError):
+    pass
+
+
 def _noop(_message: str) -> None:
     pass
 
@@ -183,7 +187,9 @@ def prefix_markers(prefix: "str | Path | None") -> list[str]:
 class LaunchSession:
     """Lifecycle and scoped termination for one Play/Run click."""
 
-    def __init__(self, label: str, log_fn: Callable[[str], None] | None = None):
+    def __init__(self, label: str, log_fn: Callable[[str], None] | None = None, *,
+                 companion_prefixes: frozenset[Path] | None = None,
+                 allow_exclusive: bool = True):
         self.label = str(label)
         self.token = uuid.uuid4().hex
         self._log = log_fn or _noop
@@ -193,11 +199,16 @@ class LaunchSession:
         self._lock = threading.Lock()
         self._state_callback: Callable[[bool], None] | None = None
         self._identity_callback: Callable[[dict], None] | None = None
+        self._release_identity: Callable[[dict], None] | None = None
         self._active = False
         self._finished = False
         self._seen_process = False
         self._monitor_started = False
         self._stop_started = False
+        self._exclusive = False
+        self._allow_exclusive = allow_exclusive
+        self._companion_prefixes = companion_prefixes
+        self._wine_prefixes: set[Path] = set()
         self._deadline = time.monotonic() + START_TIMEOUT_SECONDS
         self._finish_callbacks = []
         self._completion = None
@@ -254,11 +265,45 @@ class LaunchSession:
         with self._lock:
             return tuple(self._markers)
 
+    @property
+    def exclusive(self) -> bool:
+        with self._lock:
+            return self._exclusive
+
+    def require_exclusive(self, reason: str) -> None:
+        if not self._allow_exclusive:
+            raise LaunchConflict(reason)
+        with self._lock:
+            self._exclusive = True
+
+    @property
+    def wine_prefixes(self) -> frozenset[Path]:
+        with self._lock:
+            return frozenset(self._wine_prefixes)
+
+    def claim_wine_prefixes(self, *paths) -> None:
+        if self._companion_prefixes is None:
+            return
+        prefixes = set()
+        for value in filter(None, paths):
+            path = Path(value).expanduser()
+            prefixes.add(path.resolve())
+            if path.name == 'pfx':
+                prefixes.add(path.parent.resolve())
+            elif (path / 'pfx').is_dir():
+                prefixes.add((path / 'pfx').resolve())
+        if prefixes & self._companion_prefixes:
+            raise LaunchConflict('This executable uses the same Wine prefix as a running executable. '
+                                 'Close it first or choose a separate prefix for the tool.')
+        with self._lock:
+            self._wine_prefixes.update(prefixes)
+
     def set_state_callback(self, callback: Callable[[bool], None]) -> None:
         self._state_callback = callback
 
-    def set_identity_callback(self, callback: Callable[[dict], None]) -> None:
+    def set_identity_callback(self, callback: Callable[[dict], None], *, release=None) -> None:
         self._identity_callback = callback
+        self._release_identity = release
         self._publish_identity()
 
     def _publish_identity(self) -> None:
@@ -293,10 +338,14 @@ class LaunchSession:
             self._emit_state(True)
         self._ensure_monitor()
 
-    def _finish(self, *, cancelled=False) -> None:
+    def _finish(self, *, cancelled=False, unless_stopping=False, only_unstarted=False) -> bool:
         with self._lock:
             if self._finished:
-                return
+                return True
+            if unless_stopping and self._stop_started:
+                return False
+            if only_unstarted and self._seen_process:
+                return False
             self._finished = True
             self._active = False
             self._preparing = False
@@ -310,9 +359,12 @@ class LaunchSession:
             callbacks, self._finish_callbacks = self._finish_callbacks, []
         for callback in callbacks:
             self._call_finish_callback(callback, completion)
+        if self._release_identity is not None:
+            self._call_finish_callback(self._release_identity, completion)
         # Emit even when launch failed before a process appeared. The UI may
         # already hold this session as its pending attempt and must discard it.
         self._emit_state(False)
+        return True
 
     def _call_finish_callback(self, callback, completion):
         try:
@@ -331,6 +383,14 @@ class LaunchSession:
     def cancel(self) -> None:
         """Forget the session without terminating anything (launch failed)."""
         self._finish(cancelled=True)
+
+    def discard_failed_handoff(self) -> None:
+        with self._lock:
+            if self._finished or self._seen_process or not self._monitor_started:
+                return
+            markers = tuple(self._markers)
+        if matching_pids(markers) == set():
+            self._finish(cancelled=True, unless_stopping=True, only_unstarted=True)
 
     def attach_process(self, proc: subprocess.Popen) -> None:
         """Register the direct child; descendants are found by launch token."""
@@ -352,6 +412,7 @@ class LaunchSession:
 
     def arm_external(self, markers: Iterable[str], route: str) -> None:
         """Watch a launcher-owned process tree identified by environment."""
+        self.require_exclusive('Close the running executables before launching from an external launcher.')
         new_markers = {str(marker) for marker in markers if marker}
         if not new_markers:
             self._log(f"Stop: {route} did not expose a process identity; "
@@ -393,6 +454,10 @@ class LaunchSession:
                 markers = tuple(self._markers)
                 seen = self._seen_process
                 deadline = self._deadline
+                stopping = self._stop_started
+            if stopping:
+                time.sleep(POLL_SECONDS)
+                continue
             matched = matching_pids(markers)
             roots = self._live_roots()
             if matched is None:
@@ -406,14 +471,14 @@ class LaunchSession:
                         self._seen_process = True
             elif seen:
                 missing_polls += 1
-                if missing_polls >= _MISSING_POLLS_TO_FINISH:
-                    self._finish()
+                if (missing_polls >= _MISSING_POLLS_TO_FINISH
+                        and self._finish(unless_stopping=True)):
                     return
             elif time.monotonic() >= deadline:
                 self._log(f"Stop: no process appeared for {self.label}; "
                           "returning the button to Play.")
-                self._finish()
-                return
+                if self._finish(unless_stopping=True):
+                    return
             time.sleep(POLL_SECONDS)
 
     def stop(self) -> bool:
@@ -455,7 +520,7 @@ class LaunchSession:
                     os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
             except (OSError, ProcessLookupError):
                 pass
-        signalled = _signal_matching(markers, signal.SIGTERM)
+        _signal_matching(markers, signal.SIGTERM)
         time.sleep(STOP_GRACE_SECONDS)
 
         for proc in roots:
@@ -465,11 +530,15 @@ class LaunchSession:
             except (OSError, ProcessLookupError):
                 pass
         _signal_matching(markers, signal.SIGKILL)
-        self._log(f"Stop: {self.label} terminated."
-                  if signalled else
-                  f"Stop: sent termination request for {self.label}; "
-                  "the process scan was not fully available.")
-        self._finish()
+        time.sleep(0.1)
+        if not self._live_roots() and matching_pids(markers) == set():
+            self._log(f"Stop: {self.label} terminated.")
+            self._finish()
+            return
+        with self._lock:
+            self._stop_started = False
+        self._log(f"Stop: {self.label} still has processes or could not be verified.")
+        self._emit_state(True)
 
 
 def current() -> Optional[LaunchSession]:
@@ -492,6 +561,8 @@ def prepare_spawn(cmd: list, env: "dict | None") -> tuple[list, dict | None]:
     if session is None:
         return list(cmd), env
     child_env = dict(os.environ if env is None else env)
+    session.claim_wine_prefixes(child_env.get('WINEPREFIX'),
+                                child_env.get('STEAM_COMPAT_DATA_PATH'))
     child_env[LAUNCH_ID_ENV] = session.token
     command = list(cmd)
     env_arg = f"--env={LAUNCH_ID_ENV}={session.token}"
@@ -500,6 +571,11 @@ def prepare_spawn(cmd: list, env: "dict | None") -> tuple[list, dict | None]:
     elif command[:2] == ["flatpak", "run"] and env_arg not in command:
         command.insert(2, env_arg)
     return command, child_env
+
+
+def claim_wine_prefix(path) -> None:
+    if (session := current()) is not None:
+        session.claim_wine_prefixes(path)
 
 
 def attach_process(proc: subprocess.Popen) -> None:

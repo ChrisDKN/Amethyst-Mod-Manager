@@ -985,6 +985,7 @@ def sort_plugins(
     from LOOT.worker import LootWorker
     mark_reporting_stage("start_sort_worker")
     with LootWorker(_log, cancelled) as worker:
+        mark_reporting_stage("build_game_view")
         view = GameView(worker.root, game_type_attr, game_path,
                         effective_data_dir, profile_sources)
         view.populate(None, plugin_names, plugin_paths)
@@ -1006,6 +1007,7 @@ def sort_plugins(
                     f"Could not load userlist: {e}"
                 ) from e
         _log("Initializing LOOT and loading metadata...")
+        mark_reporting_stage("load_metadata")
         prepared = worker.call(
             "prepare", game_type=game_type_attr, game_root=str(view.root),
             local=str(view.local), masterlist=str(masterlist_path),
@@ -1015,12 +1017,18 @@ def sort_plugins(
         view.populate(None, plugin_names, plugin_paths, prepared["directories"])
         view.write_active_plugins(Path(prepared["active_path"]), plugin_names, enabled_set)
         mark_reporting_stage("sort_plugins")
-        result = SortResult(**worker.call(
-            "sort", plugin_names=plugin_names, sortable=sortable,
-            paths=[str(view.data / Path(path).name) for path in plugin_paths],
-            locked_positions=locked_positions, refresh_only=refresh_only,
-            enabled_set=sorted(enabled_set)))
+        try:
+            payload = worker.call(
+                "sort", plugin_names=plugin_names, sortable=sortable,
+                paths=[str(view.data / Path(path).name) for path in plugin_paths],
+                locked_positions=locked_positions, refresh_only=refresh_only,
+                enabled_set=sorted(enabled_set))
+        except RuntimeError:
+            if cancelled is None or not cancelled():
+                view.check_sources()
+            raise
         view.check_sources()
+        result = SortResult(**payload)
         result.warnings[:0] = warnings
         _log(f"LOOT complete. {result.moved_count} plugin(s) changed position.")
         return result
@@ -1134,7 +1142,7 @@ def _sort_game(game, plugin_names, sortable, paths, locked_positions=None,
                         "Review or unlock these plugins and sort again: "
                         + ", ".join(locked_positions))
         except loot.CyclicInteractionError as e:
-            raise RuntimeError(f"LOOT found a cyclic dependency: {e}") from e
+            raise LootCycleError(f"LOOT found a cyclic dependency: {e}") from e
 
     moved = sum(a.lower() != b.lower() for a, b in zip(plugin_names, sorted_names))
     try:
