@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import threading
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
@@ -143,6 +144,107 @@ class CollectionPatchCrcTests(unittest.TestCase):
             self.assertEqual(result.crc_mismatch, 1)
             self.assertEqual(target.read_bytes(), b"existing-content")
             self.assertTrue(any("CRC mismatch" in line for line in logs))
+
+
+class CollectionArchiveDownloadTests(unittest.TestCase):
+    """The cached archive is complete or absent, and is fetched once at a time."""
+
+    def setUp(self) -> None:
+        import py7zr
+        import requests
+        from Nexus.nexus_api import NexusAPI
+        from Utils.collections import manifest
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.cached = self.root / "slug_rev1.7z"
+        source = self.root / "source.7z"
+        with py7zr.SevenZipFile(source, "w") as arc:
+            arc.writestr(os.urandom(300_000), "blob.bin")
+            arc.writestr('{"info": {"name": "x"}, "mods": [{"name": "m"}]}', "collection.json")
+        self.data = source.read_bytes()
+        source.unlink()
+        self.mirrors = ["good"]
+        self.downloads: list[str] = []
+        self.started = threading.Event()
+        self.release = threading.Event()
+        self.release.set()
+
+        def get(url, **_kwargs):
+            if url.startswith("https://api.nexusmods.com"):
+                links = [{"URI": mirror} for mirror in self.mirrors]
+                return SimpleNamespace(
+                    raise_for_status=lambda: None,
+                    json=lambda: {"download_links": links})
+            self.downloads.append(url)
+            return self._response(url)
+
+        self.api = NexusAPI.__new__(NexusAPI)
+        self.api._session = SimpleNamespace(verify=True, headers={})
+        self.api._refresh_oauth_if_needed = lambda: None
+        self.manifest = manifest
+        for patcher in (
+            mock.patch.object(requests, "get", get),
+            mock.patch.object(manifest, "get_download_cache_dir_for_game",
+                              return_value=self.root),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _response(self, url):
+        half = len(self.data) // 2
+
+        def chunks(chunk_size):
+            yield self.data[:half]
+            self.started.set()
+            self.release.wait(10)
+            if url != "short":
+                yield self.data[half:]
+
+        response = mock.MagicMock(
+            iter_content=chunks, headers={"Content-Length": str(len(self.data))})
+        response.__enter__.return_value = response
+        response.__exit__.return_value = False
+        return response
+
+    def _load(self):
+        return self.manifest.load_collection_manifest(self.api, "g", "slug", 1, "/link")
+
+    def _files(self):
+        return sorted(p.name for p in self.root.iterdir())
+
+    def test_dropped_download_leaves_nothing_behind(self) -> None:
+        self.mirrors = ["short"]
+        self.assertEqual(self._load(), {})
+        self.assertEqual(self._files(), [])
+
+    def test_dropped_download_uses_the_next_mirror(self) -> None:
+        self.mirrors = ["short", "good"]
+        self.assertTrue(self._load())
+        self.assertEqual(self.cached.read_bytes(), self.data)
+        self.assertEqual(self._files(), [self.cached.name])
+
+    def test_truncated_cached_archive_is_replaced(self) -> None:
+        self.cached.write_bytes(self.data[:1000])
+        self.assertTrue(self._load())
+        self.assertEqual(self.cached.read_bytes(), self.data)
+
+    def test_reopening_mid_download_waits_for_it(self) -> None:
+        self.release.clear()
+        results: list[dict] = []
+        threads = [threading.Thread(target=lambda: results.append(self._load()))
+                   for _ in range(2)]
+        threads[0].start()
+        self.assertTrue(self.started.wait(10))
+        self.assertFalse(self.cached.exists())
+        threads[1].start()
+        threads[1].join(0.2)
+        self.release.set()
+        for thread in threads:
+            thread.join(10)
+        self.assertEqual([bool(r) for r in results], [True, True])
+        self.assertEqual(self.downloads, ["good"])
 
 
 if __name__ == "__main__":

@@ -29,6 +29,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import re
 import threading
 import time
@@ -697,6 +698,50 @@ def report_api_failure(api, error: Exception, operation: str) -> None:
         status = error.status_code if isinstance(error, NexusAPIError) else None
         report_failure(Failure.NEXUS_RESPONSE, component=operation, stage="validate_response",
                        status=status, error=error)
+
+
+def _stream_from_mirrors(cdn_urls, dest_path: str, *, timeout: int, verify,
+                         label: str, progress_fn=None) -> None:
+    """Download the first mirror that completes to ``dest_path``; raises if none does."""
+    from Utils.downloads import bandwidth as _bw
+    # Only a finished download gets the real name, so an interrupted one is
+    # never mistaken for a cached archive.
+    part_path = f"{dest_path}.part"
+    try:
+        for cdn_url in cdn_urls:
+            # Some CDN nodes geo-restrict collection archives and answer 401.
+            try:
+                with requests.get(cdn_url, headers={}, stream=True,
+                                  timeout=timeout, verify=verify) as resp:
+                    resp.raise_for_status()
+                    total = int(resp.headers.get("Content-Length") or 0)
+                    done = 0
+                    with open(part_path, "wb") as fh:
+                        for chunk in resp.iter_content(chunk_size=65536):
+                            if not chunk:
+                                continue
+                            fh.write(chunk)
+                            _bw.throttle(len(chunk))
+                            done += len(chunk)
+                            if progress_fn is not None:
+                                try:
+                                    progress_fn(done, total)
+                                except Exception:
+                                    pass
+                    if done < total:
+                        raise requests.ConnectionError(
+                            f"got {done} of {total} bytes")
+            except requests.RequestException as exc:
+                app_log(f"{label}: mirror {cdn_url!r} failed: {exc}")
+                continue
+            os.replace(part_path, dest_path)
+            return
+        raise RuntimeError("all CDN mirrors failed")
+    finally:
+        try:
+            os.unlink(part_path)
+        except OSError:
+            pass
 
 
 class NexusAPI:
@@ -3451,23 +3496,9 @@ class NexusAPI:
                     tmp_path = tmp.name
                 _delete_after = True
             try:
-                dl_resp = None
-                for cdn_url in cdn_urls:
-                    try:
-                        r = _requests.get(cdn_url, headers={}, stream=True, timeout=120, verify=_verify)
-                        r.raise_for_status()
-                        dl_resp = r
-                        break
-                    except Exception as _mirror_exc:
-                        app_log(f"get_collection_archive_json: mirror {cdn_url!r} failed: {_mirror_exc}")
-                if dl_resp is None:
-                    raise RuntimeError("all CDN mirrors failed")
-                from Utils.downloads import bandwidth as _bw
-                with open(tmp_path, "wb") as fh:
-                    for chunk in dl_resp.iter_content(chunk_size=65536):
-                        if chunk:
-                            fh.write(chunk)
-                            _bw.throttle(len(chunk))
+                _stream_from_mirrors(
+                    cdn_urls, tmp_path, timeout=120, verify=_verify,
+                    label="get_collection_archive_json")
                 if keep_archive_at:
                     app_log(f"get_collection_archive_json: saved archive to {keep_archive_at}")
 
@@ -3558,23 +3589,9 @@ class NexusAPI:
                     tmp_path = tmp.name
                 _delete_after = True
             try:
-                dl_resp = None
-                for cdn_url in cdn_urls:
-                    try:
-                        r = _requests.get(cdn_url, headers={}, stream=True, timeout=300, verify=_verify)
-                        r.raise_for_status()
-                        dl_resp = r
-                        break
-                    except Exception as _mirror_exc:
-                        app_log(f"get_collection_archive_full: mirror {cdn_url!r} failed: {_mirror_exc}")
-                if dl_resp is None:
-                    raise RuntimeError("all CDN mirrors failed")
-                from Utils.downloads import bandwidth as _bw
-                with open(tmp_path, "wb") as fh:
-                    for chunk in dl_resp.iter_content(chunk_size=65536):
-                        if chunk:
-                            fh.write(chunk)
-                            _bw.throttle(len(chunk))
+                _stream_from_mirrors(
+                    cdn_urls, tmp_path, timeout=300, verify=_verify,
+                    label="get_collection_archive_full")
                 if keep_archive_at:
                     app_log(f"get_collection_archive_full: saved archive to {keep_archive_at}")
 
@@ -3633,48 +3650,13 @@ class NexusAPI:
                 return False
 
             _os.makedirs(_os.path.dirname(dest_path) or ".", exist_ok=True)
-            # Same mirror walk as get_collection_archive_full - some CDN nodes
-            # geo-restrict collection archives and answer 401.
-            dl_resp = None
-            for cdn_url in cdn_urls:
-                try:
-                    r = _requests.get(cdn_url, headers={}, stream=True,
-                                      timeout=300, verify=_verify)
-                    r.raise_for_status()
-                    dl_resp = r
-                    break
-                except Exception as _mirror_exc:
-                    app_log(f"download_collection_archive: mirror {cdn_url!r} "
-                            f"failed: {_mirror_exc}")
-            if dl_resp is None:
-                raise RuntimeError("all CDN mirrors failed")
-
-            total = int(dl_resp.headers.get("Content-Length") or 0)
-            done = 0
-            # Stream to a .part sidecar so an interrupted download never leaves a
-            # truncated .7z that later looks like a complete archive.
-            part_path = f"{dest_path}.part"
-            from Utils.downloads import bandwidth as _bw
-            with open(part_path, "wb") as fh:
-                for chunk in dl_resp.iter_content(chunk_size=65536):
-                    if chunk:
-                        fh.write(chunk)
-                        _bw.throttle(len(chunk))
-                        done += len(chunk)
-                        if progress_fn is not None:
-                            try:
-                                progress_fn(done, total)
-                            except Exception:
-                                pass
-            _os.replace(part_path, dest_path)
+            _stream_from_mirrors(
+                cdn_urls, dest_path, timeout=300, verify=_verify,
+                label="download_collection_archive", progress_fn=progress_fn)
             app_log(f"download_collection_archive: saved {dest_path}")
             return True
         except Exception as exc:
             app_log(f"download_collection_archive error: {exc}")
-            try:
-                _os.unlink(f"{dest_path}.part")
-            except OSError:
-                pass
             return False
 
     # -- Collection upload (create / revise) --------------------------------

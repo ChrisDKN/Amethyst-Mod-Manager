@@ -35,6 +35,7 @@ from pathlib import Path
 
 from Utils.collections.install_manifest import (
     CollectionManifestIndex, resolve_install_manifest, resolved_file_id)
+from Utils.collections.manifest import archive_lock
 from Utils.collections.reset import (
     _resolve_collection_priorities, _apply_collection_groups)
 from Utils.diagnostics.crash_reports import (
@@ -3771,32 +3772,33 @@ def _ensure_collection_archive_extracted(game, api, collection_slug,
         return None
     cache_dir = get_download_cache_dir_for_game(getattr(game, "name", "") or "")
     archive_path = cache_dir / f"{slug}_rev{rev}.7z"
-    if not archive_path.is_file():
-        if not download_link_path:
-            log(f"Collection archive: not at {archive_path} and no link - skipping")
-            return None
-        log(f"Collection archive: not cached, downloading to {archive_path}")
-        # The normal Nexus API exposes a raw download method: use it so the
-        # shared native extractor below handles the archive instead of py7zr.
-        download_raw = getattr(api, "download_collection_archive", None)
-        if callable(download_raw):
-            if not download_raw(download_link_path, str(archive_path)):
-                log("Collection archive: download failed")
+    with archive_lock(archive_path):
+        if not archive_path.is_file():
+            if not download_link_path:
+                log(f"Collection archive: not at {archive_path} and no link - skipping")
                 return None
-        else:
-            # Compatibility for older/fake API providers. This legacy method
-            # downloads and extracts in one call, so return that one extraction
-            # directly rather than extracting the cached copy a second time.
-            fetch_dir = Path(_tf.mkdtemp(
-                prefix="amethyst_bundle_fetch_", dir=str(cache_dir)))
-            cj = api.get_collection_archive_full(
-                download_link_path, str(fetch_dir),
-                keep_archive_at=str(archive_path))
-            if cj and (fetch_dir / "collection.json").is_file():
-                return fetch_dir
-            _shutil.rmtree(fetch_dir, ignore_errors=True)
-            log("Collection archive: fallback download failed")
-            return None
+            log(f"Collection archive: not cached, downloading to {archive_path}")
+            # The normal Nexus API exposes a raw download method: use it so the
+            # shared native extractor below handles the archive instead of py7zr.
+            download_raw = getattr(api, "download_collection_archive", None)
+            if callable(download_raw):
+                if not download_raw(download_link_path, str(archive_path)):
+                    log("Collection archive: download failed")
+                    return None
+            else:
+                # Compatibility for older/fake API providers. This legacy method
+                # downloads and extracts in one call, so return that one extraction
+                # directly rather than extracting the cached copy a second time.
+                fetch_dir = Path(_tf.mkdtemp(
+                    prefix="amethyst_bundle_fetch_", dir=str(cache_dir)))
+                cj = api.get_collection_archive_full(
+                    download_link_path, str(fetch_dir),
+                    keep_archive_at=str(archive_path))
+                if cj and (fetch_dir / "collection.json").is_file():
+                    return fetch_dir
+                _shutil.rmtree(fetch_dir, ignore_errors=True)
+                log("Collection archive: fallback download failed")
+                return None
     extract_dir = Path(_tf.mkdtemp(prefix="amethyst_archive_extract_", dir=str(cache_dir)))
     archive_probe = probe_archive(str(archive_path))
     memory_budget = ExtractionMemoryBudget(max_workers=1)

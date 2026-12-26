@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from pathlib import Path
 
 from Utils.config_paths import get_download_cache_dir_for_game
@@ -54,6 +55,14 @@ def fmt_size(n_bytes: int) -> str:
         if n_bytes >= threshold:
             return f"{n_bytes / threshold:.1f} {unit}"
     return f"{n_bytes} B"
+
+
+_archive_locks: "dict[str, threading.Lock]" = {}
+
+
+def archive_lock(cache_path: "str | Path") -> threading.Lock:
+    """Lock held while a cached collection archive is checked or downloaded."""
+    return _archive_locks.setdefault(str(cache_path), threading.Lock())
 
 
 def _read_manifest_from_cache(cache_path: Path, log_fn=None) -> dict:
@@ -99,19 +108,18 @@ def load_collection_manifest(api, game_name: str, slug: str,
     slug = slug or "collection"
     cache_dir = get_download_cache_dir_for_game(game_name or "")
 
-    if revision is not None:
-        cj = _read_manifest_from_cache(
-            cache_dir / f"{slug}_rev{int(revision)}.7z", log_fn=log)
-        if is_collection_manifest(cj):
-            return cj
-
     try:
         if revision is None:
             cj = api.get_collection_archive_json(download_link_path)
             return cj if is_collection_manifest(cj) else {}
-        keep = str(cache_dir / f"{slug}_rev{int(revision)}.7z")
-        cj = api.get_collection_archive_json(
-            download_link_path, keep_archive_at=keep) or {}
+        keep = cache_dir / f"{slug}_rev{int(revision)}.7z"
+        # Reopening the collection mid-download waits for that download.
+        with archive_lock(keep):
+            cj = _read_manifest_from_cache(keep, log_fn=log)
+            if is_collection_manifest(cj):
+                return cj
+            cj = api.get_collection_archive_json(
+                download_link_path, keep_archive_at=str(keep)) or {}
         if is_collection_manifest(cj):
             log(f"Collection: archive saved to {keep}")
             return cj
