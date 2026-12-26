@@ -19,6 +19,9 @@ per mod AND made kwin balloon to GBs of surface cache (freezing the desktop). So
 this overlay builds ALL its widgets ONCE and only updates their text/values in
 place - zero widgets are created after ``_build``.
 
+Slots only record state and queue a redraw through ``_later``; drawing in the slots
+let a burst of worker events keep the event loop from ever reaching its timers.
+
 The overlay ONLY renders. The app owns the worker + control Events and connects
 its Signals to these slots; every slot runs on the UI thread. Pause/Cancel invoke
 the callbacks the app passed in (``on_pause`` / ``on_cancel``).
@@ -26,7 +29,7 @@ the callbacks the app passed in (``on_pause`` / ``on_cancel``).
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QEvent
+from PySide6.QtCore import Qt, QEvent, QTimer
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
     QProgressBar, QSizePolicy, QSpinBox,
@@ -41,6 +44,11 @@ _DL_SLOTS = 8
 # Fixed number of extraction rows with a progress bar; extras overflow into the
 # text label.
 _EX_SLOTS = 4
+
+# Queued names listed in the text label; the rest are only counted.
+_QUEUED_NAMES = 12
+
+_RENDER_MS = 100
 
 _SMALL_MOD_THRESHOLD = 100 * 1024 * 1024
 
@@ -61,10 +69,14 @@ def _fmt_gb(n: int) -> str:
 
 class _DownloadRow(QWidget):
     """A single active-download slot: mod name + a thin determinate bar. Created
-    ONCE (with a parent) into the pool; reused by assigning/clearing a file_id."""
+    ONCE (with a parent) into the pool; reused by assigning/clearing a file_id.
+    Setters only store values; *changed* is told to call ``draw`` later."""
 
-    def __init__(self, parent):
+    def __init__(self, parent, changed):
         super().__init__(parent)
+        self._changed = changed
+        self.active = False
+        self._values = ("", "", 0, 0)   # name, detail, current, total
         p = active_palette()
         lay = QVBoxLayout(self)
         lay.setContentsMargins(6, 3, 6, 3)
@@ -90,40 +102,51 @@ class _DownloadRow(QWidget):
         lay.addWidget(self._bar)
         self.hide()
 
+    def _set(self, name=None, detail=None, progress=None):
+        old = self._values
+        self._values = (old[0] if name is None else name,
+                        old[1] if detail is None else detail,
+                        *(old[2:] if progress is None else progress))
+        self._changed(self, self.draw)
+
     def assign(self, name: str):
-        self.set_name(name)
-        self._bar.setRange(0, 1000)
-        self._bar.setValue(0)
-        self.show()
+        self.active = True
+        self._set(name=name, progress=(0, 1))
 
     def set_name(self, name: str):
-        fm = self._name.fontMetrics()
-        self._name.setText(fm.elidedText(name, Qt.ElideRight, _PANEL_W - 28))
+        self._set(name=name)
 
     def set_detail(self, detail: str):
-        if detail:
-            fm = self._detail.fontMetrics()
-            self._detail.setText(fm.elidedText(
-                detail, Qt.ElideRight, _PANEL_W - 28))
-            self._detail.setToolTip(detail)
-            self._detail.show()
-        else:
-            self._detail.clear()
-            self._detail.setToolTip("")
-            self._detail.hide()
+        self._set(detail=detail or "")
 
     def set_progress(self, cur: int, tot: int):
-        if tot > 0:
-            self._bar.setRange(0, 1000)
-            self._bar.setValue(max(0, min(1000, int(cur * 1000 / tot))))
-        else:
-            self._bar.setRange(0, 0)
+        self._set(progress=(cur, tot))
 
     def clear(self):
-        self._name.setText("")
-        self.set_detail("")
-        self._bar.setValue(0)
-        self.hide()
+        self.active = False
+        self._set(name="", detail="", progress=(0, 1))
+
+    def draw(self):
+        name, detail, cur, tot = self._values
+        self._name.setText(self._name.fontMetrics().elidedText(
+            name, Qt.ElideRight, _PANEL_W - 28))
+        self._detail.setText(self._detail.fontMetrics().elidedText(
+            detail, Qt.ElideRight, _PANEL_W - 28))
+        self._detail.setToolTip(detail)
+        self._detail.setVisible(bool(detail))
+        _set_bar(self._bar, cur, tot)
+        self.setVisible(self.active)
+
+
+def _set_bar(bar: QProgressBar, cur: int, tot: int):
+    """Show cur/tot, or busy without a total; setValue alone repaints at once."""
+    bar.setUpdatesEnabled(False)
+    if tot > 0:
+        bar.setRange(0, 1000)
+        bar.setValue(max(0, min(1000, int(cur * 1000 / tot))))
+    else:
+        bar.setRange(0, 0)
+    bar.setUpdatesEnabled(True)
 
 
 class CollectionInstallOverlay(QWidget):
@@ -162,6 +185,11 @@ class CollectionInstallOverlay(QWidget):
         self._small_extract_done: set[int] = set()
         self._small_extract_visible = False
         self._finished = False
+        self._pending: dict = {}
+        self._render_timer = QTimer(self)
+        self._render_timer.setSingleShot(True)
+        self._render_timer.setInterval(_RENDER_MS)
+        self._render_timer.timeout.connect(self._draw_pending)
         # True collection size (installed/uncompressed) for the aggregate label;
         # the progress bar itself still tracks compressed download bytes.
         self._display_total = 0
@@ -258,11 +286,11 @@ class CollectionInstallOverlay(QWidget):
 
         # RED - a FIXED pool of download-row widgets (built once, parented now).
         dl_frame, dl_v = self._panel(self.tr("Downloading"), "TONE_RED")
-        self._small_dl_row = _DownloadRow(dl_frame)
+        self._small_dl_row = _DownloadRow(dl_frame, self._later)
         dl_v.addWidget(self._small_dl_row)
         self._dl_rows: list[_DownloadRow] = []
         for _ in range(_DL_SLOTS):
-            row = _DownloadRow(dl_frame)
+            row = _DownloadRow(dl_frame, self._later)
             self._dl_rows.append(row)
             dl_v.addWidget(row)
         self._dl_overflow = QLabel("", dl_frame)
@@ -276,11 +304,11 @@ class CollectionInstallOverlay(QWidget):
         # the download rows) + ONE text label for overflow-active/queued names.
         ex_frame, ex_v = self._panel(
             install_heading or self.tr("Installing / Extracting"), "TONE_GREEN")
-        self._small_ex_row = _DownloadRow(ex_frame)
+        self._small_ex_row = _DownloadRow(ex_frame, self._later)
         ex_v.addWidget(self._small_ex_row)
         self._ex_rows: list[_DownloadRow] = []
         for _ in range(_EX_SLOTS):
-            row = _DownloadRow(ex_frame)
+            row = _DownloadRow(ex_frame, self._later)
             self._ex_rows.append(row)
             ex_v.addWidget(row)
         self._ex_label = QLabel("", ex_frame)
@@ -367,20 +395,39 @@ class CollectionInstallOverlay(QWidget):
             self._on_cancel()
 
     # ---- progress slots (UI thread only) - NO widget creation -------------
+    def _later(self, key, draw):
+        """Queue *draw* for the next redraw, replacing an earlier one for *key*."""
+        self._pending.pop(key, None)
+        self._pending[key] = draw
+        if not self._render_timer.isActive():
+            self._render_timer.start()
+
+    def _draw_pending(self):
+        # Drawing may queue row updates in turn; those belong to this redraw too.
+        while self._pending:
+            pending, self._pending = self._pending, {}
+            for draw in pending.values():
+                draw()
+        self._render_timer.stop()
+
     def set_status(self, text: str):
-        self._status_lbl.setText(text or "")
-        self._status_lbl.setToolTip(text or "")
+        def draw():
+            self._status_lbl.setText(text or "")
+            self._status_lbl.setToolTip(text or "")
+
+        self._later("status", draw)
 
     def set_phase(self, name: str, current: int, total: int, detail: str):
-        self._agg_lbl.setText(
-            self.tr("{0}: {1} / {2}").format(
-                name, f"{current:,}", f"{total:,}") if total else name)
-        self._agg_bar.setRange(0, 1000 if total else 0)
-        if total:
-            self._agg_bar.setValue(min(1000, int(current * 1000 / total)))
-        self._status_lbl.setText(self._status_lbl.fontMetrics().elidedText(
-            detail, Qt.ElideMiddle, self.CARD_W - 32))
-        self._status_lbl.setToolTip(detail)
+        def draw():
+            self._agg_lbl.setText(
+                self.tr("{0}: {1} / {2}").format(
+                    name, f"{current:,}", f"{total:,}") if total else name)
+            _set_bar(self._agg_bar, current, total)
+            self._status_lbl.setText(self._status_lbl.fontMetrics().elidedText(
+                detail, Qt.ElideMiddle, self.CARD_W - 32))
+            self._status_lbl.setToolTip(detail)
+
+        self._later("phase", draw)
 
     def refresh_theme(self, palette):
         self._p = palette
@@ -393,14 +440,16 @@ class CollectionInstallOverlay(QWidget):
         self._display_total = max(0, int(n or 0))
 
     def set_agg(self, cur: int, tot: int, mbps: float):
+        self._later("agg", lambda: self._draw_agg(cur, tot, mbps))
+
+    def _draw_agg(self, cur: int, tot: int, mbps: float):
         if tot > 0:
             # Total download bytes can be under- or over-estimated (a mod's
             # size is often unknown → 0, yet its real bytes still accumulate),
             # so clamp the reported fraction to [0, 1] to keep the bar, the
             # percentage and the "X / Y GB" figures sane.
             frac = max(0.0, min(1.0, cur / tot))
-            self._agg_bar.setRange(0, 1000)
-            self._agg_bar.setValue(int(frac * 1000))
+            _set_bar(self._agg_bar, frac, 1)
             pct = int(frac * 100)
             # Show the true collection size as the total when known; keep the
             # label internally consistent by scaling the "current" figure to the
@@ -411,7 +460,7 @@ class CollectionInstallOverlay(QWidget):
                 f"{_fmt_gb(shown_cur)} / {_fmt_gb(shown_tot)}  ({pct}%)"
                 + (f"  -  {mbps:.1f} MB/s" if mbps > 0 else ""))
         else:
-            self._agg_bar.setRange(0, 0)
+            _set_bar(self._agg_bar, 0, 0)
             self._agg_lbl.setText(self.tr("Downloading…"))
 
     def set_mod_plan(self, mods):
@@ -436,13 +485,16 @@ class CollectionInstallOverlay(QWidget):
         return f"{done:,} / {len(self._small_mod_ids):,} — {name}"
 
     def _render_small_downloads(self):
+        self._later("small-downloads", self._draw_small_downloads)
+
+    def _draw_small_downloads(self):
         if not self._small_mod_ids:
             return
         if self._small_mod_ids <= self._small_dl_done:
             self._small_dl_row.clear()
             return
         label = self._small_mod_label(len(self._small_dl_done))
-        if self._small_dl_row.isHidden():
+        if not self._small_dl_row.active:
             self._small_dl_row.assign(label)
         else:
             self._small_dl_row.set_name(label)
@@ -457,6 +509,9 @@ class CollectionInstallOverlay(QWidget):
         self._render_small_extractions()
 
     def _render_small_extractions(self):
+        self._later("small-extractions", self._draw_small_extractions)
+
+    def _draw_small_extractions(self):
         if not self._small_extract_visible or not self._small_mod_ids:
             return
         if self._small_mod_ids <= self._small_extract_done:
@@ -464,7 +519,7 @@ class CollectionInstallOverlay(QWidget):
             self._small_extract_visible = False
             return
         label = self._small_mod_label(len(self._small_extract_done))
-        if self._small_ex_row.isHidden():
+        if not self._small_ex_row.active:
             self._small_ex_row.assign(label)
         else:
             self._small_ex_row.set_name(label)
@@ -532,6 +587,9 @@ class CollectionInstallOverlay(QWidget):
         self._update_dl_overflow()
 
     def _update_dl_overflow(self):
+        self._later("download-overflow", self._draw_dl_overflow)
+
+    def _draw_dl_overflow(self):
         extra = sum(1 for v in self._dl_slot_of.values() if v == -1)
         waiting = len(self._download_waiting)
         lines = []
@@ -620,6 +678,11 @@ class CollectionInstallOverlay(QWidget):
 
     def extract_state(self, effective: int, active: int, configured: int,
                       reason: str):
+        self._later("extract-state", lambda: self._draw_extract_state(
+            effective, active, configured, reason))
+
+    def _draw_extract_state(self, effective: int, active: int, configured: int,
+                            reason: str):
         effective = max(0, int(effective))
         active = max(0, int(active))
         configured = max(1, int(configured))
@@ -696,7 +759,11 @@ class CollectionInstallOverlay(QWidget):
             self._render_small_extractions()
 
     def _render_extract(self):
+        self._later("extractions", self._draw_extract)
+
+    def _draw_extract(self):
         from html import escape
+        from itertools import islice
         lines = []
         for fid, name in self._extract_active.items():
             if self._ex_slot_of.get(fid, -1) == -1:   # no bar row - text line
@@ -707,17 +774,23 @@ class CollectionInstallOverlay(QWidget):
                     lines.append(
                         f"<div style='color:{self._c('TEXT_DIM')}; font-size:10px'>"
                         f"{escape(detail)}</div>")
-        for fid, name in self._extract_queued.items():
+        for fid, name in islice(self._extract_queued.items(), _QUEUED_NAMES):
             status = (self.tr("- Waiting for extraction capacity") if fid in self._extract_waiting
                       else self.tr("- Queued"))
             lines.append(
                 f"<div style='color:{self._c('STATUS_QUEUED')}'>{escape(name)} "
                 f"{escape(status)}</div>")
+        more = len(self._extract_queued) - _QUEUED_NAMES
+        if more > 0:
+            lines.append(
+                f"<div style='color:{self._c('STATUS_QUEUED')}'>"
+                f"{escape(self.tr('+ {0} more queued').format(more))}</div>")
         self._ex_label.setText("".join(lines))
 
     # ---- lifecycle --------------------------------------------------------
     def finish(self, message: str = ""):
         self._finished = True
+        self._draw_pending()
         if message:
             self._status_lbl.setText(message)
         self._pause_btn.setEnabled(False)
@@ -730,6 +803,8 @@ class CollectionInstallOverlay(QWidget):
             self._host.removeEventFilter(self)
         except Exception:
             pass
+        self._pending.clear()
+        self._render_timer.stop()
         self.hide()
         self.deleteLater()
 
