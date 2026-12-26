@@ -23,6 +23,7 @@ from Utils.deployment.shared import (
 from Utils.diagnostics import crash_reports
 from Utils.diagnostics.crash_reports import Failure, report_failure
 from Utils.diagnostics.expected import is_expected_problem
+from Utils.environment import name_lookup
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
@@ -176,6 +177,47 @@ class ReportTests(unittest.TestCase):
                 SimpleNamespace(steam_id="1", get_game_path=lambda: None),
                 Path("/nowhere"), Path("/nowhere"), lambda _m: None))
         self.assertIsInstance(error, DeploymentValidationError)
+
+
+class NameLookupTests(unittest.TestCase):
+    V4 = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.1", 443))
+    V6 = (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2001:db8::1", 443, 0, 0))
+
+    def lookup(self, *answers):
+        self.families = []
+
+        def system(host, port, family=0, *_rest):
+            self.families.append(family)
+            found = [a for a in answers if family in (0, a[0])]
+            if not found:
+                raise socket.gaierror(socket.EAI_NONAME, f"no {family}")
+            return found
+        return name_lookup._separate_families(system)
+
+    def test_families_are_never_mixed_in_one_lookup(self):
+        self.assertEqual(self.lookup(self.V6, self.V4)("host", 443), [self.V4, self.V6])
+        self.assertEqual(self.families, [socket.AF_INET, socket.AF_INET6])
+        self.assertEqual(self.lookup(self.V6)("host", 443), [self.V6])
+        self.assertEqual(self.lookup(self.V4)("host", 443), [self.V4])
+        self.assertEqual(self.lookup(self.V4)("host", 443, family=socket.AF_INET), [self.V4])
+        self.assertEqual(self.families, [socket.AF_INET])
+        with self.assertRaisesRegex(socket.gaierror, f"no {int(socket.AF_INET)}"):
+            self.lookup()("host", 443)
+
+    def test_lookups_are_unchanged_on_working_kernels(self):
+        original = socket.getaddrinfo
+        with (patch.object(socket, "getaddrinfo", original),
+              patch.object(name_lookup, "_socket_reset_denied", return_value=False)):
+            self.assertIsNone(name_lookup.protect_name_lookups())
+            self.assertIs(socket.getaddrinfo, original)
+
+    def test_lookups_are_split_on_affected_kernels(self):
+        original = socket.getaddrinfo
+        with (patch.object(socket, "getaddrinfo", original),
+              patch.object(name_lookup, "_socket_reset_denied", return_value=True)):
+            self.assertIn("kernel bug", name_lookup.protect_name_lookups())
+            self.assertIsNot(socket.getaddrinfo, original)
+            self.assertTrue(socket.getaddrinfo("127.0.0.1", 80))
 
 
 if __name__ == "__main__":
