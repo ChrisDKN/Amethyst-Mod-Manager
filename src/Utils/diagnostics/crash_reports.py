@@ -112,6 +112,10 @@ _application = {"phase": "startup"}
 _recent_warnings = deque(maxlen=MAX_LOG_LINES)
 _active_workflows = {}
 _native_dirty = threading.Event()
+_native_urgent = threading.Event()
+_native_slow = threading.Event()
+_native_waiters: deque[threading.Event] = deque()
+_NATIVE_SAVE_WAIT = 0.25
 _native_ids = ""
 _delivery_wake = threading.Event()
 _health = Counter()
@@ -344,10 +348,10 @@ def reporting_breadcrumb(operation: str, stage: str, *, component: str = "") -> 
     with _diagnostics_lock:
         if _crash_breadcrumbs is not None:
             _crash_breadcrumbs.append(entry)
-        if operation in {"worker", "dialog", "tab"}:
-            _native_dirty.set()
-        else:
-            _save_native_context()
+    if operation in {"worker", "dialog", "tab"}:
+        _native_dirty.set()
+    else:
+        _save_native_context()
     return entry
 
 
@@ -838,6 +842,31 @@ def _graphics_fields(info: dict) -> dict:
 
 
 def _save_native_context() -> None:
+    """Have the context on disk before a possible crash, without waiting out a slow disk."""
+    if _native_context_sink is None:
+        return
+    saved = threading.Event()
+    _native_waiters.append(saved)
+    _native_urgent.set()
+    _native_dirty.set()
+    # Once a wait has run out, don't wait again until that write is done.
+    if not _native_slow.is_set() and not saved.wait(_NATIVE_SAVE_WAIT):
+        _native_slow.set()
+
+
+def _persist_native_context() -> None:
+    while _native_dirty.wait():
+        _native_urgent.wait(0.5)
+        _native_urgent.clear()
+        _native_dirty.clear()
+        waiting = len(_native_waiters)
+        _write_native_context()
+        _native_slow.clear()
+        for _ in range(waiting):
+            _native_waiters.popleft().set()
+
+
+def _write_native_context() -> None:
     if _native_context_sink is not None:
         try:
             _native_context_sink()
@@ -850,7 +879,7 @@ def track_nif_viewport(key: int, graphics: dict | None = None) -> None:
         _nif_viewports.pop(key, None)
         if graphics is not None:
             _nif_viewports[key] = _graphics_fields(graphics)
-        _save_native_context()
+    _save_native_context()
 
 
 def _frame(filename: str, lineno: int, function: str) -> dict:
@@ -1470,10 +1499,12 @@ def start() -> None:
 
             def save_native_context():
                 nonlocal last_context
-                event = {"breadcrumbs": {"values": list(crash_breadcrumbs)},
-                         "contexts": {_APP_CONTEXT: _application_snapshot()}}
-                warnings = list(_recent_warnings)
-                graphics = next(reversed(_nif_viewports.values()), None)
+                # The UI thread needs this lock, so it is never held while writing.
+                with _diagnostics_lock:
+                    event = {"breadcrumbs": {"values": list(crash_breadcrumbs)},
+                             "contexts": {_APP_CONTEXT: _application_snapshot()}}
+                    warnings = list(_recent_warnings)
+                    graphics = next(reversed(_nif_viewports.values()), None)
                 if graphics is not None:
                     event.update(tags={"nif_viewer_active": "true"}, extra={"opengl": graphics})
                 if _native_ids:
@@ -1483,20 +1514,11 @@ def start() -> None:
                 if queue_report(event_id, event, native_pid=os.getpid(), warnings=warnings):
                     last_context = event, warnings
 
-            with _diagnostics_lock:
-                _native_context_sink = save_native_context
-                _save_native_context()
+            _native_context_sink = save_native_context
+            _write_native_context()
+            threading.Thread(target=_persist_native_context, name="diagnostic-context", daemon=True).start()
 
-            def persist_updates():
-                while _native_dirty.wait():
-                    time.sleep(0.5)
-                    with _diagnostics_lock:
-                        _native_dirty.clear()
-                        _save_native_context()
-
-            threading.Thread(target=persist_updates, name="diagnostic-context", daemon=True).start()
-
-        def record_freeze(report_id, elapsed, *, main=None, workers="", recovered=None):
+        def record_freeze(report_id, elapsed, *, main=None, workers="", details=None, recovered=None):
             if _application["phase"] != "running" or load_crash_reporting_consent() != consent:
                 return None
             if recovered is None:
@@ -1506,7 +1528,7 @@ def start() -> None:
                 event = {
                     "timestamp": now, "level": "error", "exception": exception,
                     "tags": {"operation": "ui_freeze", "outcome": "no_recovery_observed"},
-                    "contexts": {_APP_CONTEXT: _application_snapshot()},
+                    "contexts": {_APP_CONTEXT: {**_application_snapshot(), **(details or {})}},
                     "breadcrumbs": _breadcrumb_history(crash_breadcrumbs.copy(), _breadcrumb(
                         "ui_freeze", {"operation": "application"}, level="error", timestamp=now)),
                     "extra": {"other_python_threads": workers},

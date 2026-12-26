@@ -11,6 +11,7 @@ from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtWidgets import QApplication
 
 from amethyst_plugins.events import publish_event
+from gui_qt.runtime.app_events import unwatch_app_events, watch_app_events
 from gui_qt.runtime.plugin_menus import menu_item
 
 
@@ -94,7 +95,7 @@ class PluginSelection(QObject):
         self.timer.timeout.connect(self.flush)
         app = QApplication.instance()
         app._amethyst_plugin_selection = self
-        app.installEventFilter(self)
+        watch_app_events(self, QEvent.FocusIn, QEvent.MouseButtonPress)
         for widget in app.allWidgets():
             if hasattr(widget, "_amethyst_selection_binding"):
                 self.attach(widget)
@@ -239,7 +240,7 @@ class PluginSelection(QObject):
         self.stopped = True
         self.timer.stop()
         app = QApplication.instance()
-        app.removeEventFilter(self)
+        unwatch_app_events(self)
         if getattr(app, "_amethyst_plugin_selection", None) is self:
             del app._amethyst_plugin_selection
         self.sources.clear()

@@ -13,6 +13,8 @@ from PySide6.QtWidgets import (
     QToolTip, QWidget,
 )
 
+from gui_qt.runtime.app_events import watch_app_events
+
 
 TOOLTIP_WRAP_CHARS = 64
 _RICH_TEXT = re.compile(
@@ -215,5 +217,5 @@ def install_tooltip_wrapping(app) -> None:
     if getattr(app, "_amethyst_tooltip_wrap_filter", None) is not None:
         return
     event_filter = _TooltipWrapFilter(app)
-    app.installEventFilter(event_filter)
+    watch_app_events(event_filter, QEvent.ToolTip)
     app._amethyst_tooltip_wrap_filter = event_filter

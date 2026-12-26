@@ -1,5 +1,6 @@
 py.install_sources(
   '__init__.py',
+  'app_events.py',
   'callback_guard.py',
   'gl_probe.py',
   'gl_support.py',

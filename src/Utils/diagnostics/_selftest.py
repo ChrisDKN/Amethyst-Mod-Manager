@@ -8,6 +8,7 @@ import socket
 import ssl
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -23,6 +24,7 @@ from Utils.deployment.shared import (
 from Utils.diagnostics import crash_reports
 from Utils.diagnostics.crash_reports import Failure, report_failure
 from Utils.diagnostics.expected import is_expected_problem
+from Utils.diagnostics.session_log import SessionLogWriter
 from Utils.environment import name_lookup
 
 
@@ -218,6 +220,58 @@ class NameLookupTests(unittest.TestCase):
             self.assertIn("kernel bug", name_lookup.protect_name_lookups())
             self.assertIsNot(socket.getaddrinfo, original)
             self.assertTrue(socket.getaddrinfo("127.0.0.1", 80))
+
+
+class CrashContextTests(unittest.TestCase):
+    def test_a_slow_disk_does_not_hold_up_status_updates(self):
+        writing, release, saved = threading.Event(), threading.Event(), []
+
+        def sink():
+            with crash_reports._diagnostics_lock:
+                crumbs = [crumb["message"] for crumb in crash_reports._crash_breadcrumbs]
+            writing.set()
+            release.wait(10)
+            saved.append(crumbs)
+
+        with (patch.object(crash_reports, "_native_context_sink", sink),
+              patch.object(crash_reports, "_crash_breadcrumbs", crash_reports.deque(maxlen=5))):
+            threading.Thread(target=crash_reports._persist_native_context, daemon=True).start()
+            crash_reports.reporting_breadcrumb("application", "first")
+            self.assertTrue(writing.is_set())
+            started = time.monotonic()
+            crash_reports.update_application(tab="Tab")
+            crash_reports.reporting_breadcrumb("application", "second")
+            self.assertLess(time.monotonic() - started, 0.2)
+            release.set()
+            crash_reports.reporting_breadcrumb("application", "third")
+            deadline = time.monotonic() + 5
+            while (not saved or saved[-1] != ["first", "second", "third"]) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(saved[-1], ["first", "second", "third"])
+
+
+class SessionLogTests(unittest.TestCase):
+    def test_lines_stay_in_order_and_clearing_replaces_them(self):
+        with tempfile.TemporaryDirectory() as folder:
+            writer = SessionLogWriter(Path(folder) / "session.log")
+            for number in range(50):
+                writer.write([(f"line {number}", "now")])
+            self.assertTrue(writer.flush(5))
+            self.assertEqual(writer.path.read_text().splitlines(),
+                             [f"[now]  line {number}" for number in range(50)])
+            writer.replace([("banner", "now")])
+            writer.write([("after", "now")])
+            self.assertTrue(writer.flush(5))
+            self.assertEqual(writer.path.read_text(), "[now]  banner\n[now]  after\n")
+
+    def test_a_write_error_is_kept_and_stops_the_log(self):
+        with tempfile.TemporaryDirectory() as folder:
+            writer = SessionLogWriter(Path(folder) / "missing" / "session.log")
+            writer.write([("line", "now")])
+            self.assertTrue(writer.flush(5))
+            self.assertIn("could not write", writer.error)
+            writer.write([("line", "now")])
+            self.assertTrue(writer.flush(5))
 
 
 if __name__ == "__main__":

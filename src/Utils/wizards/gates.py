@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -30,19 +31,34 @@ EF_REL_DLL_PATH = "SKSE/Plugins/EngineFixes.dll"
 _wizard_snapshot = ContextVar("wizard_snapshot", default=None)
 
 
+@dataclass
+class _GateScope:
+    game: "BaseGame"
+    snapshot: object
+    wait: bool
+    skipped: bool = False   # a gate went unanswered for lack of a snapshot
+
+
 @contextmanager
-def wizard_snapshot_scope(game, snapshot):
-    token = _wizard_snapshot.set((game, snapshot))
+def wizard_snapshot_scope(game, snapshot, *, wait=True):
+    """Answer *game*'s gates from *snapshot*. Without one, *wait* decides between
+    waiting for the file graph and treating gated tools as unavailable."""
+    scope = _GateScope(game, snapshot, wait)
+    token = _wizard_snapshot.set(scope)
     try:
-        yield
+        yield scope
     finally:
         _wizard_snapshot.reset(token)
 
 
 def _snapshot_for_game(game):
     current = _wizard_snapshot.get()
-    if current is not None and current[0] is game and current[1] is not None:
-        return current[1]
+    if current is not None and current.game is game:
+        if current.snapshot is not None:
+            return current.snapshot
+        if not current.wait:
+            current.skipped = True
+            raise LookupError("The file graph is not loaded.")
     from Utils.filegraph.service import active_snapshot
     return active_snapshot(game)
 

@@ -9,6 +9,7 @@ from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QWidget
 
+from gui_qt.runtime.app_events import watch_app_events
 from gui_qt.runtime.shortcuts import (
     binding_matches_mouse, current_shortcuts, shortcut_parts,
 )
@@ -44,9 +45,8 @@ class MouseNavigationFilter(QObject):
 
         _navigation_filters.add(self)
         self.sync_shortcuts()
-        app = QApplication.instance()
-        if app is not None:
-            app.installEventFilter(self)
+        if QApplication.instance() is not None:
+            watch_app_events(self, QEvent.MouseButtonPress)
 
     def sync_shortcuts(self) -> None:
         values = current_shortcuts()

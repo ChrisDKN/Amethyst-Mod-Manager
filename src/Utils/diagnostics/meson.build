@@ -6,6 +6,7 @@ py.install_sources(
   'performance.py',
   'privacy.py',
   'report_logs.py',
+  'session_log.py',
   'stderr.py',
   'system.py',
   'watchdog.py',

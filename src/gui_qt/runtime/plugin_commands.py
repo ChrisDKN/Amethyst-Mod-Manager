@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QLineEdit, QMe
 from amethyst_plugins.catalog import UIExtension, discover
 from amethyst_plugins.i18n import translate
 from gui_qt.dialogs.base import OverlayBase
+from gui_qt.runtime.app_events import unwatch_app_events, watch_app_events
 from gui_qt.runtime.plugin_menus import matches
 from Utils.ui.shortcuts import binding_identity, shortcut_from_parts
 
@@ -99,7 +100,7 @@ class PluginCommands(QObject):
         self.entries = {}
         self.bindings = {}
         self.palette = None
-        QApplication.instance().installEventFilter(self)
+        watch_app_events(self, QEvent.ShortcutOverride, QEvent.KeyPress, QEvent.MouseButtonPress)
         if not isinstance(ui.state.get("command_toolbar"), dict):
             ui.state["command_toolbar"] = {}
 
@@ -261,4 +262,4 @@ class PluginCommands(QObject):
         self.close()
         self.entries.clear()
         self.bindings.clear()
-        QApplication.instance().removeEventFilter(self)
+        unwatch_app_events(self)

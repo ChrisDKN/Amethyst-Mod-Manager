@@ -54,6 +54,7 @@ from PySide6.QtWidgets import (
 # Definitions and persistence
 # ---------------------------------------------------------------------------
 
+from gui_qt.runtime.app_events import watch_app_events
 from Utils.ui.shortcuts import (
     ShortcutDefinition, SHORTCUT_DEFINITIONS, MOUSE_ACTION_IDS,
     _EDITABLE_MODIFIERS, _MAX_MOUSE_BUTTON, _RESERVED_KEYS,
@@ -813,7 +814,7 @@ def register_shortcuts(win) -> None:
 
     override = _ReturnOverride(win)
     win._return_override = override
-    QApplication.instance().installEventFilter(override)
+    watch_app_events(override, QEvent.ShortcutOverride)
     for attr in ("_modlist_view", "_plugin_view"):
         view = getattr(win, attr, None)
         if view is not None:
@@ -878,11 +879,11 @@ def register_shortcuts(win) -> None:
 
     state_tracker = _ShortcutStateTracker(win)
     win._shortcut_state_tracker = state_tracker
-    QApplication.instance().installEventFilter(state_tracker)
+    watch_app_events(state_tracker, QEvent.FocusIn)
 
     mouse_dispatcher = _MouseShortcutDispatcher(win)
     win._mouse_shortcut_dispatcher = mouse_dispatcher
-    QApplication.instance().installEventFilter(mouse_dispatcher)
+    watch_app_events(mouse_dispatcher, QEvent.MouseButtonPress)
 
     apply_shortcuts(win, configured)
 

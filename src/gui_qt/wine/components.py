@@ -32,6 +32,7 @@ class WindowsComponentsOverlay(OverlayBase):
         self._window = window
         self._installing = False
         self._buttons = {}
+        self._installed = set()
         self._loaded.connect(self._on_loaded)
         self._build()
         self._present()
@@ -78,6 +79,8 @@ class WindowsComponentsOverlay(OverlayBase):
         self._list.header().setStretchLastSection(False)
         self._list.header().setSectionResizeMode(2, QHeaderView.Fixed)
         self._list.setColumnWidth(2, 100)
+        self._list.verticalScrollBar().valueChanged.connect(self._add_visible_buttons)
+        self._list.verticalScrollBar().rangeChanged.connect(self._add_visible_buttons)
         layout.addWidget(self._list, 1)
 
         self._status = QLabel()
@@ -128,20 +131,34 @@ class WindowsComponentsOverlay(OverlayBase):
             return
         self._list.clear()
         self._buttons.clear()
+        items = []
         for component in components:
             item = QTreeWidgetItem([component.verb, component.description, ""])
             item.setData(0, Qt.UserRole, component)
             item.setToolTip(1, component.description)
-            self._list.addTopLevelItem(item)
-            button = QPushButton(self.tr("Install"))
-            button.setObjectName("FormButton")
-            button.setCursor(Qt.PointingHandCursor)
-            button.setAccessibleName(self.tr("Install {0}").format(component.verb))
-            button.clicked.connect(lambda _=False, c=component: self._install(c))
-            self._list.setItemWidget(item, 2, button)
-            self._buttons[component.verb] = button
+            items.append(item)
+        # Adding rows one at a time lays the whole table out again for each.
+        self._list.addTopLevelItems(items)
         self._filter()
         self._search.setFocus()
+
+    def _add_visible_buttons(self, *_args):
+        """Create the buttons of rows on screen; hundreds at once take seconds."""
+        item = self._list.itemAt(0, 0)
+        bottom = self._list.viewport().rect().bottom()
+        while item is not None and self._list.visualItemRect(item).top() <= bottom:
+            component = item.data(0, Qt.UserRole)
+            if component.verb not in self._buttons:
+                installed = component.verb in self._installed
+                button = QPushButton(self.tr("Installed") if installed else self.tr("Install"))
+                button.setObjectName("FormButton")
+                button.setCursor(Qt.PointingHandCursor)
+                button.setAccessibleName(self.tr("Install {0}").format(component.verb))
+                button.setEnabled(not installed)
+                button.clicked.connect(lambda _=False, c=component: self._install(c))
+                self._buttons[component.verb] = button
+                self._list.setItemWidget(item, 2, button)
+            item = self._list.itemBelow(item)
 
     def _filter(self):
         words = self._search.text().casefold().split()
@@ -157,6 +174,7 @@ class WindowsComponentsOverlay(OverlayBase):
             visible += matches
         self._status.setText(self.tr("{0} components").format(visible) if visible
                              else self.tr("No matching components."))
+        self._add_visible_buttons()
 
     def _set_busy(self, busy, message):
         self._list.setEnabled(not busy)
@@ -189,9 +207,11 @@ class WindowsComponentsOverlay(OverlayBase):
                    self.tr("{0} failed to install. See the log for details."))
         self._set_busy(False, message.format(component.verb))
         if ok:
-            button = self._buttons[component.verb]
-            button.setText(self.tr("Installed"))
-            button.setEnabled(False)
+            self._installed.add(component.verb)
+            button = self._buttons.get(component.verb)
+            if button is not None:
+                button.setText(self.tr("Installed"))
+                button.setEnabled(False)
 
     def _finish(self, result=None):
         if not self._installing:

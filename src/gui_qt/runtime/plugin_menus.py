@@ -11,6 +11,7 @@ from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtWidgets import QApplication, QLineEdit, QMenu, QPlainTextEdit, QTextEdit, QWidget
 
 from amethyst_plugins.catalog import discover
+from gui_qt.runtime.app_events import unwatch_app_events, watch_app_events
 
 
 def menu_item(kind, name="", path=None, **fields):
@@ -61,7 +62,7 @@ class PluginMenuController(QObject):
         self.windows_locked = False
         app = QApplication.instance()
         app._amethyst_plugin_menus = self
-        app.installEventFilter(self)
+        watch_app_events(self, QEvent.ContextMenu)
 
     def available(self):
         store = getattr(self.ui.host, "_plugin_store", None)
@@ -224,6 +225,6 @@ class PluginMenuController(QObject):
     def shutdown(self):
         self.set_locked(False)
         app = QApplication.instance()
-        app.removeEventFilter(self)
+        unwatch_app_events(self)
         if getattr(app, "_amethyst_plugin_menus", None) is self:
             del app._amethyst_plugin_menus
