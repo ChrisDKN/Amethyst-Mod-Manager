@@ -45,6 +45,7 @@ import time
 import urllib.parse
 from Utils.environment.xdg import open_url
 from dataclasses import dataclass
+from functools import partial
 from typing import Callable, Optional
 
 import keyring
@@ -60,7 +61,10 @@ from Nexus.nexus_api import _KEYRING_SERVICE
 # Keyring availability check - fall back to file storage when DBus is slow
 # or the keyring service is missing (common after SteamOS updates).
 # ---------------------------------------------------------------------------
-_keyring_available: bool = False
+_KEYRING_REPLY_TIMEOUT_S = 30
+
+_keyring_lock = threading.Lock()
+_keyring_available: Optional[bool] = None   # None = not probed yet
 
 def _probe_keyring() -> bool:
     """Return True if the system keyring is usable."""
@@ -80,8 +84,13 @@ def _probe_keyring() -> bool:
         # (catches broken secretstorage / assertion errors).
         import secretstorage
         conn = secretstorage.dbus_init()
-        list(secretstorage.get_all_collections(conn))
-        conn.close()
+        try:
+            # secretstorage waits forever, and a stuck KWallet never answers.
+            conn.send_and_get_reply = partial(
+                conn.send_and_get_reply, timeout=_KEYRING_REPLY_TIMEOUT_S)
+            list(secretstorage.get_all_collections(conn))
+        finally:
+            conn.close()
         return True
     except Exception:
         return False
@@ -96,7 +105,15 @@ def _check_keyring() -> None:
         _keyring_available = False
         app_log("OAuth: no keyring backend available - using file-based token storage")
 
-_check_keyring()
+def keyring_available() -> bool:
+    """Whether the system keyring is usable; the first call probes it and can block."""
+    # Never probe at import: a stuck keyring would hold this module's import
+    # lock and hang the UI thread as soon as it imports anything from Nexus.
+    if _keyring_available is None:
+        with _keyring_lock:
+            if _keyring_available is None:
+                _check_keyring()
+    return bool(_keyring_available)
 
 # ---------------------------------------------------------------------------
 # Encrypted file-based fallback token storage
@@ -450,7 +467,7 @@ def _load_oauth_tokens_uncached() -> Optional[OAuthTokens]:
     # Once v2 records KEYRING as authoritative, neither a missing item nor a
     # temporary backend outage may revive an older pre-v2 fallback.
     if storage_mode == _STORAGE_KEYRING:
-        if not _keyring_available:
+        if not keyring_available():
             return None
         try:
             payload = keyring.get_password(_KEYRING_SERVICE, _KEYRING_TOKENS_KEY)
@@ -466,7 +483,7 @@ def _load_oauth_tokens_uncached() -> Optional[OAuthTokens]:
             app_log(f"OAuth: combined keyring token is invalid: {exc}")
             return None
 
-    if not _keyring_available:
+    if not keyring_available():
         return _load_legacy_fallback()
 
     try:
@@ -561,7 +578,7 @@ def save_oauth_tokens(tokens: OAuthTokens) -> None:
             # the process dies between the two storage backends.
             _save_tokens_file(tokens)
 
-            if _keyring_available:
+            if keyring_available():
                 try:
                     _set_keyring_tokens(tokens)
                 except Exception as exc:
@@ -596,7 +613,7 @@ def clear_oauth_tokens() -> None:
             _commit_storage_record(_STORAGE_CLEARED)
             _credential_generation += 1
             _clear_tokens_file()
-            if _keyring_available:
+            if keyring_available():
                 keys = (
                     _KEYRING_TOKENS_KEY,
                     _KEYRING_ACCESS_KEY,

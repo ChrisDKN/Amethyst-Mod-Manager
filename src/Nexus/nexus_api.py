@@ -501,8 +501,8 @@ def _api_key_file_path() -> Path:
 def _keyring_ok() -> bool:
     """Check if keyring is available (reuses probe from nexus_oauth)."""
     try:
-        from Nexus.nexus_oauth import _keyring_available
-        return _keyring_available
+        from Nexus.nexus_oauth import keyring_available
+        return keyring_available()
     except Exception:
         return True  # Assume available if we can't check
 
