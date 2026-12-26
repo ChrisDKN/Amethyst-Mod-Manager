@@ -101,6 +101,15 @@ exit 0
 '''
 
 
+def _is_appimage_mount(proc_dir: Path) -> bool:
+    """True for an AppImage's FUSE helper; killing it removes a live app's files."""
+    try:
+        exe = os.readlink(proc_dir / "exe")
+    except OSError:
+        return False
+    return exe.startswith(("/memfd:dwarfs", "/memfd:squashfuse"))
+
+
 def matching_pids(markers: Iterable[str]) -> set[int] | None:
     """Return processes whose environment contains any exact *marker*.
 
@@ -133,7 +142,8 @@ def matching_pids(markers: Iterable[str]) -> set[int] | None:
         if not proc_dir.name.isdigit():
             continue
         environ = _read_environ(proc_dir)
-        if environ is not None and not wanted_set.isdisjoint(environ):
+        if (environ is not None and not wanted_set.isdisjoint(environ)
+                and not _is_appimage_mount(proc_dir)):
             found.add(int(proc_dir.name))
     found.discard(os.getpid())
     return found

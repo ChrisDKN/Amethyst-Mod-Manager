@@ -309,6 +309,10 @@ echo "=== Building AppImage ==="
 _gh_repo="${GITHUB_REPOSITORY:-ChrisDKN/Amethyst-Mod-Manager}"
 export OUTNAME="AmethystModManager-${VERSION}-${ARCH}.AppImage"
 export UPINFO="gh-releases-zsync|${_gh_repo%/*}|${_gh_repo#*/}|latest|*${ARCH}.AppImage.zsync"
+# Give every launch its own mount. A shared one belongs to whichever instance
+# started first (e.g. Steam's "launch"), so stopping that one removes the files
+# from under the others (ModuleNotFoundError while running).
+export ADD_PERMA_ENV_VARS="REUSE_CHECK_DELAY=0"
 quick-sharun --make-appimage
 
 FINAL="${FINAL_OUTPATH}/${OUTNAME}"
@@ -322,6 +326,11 @@ for _zs in "$OUTPATH"/*.zsync; do
 done
 test -s "$FINAL.zsync" || {
     echo "ERROR: missing update metadata for $FINAL" >&2
+    exit 1
+}
+
+"$FINAL" --appimage-envs | grep -x 'REUSE_CHECK_DELAY=0' >/dev/null || {
+    echo "ERROR: $FINAL would share its mount between instances" >&2
     exit 1
 }
 
