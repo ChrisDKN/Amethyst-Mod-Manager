@@ -1371,6 +1371,25 @@ def save_download_only(value: bool) -> None:
     _write_ini(parser, path)
 
 
+def load_focus_on_download() -> bool:
+    """True = raises the main window when a download is started."""
+    try:
+        return _read_ini(get_ui_config_path()).getboolean(
+            _DOWNLOADS_SECTION, "focus_on_download", fallback=True)
+    except Exception:
+        return True
+
+
+def save_focus_on_download(value: bool) -> None:
+    """Persist focus_on_download to amethyst.ini."""
+    path = get_ui_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    parser = _read_for_write(path)
+    if _DOWNLOADS_SECTION not in parser:
+        parser[_DOWNLOADS_SECTION] = {}
+    parser[_DOWNLOADS_SECTION]["focus_on_download"] = "true" if value else "false"
+    _write_ini(parser, path)
+
 def save_collection_settings(max_concurrent: int,
                               check_download_locations: bool = True,
                               clear_archive_after_install: bool = False,
