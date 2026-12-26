@@ -5366,7 +5366,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     nxm_log(f"Re-register after IPC receive failed: {exc}")
 
             threading.Thread(target=_rereg, daemon=True, name="nxm-rereg").start()
-        self._activate_for_protocol_link()
+        from Utils.ui.config import load_focus_on_download
+        if load_focus_on_download():
+            self._activate_for_protocol_link()
         self._process_nxm_link(nxm_url)
 
     def _match_game_for_domain(self, game_domain: str):
