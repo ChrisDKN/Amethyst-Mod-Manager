@@ -301,14 +301,23 @@ class GameState:
             same = library.root == expected
         if same:
             return False
-        self.release_filegraph()
+        del library
+        self.release_filegraph(background=True)
         return True
 
-    def release_filegraph(self) -> None:
+    def release_filegraph(self, *, background: bool = False) -> None:
+        """Drop the cached sessions, optionally closing the catalog off the UI thread."""
+        # Dropping the last reference closes SQLite, which waits for the disk.
+        held = [dict(self._filegraph_conflict_cache),
+                list(self._filegraph_recent_profiles),
+                self._filegraph_profile, self._filegraph_library]
         self._filegraph_conflict_cache.clear()
         self._filegraph_recent_profiles.clear()
         self._filegraph_profile = None
         self._filegraph_library = None
+        if background:
+            threading.Thread(target=held.clear, daemon=True,
+                             name="filegraph-release").start()
 
     def queue_mod_refresh(self, names):
         profile = self.profile_dir()

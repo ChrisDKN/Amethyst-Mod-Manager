@@ -17,8 +17,58 @@ use pyo3::types::PyBytes;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+static RELEASING: AtomicUsize = AtomicUsize::new(0);
+
+/// Shared native state whose last reference is freed with the GIL released.
+/// That can close SQLite, which waits for the disk.
+struct Held<T: Send + Sync>(Option<Arc<T>>);
+
+impl<T: Send + Sync> Held<T> {
+    fn new(value: Arc<T>) -> Self {
+        Self(Some(value))
+    }
+}
+
+impl<T: Send + Sync> std::ops::Deref for Held<T> {
+    type Target = Arc<T>;
+
+    fn deref(&self) -> &Arc<T> {
+        self.0.as_ref().expect("value is present until drop")
+    }
+}
+
+impl<T: Send + Sync> Drop for Held<T> {
+    fn drop(&mut self) {
+        RELEASING.fetch_add(1, Ordering::SeqCst);
+        let mut last = self.0.take().and_then(Arc::into_inner);
+        if last.is_some() {
+            // Not attachable during interpreter shutdown: freed below instead.
+            Python::try_attach(|py| py.detach(|| drop(last.take())));
+        }
+        drop(last);
+        RELEASING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Open a library, waiting out a previous session this process is still closing.
+fn open_library(path: PathBuf) -> Result<Arc<LibraryCore>> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let releasing = RELEASING.load(Ordering::SeqCst) > 0;
+        match LibraryCore::open(path.clone()) {
+            Err(FileGraphError::Busy(_))
+                if (releasing || RELEASING.load(Ordering::SeqCst) > 0)
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            opened => return opened,
+        }
+    }
+}
 
 fn encode<T: serde::Serialize>(value: &T) -> Result<Vec<u8>> {
     Ok(rmp_serde::to_vec_named(value)?)
@@ -77,7 +127,7 @@ impl CancelToken {
 
 #[pyclass]
 struct LibrarySession {
-    core: Arc<LibraryCore>,
+    core: Held<LibraryCore>,
 }
 
 #[pymethods]
@@ -86,9 +136,11 @@ impl LibrarySession {
     fn open(py: Python<'_>, root: PathBuf) -> PyResult<Self> {
         let path = database_name(&root);
         let core = py
-            .detach(move || LibraryCore::open(path))
+            .detach(move || open_library(path))
             .map_err(PyErr::from)?;
-        Ok(Self { core })
+        Ok(Self {
+            core: Held::new(core),
+        })
     }
 
     #[getter]
@@ -246,13 +298,15 @@ impl LibrarySession {
         let profile = py
             .detach(move || ProfileCore::new(core, profile_id))
             .map_err(PyErr::from)?;
-        Ok(ProfileSession { core: profile })
+        Ok(ProfileSession {
+            core: Held::new(profile),
+        })
     }
 }
 
 #[pyclass]
 struct ProfileSession {
-    core: Arc<ProfileCore>,
+    core: Held<ProfileCore>,
 }
 
 #[pymethods]
@@ -288,7 +342,7 @@ impl ProfileSession {
 
     fn snapshot(&self) -> ResolvedSnapshot {
         ResolvedSnapshot {
-            snapshot: self.core.snapshot(),
+            snapshot: Held::new(self.core.snapshot()),
         }
     }
 
@@ -411,7 +465,7 @@ impl ProfileSession {
 
 #[pyclass]
 struct ResolvedSnapshot {
-    snapshot: Arc<GraphSnapshot>,
+    snapshot: Held<GraphSnapshot>,
 }
 
 fn parse_namespace(value: &str) -> PyResult<Namespace> {
