@@ -28,6 +28,8 @@ class _Prepared:
         self.src_root = self.extract_dir
         self.fomod_config = None
         self.fomod_config_path = None
+        self.fomod_parse_failed = False
+        self.scripted_fomod = False
         self.prebuilt_meta = None
         self.version_change = None
         self.on_need_prefix = None
@@ -271,6 +273,52 @@ def test_collection_install_aborts_when_hook_fails() -> None:
         assert commits == []
 
 
+def _rerun_fixture(root: Path) -> Path:
+    meta = root / "Mod" / "meta.ini"
+    meta.parent.mkdir()
+    meta.write_text("[General]\nmodid=1\nfomodPendingDeps=Had.esp;Later.esp\n"
+                    "fomodActiveDeps=Base.esp\n", encoding="utf-8")
+    return meta
+
+
+def test_rerun_flags_follow_the_load_order() -> None:
+    from Nexus import nexus_meta
+    from Utils.fomod.rerun import find_rerun_mods
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        meta = _rerun_fixture(root)
+        first = {"had.esp", "base.esp"}
+        with patch.object(nexus_meta, "set_meta_keys", wraps=nexus_meta.set_meta_keys) as save:
+            assert find_rerun_mods(root, ["Mod", "Gone"], first, first) == {}
+            assert save.call_count == 1
+            assert find_rerun_mods(root, ["Mod"], first, first) == {}
+            assert save.call_count == 1
+        assert nexus_meta.read_meta(meta).fomod_pending_deps == "Later.esp"
+        later = first | {"later.esp"}
+        assert find_rerun_mods(root, ["Mod"], later, later) == {"Mod": ("pending", ["Later.esp"])}
+        assert find_rerun_mods(root, ["Mod"], set(), set()) == {"Mod": ("active", ["Base.esp"])}
+
+
+def test_rerun_check_does_not_overwrite_a_reinstall() -> None:
+    from Nexus import nexus_meta
+    from Utils.fomod import rerun
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        meta = _rerun_fixture(root)
+        reinstalled = "[General]\nmodid=1\nfomodPendingDeps=New.esp\n"
+        prune = rerun.prune_satisfied_conditions
+
+        def reinstall_meanwhile(*args):
+            meta.write_text(reinstalled, encoding="utf-8")
+            return prune(*args)
+
+        with patch.object(rerun, "prune_satisfied_conditions", reinstall_meanwhile):
+            rerun.find_rerun_mods(root, ["Mod"], {"had.esp"}, {"had.esp"})
+        assert meta.read_text(encoding="utf-8") == reinstalled
+
+
 if __name__ == "__main__":
     test_finish_install_aborts_when_hook_fails()
     print("✓ ordinary hook failure aborts before install commit")
@@ -288,3 +336,7 @@ if __name__ == "__main__":
     print("✓ game directory wrap signals reach the install wrap")
     test_fix_flat_staging_folders_accepts_dir_signals()
     print("✓ refresh heal honours directory wrap signals")
+    test_rerun_flags_follow_the_load_order()
+    print("✓ rerun-FOMOD flags follow the load order")
+    test_rerun_check_does_not_overwrite_a_reinstall()
+    print("✓ rerun-FOMOD check keeps a reinstalled mod's metadata")

@@ -368,6 +368,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
     _boundary_counts_ready = Signal(int, object)
     # Modlist meta.ini read worker → UI thread (gen, payload dict).
     _modlist_meta_ready = Signal(int, object)
+    _rerun_fomod_ready = Signal(int, object)
     _requirements_saved = Signal(object)
     # Filter-data disk scan worker → UI thread (gen, payload dict | None).
     _filter_data_ready = Signal(int, object)
@@ -679,6 +680,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._boundary_counts_ready.connect(self._on_boundary_counts_ready)
         self._modlist_meta_gen = 0
         self._modlist_meta_ready.connect(self._on_modlist_meta_ready)
+        self._rerun_fomod_gen = 0
+        self._rerun_fomod_jobs = LatestWorker("rerun-fomod-flags")
+        self._rerun_fomod_ready.connect(self._on_rerun_fomod_ready)
         self._requirements_saved.connect(self._on_requirements_saved)
         self._filter_data_gen = 0
         self._filter_data_ready.connect(self._on_filter_data_ready)
@@ -20317,151 +20321,36 @@ class MainWindow(QMainWindow, PluginPanelControls):
             pass
         return out
 
-    def _build_rerun_fomod_mods(self) -> dict:
-        """Mods that should show the rerun-FOMOD flag, mapped to the reason it
-        fired - ``("pending"|"active", [plugin names])`` for the hover tooltip.
-        Two conditions, both read from meta.ini for FOMOD mods only (read_meta
-        is mtime-cached, so cheap) and evaluated against the currently-enabled
-        plugins:
-
-          • `fomodPendingDeps` (UNSELECTED options' deps): flag when an AND-clause
-            becomes FULLY present - a patch you skipped is now relevant. On the
-            FIRST evaluation after a (re)install (`fomodPendingBaselined` unset)
-            clauses that ALREADY hold are pruned instead of fired: the wizard
-            offered those patches against this very load order and the user
-            declined them - an informed choice, not a change. Only a dep that
-            appears AFTER install raises the flag.
-          • `fomodActiveDeps` (SELECTED options' deps): flag when an AND-clause is
-            NO LONGER fully present - a patch you installed is now orphaned (its
-            required mod was removed/disabled). Gated on `fomodActiveDepsSeen`:
-            only a clause we have OBSERVED satisfied can go on to be "orphaned".
-            A clause that was never satisfied was never a real gate (older
-            installers recorded merely-Recommended patterns too), so it can't
-            fire the flag on a mod whose dep mod was never installed at all.
-
-        See FLAG_RERUN_FOMOD."""
-        if not hasattr(self, "_modlist_model") or not hasattr(self, "_plugin_model"):
-            return {}
-        staging = self._gs.staging_dir()
-        if staging is None:
-            return {}
-        try:
-            enabled = self._plugin_model.enabled_lower()
-            installed = self._plugin_model.all_lower()
-        except Exception:
-            return {}
-        # Only FOMOD-installed mods can carry these deps.
-        candidates = self._mod_fomod
+    def _refresh_rerun_fomod_flags(self) -> None:
+        """Recompute the rerun-FOMOD overlay on a worker (see find_rerun_mods)."""
+        # Until the metadata worker reports, the FOMOD mods are unknown; its
+        # result calls this again.
+        if not hasattr(self, "_modlist_model") or not getattr(self, "_mod_fomod_known", False):
+            return
+        self._rerun_fomod_gen += 1
+        gen, staging = self._rerun_fomod_gen, self._gs.staging_dir()
+        if staging is None or not hasattr(self, "_plugin_model"):
+            self._rerun_fomod_jobs.discard_pending()
+            self._modlist_model.set_rerun_fomod_mods({})
+            return
         # A DISABLED mod isn't deployed, so "rerun to fix it" is meaningless - and
         # its own plugins leave the load order when disabled, which would break its
         # self-referential fomodActiveDeps and falsely raise the flag. Skip them.
-        try:
-            enabled_mods = self._modlist_model.enabled_mod_names()
-            candidates = [m for m in candidates if m in enabled_mods]
-        except Exception:
-            pass
-        out: dict[str, tuple[str, list[str]]] = {}
-        try:
-            from Nexus.nexus_meta import read_meta
-        except Exception:
-            return {}
+        names = sorted(self._mod_fomod & self._modlist_model.enabled_mod_names())
+        enabled, installed = self._plugin_model.enabled_lower(), self._plugin_model.all_lower()
 
-        # Clause parsing/evaluation shared with the encode side
-        # (fomod_installer) so the format and its evaluation can never drift.
-        from Utils.fomod.installer import (
-            FLAG_OPT_SEP, iter_option_conditions, option_met,
-            option_has_present_member, satisfied_present_members,
-            missing_present_members, prune_satisfied_conditions)
+        def check():
+            from gui_qt.runtime.safe_emit import safe_emit
+            from Utils.fomod.rerun import find_rerun_mods
+            safe_emit(self._rerun_fomod_ready, gen,
+                      find_rerun_mods(staging, names, enabled, installed))
 
-        for name in candidates:
-            meta_path = staging / name / "meta.ini"
-            try:
-                meta = read_meta(meta_path)
-            except Exception:
-                continue
-            # Baseline: first evaluation after a (re)install prunes clauses that
-            # already hold - the wizard offered those patches against this load
-            # order and the user declined them (see docstring).
-            pending_raw = getattr(meta, "fomod_pending_deps", "") or ""
-            if pending_raw and not getattr(meta, "fomod_pending_baselined",
-                                           False):
-                pending_raw = prune_satisfied_conditions(
-                    pending_raw, enabled, installed)
-                self._persist_pending_baseline(meta_path, pending_raw)
-            # Pending: an UNSELECTED option's condition is now satisfiable → rerun
-            # to pick up the newly-relevant patch. Require at least one PRESENT
-            # member across the option (a non-">" literal) so a condition that only
-            # needs something ABSENT - true almost always - doesn't fire constantly.
-            triggers: list[str] = []
-            for _cond, alts in iter_option_conditions(pending_raw):
-                if (option_met(alts, enabled, installed)
-                        and option_has_present_member(alts)):
-                    for m in satisfied_present_members(alts, enabled, installed):
-                        if m not in triggers:
-                            triggers.append(m)
-            if triggers:
-                out[name] = ("pending", triggers)
-                continue
-            # Active: a SELECTED option's condition is no longer satisfied (NONE of
-            # its OR alternatives hold) → rerun to drop the now-orphaned patch. For
-            # an OR option, having ONE of its plugins is still valid - don't fire.
-            # Only clauses recorded in fomodActiveDepsSeen - ones we have actually
-            # watched hold - can be "no longer" satisfied; anything else was never
-            # a gate, so its absence is the status quo, not a change.
-            active_raw = getattr(meta, "fomod_active_deps", "") or ""
-            if not active_raw:
-                continue
-            seen_list = [c.strip() for c in (
-                getattr(meta, "fomod_active_deps_seen", "") or ""
-            ).split(FLAG_OPT_SEP) if c.strip()]
-            seen = {c.lower() for c in seen_list}
-            fire = False
-            missing: list[str] = []
-            newly_seen = False
-            for cond, alts in iter_option_conditions(active_raw):
-                if option_met(alts, enabled, installed):
-                    if cond.lower() not in seen:
-                        seen.add(cond.lower())
-                        seen_list.append(cond)
-                        newly_seen = True
-                elif cond.lower() in seen:
-                    fire = True
-                    for m in missing_present_members(alts, enabled):
-                        if m not in missing:
-                            missing.append(m)
-            if newly_seen:
-                self._persist_active_deps_seen(meta_path,
-                                               FLAG_OPT_SEP.join(seen_list))
-            if fire:
-                out[name] = ("active", missing)
-        return out
+        # One at a time: a check saves what it saw, so runs must stay in order.
+        self._rerun_fomod_jobs.submit(check)
 
-    def _persist_pending_baseline(self, meta_path, pruned: str) -> None:
-        """Store the install-time-pruned fomodPendingDeps and mark the mod
-        baselined (see _build_rerun_fomod_mods). One write for both keys."""
-        try:
-            from Nexus.nexus_meta import set_meta_keys
-            set_meta_keys(meta_path, {
-                "fomodPendingDeps": pruned or None,   # None removes the key
-                "fomodPendingBaselined": "true",
-            })
-        except Exception:
-            pass
-
-    def _persist_active_deps_seen(self, meta_path, value: str) -> None:
-        """Record which fomodActiveDeps clauses have been observed satisfied."""
-        try:
-            from Nexus.nexus_meta import set_meta_key
-            set_meta_key(meta_path, "fomodActiveDepsSeen", value)
-        except Exception:
-            pass
-
-    def _refresh_rerun_fomod_flags(self) -> None:
-        """Recompute + push the rerun-FOMOD overlay onto the modlist model."""
-        # Until the metadata worker reports, the FOMOD mods are unknown; its
-        # result calls this again.
-        if hasattr(self, "_modlist_model") and getattr(self, "_mod_fomod_known", False):
-            self._modlist_model.set_rerun_fomod_mods(self._build_rerun_fomod_mods())
+    def _on_rerun_fomod_ready(self, gen, mods) -> None:
+        if gen == self._rerun_fomod_gen:
+            self._modlist_model.set_rerun_fomod_mods(mods)
 
     def _build_disabled_plugins_mods(self) -> set:
         """Mods that own at least one disabled plugin - union of plugins disabled
@@ -20625,6 +20514,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._mod_updates: set[str] = set()
         self._mod_fomod: set[str] = set()
         self._mod_fomod_known = False
+        self._rerun_fomod_gen += 1   # drop a check still running for the old list
         self._mod_bain: set[str] = set()
         self._mod_missing_reqs: set[str] = set()
         self._ignored_missing_reqs: frozenset[str] = frozenset()
