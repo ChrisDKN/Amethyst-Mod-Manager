@@ -368,6 +368,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
     _boundary_counts_ready = Signal(int, object)
     # Modlist meta.ini read worker → UI thread (gen, payload dict).
     _modlist_meta_ready = Signal(int, object)
+    _mod_links_ready = Signal(int, object)
+    _modlist_flags_ready = Signal(object, object)
     _rerun_fomod_ready = Signal(int, object)
     _requirements_saved = Signal(object)
     # Filter-data disk scan worker → UI thread (gen, payload dict | None).
@@ -680,6 +682,15 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._boundary_counts_ready.connect(self._on_boundary_counts_ready)
         self._modlist_meta_gen = 0
         self._modlist_meta_ready.connect(self._on_modlist_meta_ready)
+        from gui_qt.runtime.worker import LatestWorker
+        self._mod_links_worker = LatestWorker("modlist-links")
+        self._mod_links_gen = self._modlist_meta_links_gen = 0
+        self._mod_links_ready.connect(self._on_mod_links_ready)
+        self._modlist_flags_worker = LatestWorker("modlist-flags")
+        self._modlist_flags_gen = 0
+        self._modlist_flags_pending = None
+        self._modlist_flags_versions: set[str] = set()
+        self._modlist_flags_ready.connect(self._on_modlist_flags_ready)
         self._rerun_fomod_gen = 0
         self._rerun_fomod_jobs = LatestWorker("rerun-fomod-flags")
         self._rerun_fomod_ready.connect(self._on_rerun_fomod_ready)
@@ -10871,7 +10882,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             _apply_req_substitutions, _parse_missing_req_pairs)
         subs_cache: dict = {}
         if getattr(self, "_requirement_index", None) is None:
-            self._refresh_modlist_flags()
+            self._refresh_modlist_flags(wait=True)
         requirement_index = getattr(self, "_requirement_index", None)
         if requirement_index is None:
             return
@@ -18394,12 +18405,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         from gui_qt.installers.remove_previous import RemovePreviousOverlay
 
         def remove_and_continue():
-            try:
-                self._remove_previous_version(
-                    old_name, new_name, profile_dir=old_dir, old_folder=old_folder,
-                    reload_modlist=not defer_reload)
-            finally:
-                _continue()
+            self._remove_previous_version(
+                old_name, new_name, profile_dir=old_dir, old_folder=old_folder,
+                reload_modlist=not defer_reload, on_done=_continue)
 
         def _done(result):
             if result != "remove":
@@ -18419,88 +18427,89 @@ class MainWindow(QMainWindow, PluginPanelControls):
         RemovePreviousOverlay.show_over(self, old_name, new_name, _done)
 
     def _remove_previous_version(self, old_name: str, new_name: str, *,
-                                 profile_dir: Path | None = None,
-                                 old_folder: str | None = None,
-                                 reload_modlist: bool = True):
+                                 profile_dir: Path, old_folder: str,
+                                 reload_modlist: bool = True, on_done=None):
         """New mod inherits old's modlist slot + enabled state; old is removed.
         In a Profile Group the files live in a MEMBER profile
         (*profile_dir*/*old_folder*, captured when the prompt was raised), so
         the removal goes through the group's own removal path - going through
         remove_mods there resolves staging against the ACTIVE profile and would
-        unlink the farm entry while the member kept the mod."""
-        try:
-            from Utils.mods.remove import remove_mods
-            from Utils.mods.modlist import read_modlist, replace_mod_in_place
-            if profile_dir is None:
-                profile_dir, old_folder = self._prev_version_profile(old_name)
-            game = self._gs.game
-            pdir = Path(profile_dir) if profile_dir is not None else None
-            old_folder = old_folder or old_name
-            if pdir is None or game is None:
-                return
-            log = lambda m: self._append_log(f"[remove] {m}")   # noqa: E731
-            active = self._gs.profile_dir()
-            group_dir = None
-            try:
-                from Utils.profiles.groups import is_group
-                if active is not None and is_group(active) \
-                        and Path(active) != pdir:
-                    group_dir = Path(active)
-            except Exception as exc:
-                print(f"[gui_qt] remove-previous group check failed: {exc}",
-                      flush=True)
-            previous = [e for e in read_modlist(pdir / "modlist.txt")
-                        if e.name != new_name]
-            removed_slot = next(((i, e.enabled) for i, e in enumerate(previous)
-                                 if e.name == old_folder), None)
-            from amethyst_plugins.metadata import copy_mod_metadata
-            copy_mod_metadata(pdir, pdir, old_folder, new_name)
-            if group_dir is None:
-                remove_mods(game, pdir, [old_folder], log_fn=log)
-            else:
-                from Utils.profiles.groups import (remove_member_mod,
-                                                  remove_mods_from_group)
-                gml = group_dir / "modlist.txt"
-                listed = any(e.name == old_folder and not e.is_separator
-                             for e in read_modlist(gml))
-                if listed:
-                    # Both versions are group entries: undeploy + drop the old
-                    # one properly, and give the new one its slot. A locked
-                    # member vetoes the removal - then the row stays too.
-                    if not remove_mods_from_group(game, group_dir, [old_folder],
-                                                  log_fn=log):
-                        return
-                    replace_mod_in_place(gml, old_folder, new_name)
-                else:
-                    # The group's reconcile already renamed its entry to the
-                    # new version - only the member's stale copy is left.
-                    remove_member_mod(game, pdir, old_folder, log_fn=log)
-            replace_mod_in_place(pdir / "modlist.txt", old_folder, new_name,
-                                 removed_slot=removed_slot)
-        except Exception as exc:
-            self._append_log(f"[install] remove-previous failed: {exc}")
-            self._notify(self.tr("Could not remove the previous version: {0}").format(exc),
-                         "error")
-            if reload_modlist:
+        unlink the farm entry while the member kept the mod. The file work runs
+        on a worker; *on_done* follows it whether or not it succeeded."""
+        game, active = self._gs.game, self._gs.profile_dir()
+        pdir = Path(profile_dir)
+
+        def work():
+            return self._replace_previous_files(
+                game, active, pdir, old_folder, new_name)
+
+        def done(replaced, error):
+            if error:
+                self._notify(self.tr("Could not remove the previous version: {0}")
+                             .format(error), "error")
+            if reload_modlist and (replaced or error):
+                # _reload_modlist sequences its own conflict rebuild after the meta
+                # pass; starting another one here duplicates the full scan.
                 self._reload_modlist()
-            return
+            if replaced:
+                # The Change Version tab may still be open on the mod that was just
+                # removed - swap it to the version that replaced it.
+                self._sync_change_version_after_install(new_name)
+            return on_done
+
+        self._run_mod_removal(work, done)
+
+    def _replace_previous_files(self, game, active, pdir: Path,
+                                old_folder: str, new_name: str) -> bool:
+        """Worker: give *new_name* the old version's slot and remove the old files.
+        False when a locked group member vetoed the removal."""
+        from Utils.mods.remove import remove_mods
+        from Utils.mods.modlist import read_modlist, replace_mod_in_place
+        from Utils.profiles.groups import (
+            is_group, materialize_if_group, remove_member_mod, remove_mods_from_group)
+        log = lambda m: self._append_log(f"[remove] {m}")   # noqa: E731
+        group_dir = None
+        try:
+            if active is not None and is_group(active) and Path(active) != pdir:
+                group_dir = Path(active)
+        except Exception as exc:
+            print(f"[gui_qt] remove-previous group check failed: {exc}",
+                  flush=True)
+        previous = [e for e in read_modlist(pdir / "modlist.txt")
+                    if e.name != new_name]
+        removed_slot = next(((i, e.enabled) for i, e in enumerate(previous)
+                             if e.name == old_folder), None)
+        from amethyst_plugins.metadata import copy_mod_metadata
+        copy_mod_metadata(pdir, pdir, old_folder, new_name)
+        if group_dir is None:
+            remove_mods(game, pdir, [old_folder], log_fn=log)
+        else:
+            gml = group_dir / "modlist.txt"
+            listed = any(e.name == old_folder and not e.is_separator
+                         for e in read_modlist(gml))
+            if listed:
+                # Both versions are group entries: undeploy + drop the old
+                # one properly, and give the new one its slot. A locked
+                # member vetoes the removal - then the row stays too.
+                if not remove_mods_from_group(game, group_dir, [old_folder],
+                                              log_fn=log):
+                    return False
+                replace_mod_in_place(gml, old_folder, new_name)
+            else:
+                # The group's reconcile already renamed its entry to the
+                # new version - only the member's stale copy is left.
+                remove_member_mod(game, pdir, old_folder, log_fn=log)
+        replace_mod_in_place(pdir / "modlist.txt", old_folder, new_name,
+                             removed_slot=removed_slot)
         # The swap happened member-side when a group is active - rebuild the
         # group so the reload sees the new version in the old one's slot
         # (same identity → the reconcile migrates the entry in place).
         try:
-            from Utils.profiles.groups import materialize_if_group
-            materialize_if_group(self._gs.game, self._gs.profile_dir(),
-                                 log_fn=self._append_log)
+            materialize_if_group(game, active, log_fn=self._append_log)
         except Exception as exc:
             print(f"[gui_qt] group reconcile after remove-previous failed: "
                   f"{exc}", flush=True)
-        if reload_modlist:
-            # _reload_modlist sequences its own conflict rebuild after the meta
-            # pass; starting another one here duplicates the full scan.
-            self._reload_modlist()
-        # The Change Version tab may still be open on the mod that was just
-        # removed - swap it to the version that replaced it.
-        self._sync_change_version_after_install(new_name)
+        return True
 
     def _maybe_prompt_rename(self, name: str, on_done,
                              defer_reload: bool = False):
@@ -18665,20 +18674,24 @@ class MainWindow(QMainWindow, PluginPanelControls):
             if on_done is not None:
                 on_done(None)
             return
-        try:
+        game, profile_dir = self._gs.game, self._gs.profile_dir()
+
+        def work():
             from Utils.mods.remove import remove_mods
-            remove_mods(self._gs.game, self._gs.profile_dir(), [new_name],
+            remove_mods(game, profile_dir, [new_name],
                         log_fn=self._append_log, remove_links=False)
-        except Exception as exc:
-            self._notify(self.tr("Replace failed: {0}").format(exc), "warning")
-            if on_done is not None:
-                on_done(None)
-            return
-        renamed = self._do_rename_mod_on_disk(
-            old_name, new_name, reload_modlist=reload_modlist,
-            preserve_existing_entry=True)
-        if on_done is not None:
-            on_done(renamed)
+
+        def done(_result, error):
+            if error:
+                self._notify(self.tr("Replace failed: {0}").format(error), "warning")
+                renamed = None
+            else:
+                renamed = self._do_rename_mod_on_disk(
+                    old_name, new_name, reload_modlist=reload_modlist,
+                    preserve_existing_entry=True)
+            return (lambda: on_done(renamed)) if on_done is not None else None
+
+        self._run_mod_removal(work, done)
 
     def _do_rename_mod_on_disk(self, old_name: str, new_name: str, *,
                                reload_modlist: bool = True,
@@ -20533,6 +20546,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # run on a worker → _modlist_meta_ready fills the columns/flags in.
         # The gen bump also drops a stale in-flight read on switch.
         self._modlist_meta_gen += 1
+        # The worker below reads the links too; only a later scan is newer.
+        self._mod_links_gen += 1
+        self._modlist_meta_links_gen = self._mod_links_gen
         self._requirement_index = None
         meta_gen = self._modlist_meta_gen
         if not preserve_overlays:
@@ -20884,7 +20900,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     phase_started=callback_started, category="mod data")
             return
         payload, self._requirement_index, links = payload
-        self._modlist_model.set_mod_links(links)
+        if self._mod_links_gen == self._modlist_meta_links_gen:
+            self._modlist_model.set_mod_links(links)
         (versions, installed, flags, categories, updates,
          fomod, bain, missing_reqs, descriptions, authors, source_locations,
          nexus_mod_ids, nexus_file_ids, updated) = payload
@@ -21116,6 +21133,25 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._notify(self.tr("Wait for the current operation to finish."), "warning")
             return
         self._gs.reassert_active_profile()
+
+        def remove():
+            from gui_qt.modlist.menu import _remove_files
+            return _remove_files(game, profile_dir, names, owners, self._append_log)
+
+        def done(removed, error):
+            from gui_qt.modlist.menu import _remove_named_rows, _notify_mods_removed
+            _remove_named_rows(self._modlist_model, removed or [])
+            if headers:
+                self._modlist_model.ungroup_mods(headers)
+            _notify_mods_removed(self._modlist_view)
+            if error:
+                self._notify(error, "error")
+
+        self._run_mod_removal(remove, done)
+
+    def _run_mod_removal(self, work, done):
+        """Run *work* on a worker with the window locked, then ``done(result, error)``;
+        a callable it returns runs once the lock is released."""
         self._mod_removal_running = True
         self._set_tool_lock("mod-removal", self.tr("Mod removal"), True)
         self._modlist_view.setEnabled(False)
@@ -21125,35 +21161,32 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
         def remove():
             try:
-                from gui_qt.modlist.menu import _remove_files
-                removed = _remove_files(game, profile_dir, names, owners, self._append_log)
-                return removed, headers, ""
+                return done, work(), ""
             except Exception as exc:
                 self._append_log(f"[remove] {exc}")
-                return [], headers, str(exc)
+                return done, None, str(exc) or self.tr("Mod removal failed.")
 
         from gui_qt.runtime.worker import run_in_worker
         run_in_worker(remove, self._mod_remove_done, name="mod-removal",
-                      error_result=([], headers, self.tr("Mod removal failed.")))
+                      error_result=(done, None, self.tr("Mod removal failed.")))
 
     def _on_mod_remove_done(self, result):
-        from gui_qt.modlist.menu import _remove_named_rows, _notify_mods_removed
-        removed, headers, error = result
+        done, value, error = result
         self.centralWidget().setEnabled(True)
         self._modlist_view.setEnabled(True)
         self._refresh_modlist_tab()
+        after = None
         try:
-            _remove_named_rows(self._modlist_model, removed)
-            if headers:
-                self._modlist_model.ungroup_mods(headers)
-            _notify_mods_removed(self._modlist_view)
-            if error:
-                self._notify(error, "error")
+            after = done(value, error)
         finally:
             self._mod_removal_running = False
             self._set_tool_lock("mod-removal", "", False)
-            QTimer.singleShot(0, self._run_staged_finish)
-            QTimer.singleShot(0, self._drain_pending_installs)
+            try:
+                if after is not None:
+                    after()
+            finally:
+                QTimer.singleShot(0, self._run_staged_finish)
+                QTimer.singleShot(0, self._drain_pending_installs)
 
     def _on_mods_removed(self):
         """Refresh plugins and dependencies after removing mods."""
@@ -21235,21 +21268,35 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._schedule_requirement_save()
 
     def _refresh_mod_links(self):
-        from Utils.mods.links import relationships
+        """Re-read the cross-profile mod links on a worker."""
         game, profile, staging = self._gs.game, self._gs.profile_dir(), self._gs.staging_dir()
-        model = self._modlist_model
-        links = relationships(game, profile, staging,
-                              [e.name for e in model.natural_entries()
-                               if not e.is_separator and not e.is_group_header]) \
-            if game is not None and profile is not None and staging is not None else {}
-        model.set_mod_links(links)
+        self._mod_links_gen += 1
+        gen = self._mod_links_gen
+        if game is None or profile is None or staging is None:
+            self._modlist_model.set_mod_links({})
+            return
+        names = [e.name for e in self._modlist_model.natural_entries()
+                 if not e.is_separator and not e.is_group_header]
 
-    def _refresh_modlist_flags(self, names=None, *, refresh_versions=False):
+        def scan():
+            from Utils.mods.links import relationships
+            from gui_qt.runtime.safe_emit import safe_emit
+            safe_emit(self._mod_links_ready, gen,
+                      relationships(game, profile, staging, names))
+
+        self._mod_links_worker.submit(scan)
+
+    def _on_mod_links_ready(self, gen, links):
+        if gen == self._mod_links_gen:
+            self._modlist_model.set_mod_links(links)
+
+    def _refresh_modlist_flags(self, names=None, *, refresh_versions=False, wait=False):
         """Re-read the meta/profile-derived flags and push them into the model
         WITHOUT the full modlist reset (keeps selection + scroll). Call after any
         action that changes a flag (endorse, root toggle, note edit). When
         *names* is given, only those mods' metas are re-read and merged into the
         existing state (endorsing one mod shouldn't re-read 500 meta files).
+        A full re-read runs on a worker unless *wait* is set.
         The filemap-derived overlays (pre-RTX / root-rule) refresh via the
         conflict-ready path instead."""
         self._refresh_mod_links()
@@ -21271,16 +21318,56 @@ class MainWindow(QMainWindow, PluginPanelControls):
                    if (e := self._modlist_model.entry(r)) is not None
                    and not e.is_group_header
                    and (subset is None or e.name in subset)]
+        ignored = self._ignored_missing_reqs
+        profile_dir = self._gs.profile_dir()
+        is_bg3 = getattr(self._gs.game, "game_id", "") == "baldurs_gate_3"
+
+        def read():
+            return read_meta_for_entries(
+                entries, staging, ignored, profile_dir=profile_dir,
+                is_bg3=is_bg3, requirement_index=requirement_index)
+
+        if refresh_versions and names:
+            self._modlist_flags_versions.update(names)
+        if subset is None and not wait:
+            self._modlist_flags_gen += 1
+            token = (self._modlist_flags_gen, self._modlist_meta_gen)
+            self._modlist_flags_pending = token
+
+            def work():
+                from gui_qt.runtime.safe_emit import safe_emit
+                try:
+                    result = read(), requirement_index
+                except Exception as exc:
+                    self._append_log(f"[modlist] could not refresh flags: {exc}")
+                    result = None
+                safe_emit(self._modlist_flags_ready, token, result)
+
+            self._modlist_flags_worker.submit(work)
+            return
         try:
-            (versions, _i, flags, categories, updates, fomod, bain,
-             missing_reqs, _desc, authors, source_locations,
-             nexus_mod_ids, nexus_file_ids, _updated) = read_meta_for_entries(
-                entries, staging, self._ignored_missing_reqs,
-                profile_dir=self._gs.profile_dir(),
-                is_bg3=(getattr(self._gs.game, "game_id", "") == "baldurs_gate_3"),
-                requirement_index=requirement_index)
+            payload = read()
         except Exception:
             return
+        self._apply_modlist_flags(payload, requirement_index, subset)
+        if self._modlist_flags_pending is not None:
+            # The full read in flight may predate this change.
+            self._refresh_modlist_flags()
+
+    def _on_modlist_flags_ready(self, token, result):
+        if token != self._modlist_flags_pending:
+            return   # superseded by a newer full read
+        self._modlist_flags_pending = None
+        if result is None or token[1] != self._modlist_meta_gen:
+            return   # failed, or a reload brings its own metadata
+        payload, requirement_index = result
+        self._apply_modlist_flags(payload, requirement_index)
+
+    def _apply_modlist_flags(self, payload, requirement_index, subset=None):
+        """Push freshly read metadata into the model; *subset* merges those names only."""
+        (versions, _i, flags, categories, updates, fomod, bain,
+         missing_reqs, _desc, authors, source_locations,
+         nexus_mod_ids, nexus_file_ids, _updated) = payload
         if subset is None:
             (self._mod_categories, self._mod_authors, self._mod_updates,
              self._mod_fomod, self._mod_bain, self._mod_missing_reqs,
@@ -21331,9 +21418,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._modlist_model._resort_if_key("category")
         self._modlist_model.set_nexus_ids(
             self._mod_nexus_mod_ids, self._mod_nexus_file_ids)
-        if refresh_versions and names:
-            for name in names:
-                self._modlist_model.set_version(name, versions.get(name, ""))
+        pending = self._modlist_flags_versions
+        for name in (set(pending) if subset is None else pending & subset):
+            pending.discard(name)
+            self._modlist_model.set_version(name, versions.get(name, ""))
         self._modlist_model.set_notes(self._read_mod_notes())
         # This light path just mutated the meta-derived sets (updates / fomod /
         # bain / missing-reqs) in place. An active token search or panel filter

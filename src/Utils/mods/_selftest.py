@@ -8,6 +8,7 @@ from __future__ import annotations
 import tempfile
 from contextlib import ExitStack
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from Utils.mods.install import finish_install, install_collection_archive
@@ -319,6 +320,41 @@ def test_rerun_check_does_not_overwrite_a_reinstall() -> None:
         assert meta.read_text(encoding="utf-8") == reinstalled
 
 
+def test_link_relationships_follow_links_and_groups() -> None:
+    from Utils.mods.links import relationships
+    from Utils.profiles.state import merge_profile_settings
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        source, linked, group = (root / "profiles" / name for name in ("Source", "Linked", "Group"))
+        for profile in (source, linked, group):
+            (profile / "mods").mkdir(parents=True)
+            merge_profile_settings(profile, {"profile_specific_mods": True,
+                                             "is_group": profile is group})
+        original = source / "mods" / "Mod"
+        original.mkdir()
+        (source / "mods" / "Local").mkdir()
+        (linked / "mods" / "Alias").symlink_to(original)
+        (linked / "mods" / "Broken").symlink_to(root / "gone")
+        (group / "mods" / "Mod").symlink_to("../../Source/mods/Mod")
+        (group / "mods" / "Alias").symlink_to("../../Linked/mods/Alias")
+        game = SimpleNamespace(get_profile_root=lambda: root,
+                               get_mod_staging_path=lambda: root / "mods")
+
+        def links(profile, *names):
+            return relationships(game, profile, profile / "mods", names)
+
+        found = links(source, "Mod", "Local", "Missing")
+        assert set(found) == {"Mod"}
+        assert found["Mod"].targets == ("Linked",) and found["Mod"].path == original
+        found = links(linked, "Alias", "Broken")
+        assert found["Alias"].source == original and found["Alias"].source_profile == "Source"
+        assert found["Alias"].available and not found["Broken"].available
+        found = links(group, "Mod", "Alias")
+        assert found["Mod"].source is None and found["Mod"].targets == ("Linked",)
+        assert found["Alias"].source == original
+
+
 if __name__ == "__main__":
     test_finish_install_aborts_when_hook_fails()
     print("✓ ordinary hook failure aborts before install commit")
@@ -340,3 +376,5 @@ if __name__ == "__main__":
     print("✓ rerun-FOMOD flags follow the load order")
     test_rerun_check_does_not_overwrite_a_reinstall()
     print("✓ rerun-FOMOD check keeps a reinstalled mod's metadata")
+    test_link_relationships_follow_links_and_groups()
+    print("✓ mod links are found across profiles and groups")

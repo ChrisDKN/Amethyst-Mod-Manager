@@ -2029,9 +2029,6 @@ def _add_separator(view, model, row, above):
 
 def _notify_mods_removed(view):
     """Reload removal-dependent panels and relationship flags."""
-    refresh = getattr(view.window(), "_refresh_mod_links", None)
-    if callable(refresh):
-        refresh()
     cb = getattr(view, "on_mods_removed", None)
     if callable(cb):
         try:
