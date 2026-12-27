@@ -12,6 +12,7 @@ import os
 import re
 import time as _startup_time
 from collections import deque
+from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import Lock
 
@@ -294,6 +295,19 @@ class _InstalledRoot:
     def __init__(self, full_name: str):
         self.full_name = full_name
         self.file_size = 0
+
+
+@dataclass(frozen=True)
+class _PlayTarget:
+    """One thing to launch: an entry of a game's profile."""
+    game: object
+    profile: "str | None"
+    profile_dir: "Path | None"
+    entry: str
+    exe_paths: dict         # {entry: Path}; the game itself has none
+    auto_names: set         # entries that are detected script extenders
+    background: bool = False    # not the active game; *game* is a private copy
+    from_row: bool = False      # game selector row, not the play bar selection
 
 
 class MainWindow(QMainWindow, PluginPanelControls):
@@ -596,6 +610,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._auto_deploy_in_progress = False
         self._op_silent = False   # silent (auto) deploy: suppress progress popup
         self._post_deploy_action = None   # launch closure run after deploy succeeds
+        self._op_background = False   # deploy of a game other than the active one
         self._deploy_done_hooks: list = []   # wizard on_done(ok) one-shots
         self._restore_done_hooks: list = []  # wizard on_done(ok) one-shots
         self._progress_popup = None
@@ -2581,6 +2596,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
             # Keep the game actions visible below the scrollable list.
             scroll_after=10,
             face_icon=icon("Logo.png", self._ICON_PX),
+            on_item_button=self._on_game_row_button,
+            item_button_state=self._game_row_state,
         )
         self._game_selector.setFixedHeight(self._BTN_H)
         h.addWidget(self._game_selector)
@@ -13697,7 +13714,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         btn.setEnabled(getattr(self, "_deploy_controls_available", True)
                        and self._play_launching is None)
 
-    def _play_key(self, label):
+    def _play_key(self, label, target=None):
+        if target is not None:
+            return (target.game.instance_id, target.profile_dir, label)
         game = self._gs.game
         return (game.instance_id, self._gs.profile_dir(), label) if game is not None else None
 
@@ -13715,9 +13734,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._sync_play_deploy_suffix(label)
         self._refresh_exe_settings_actions()
 
-    def _is_nvforever_entry(self, label):
+    def _is_nvforever_entry(self, label, game=None):
         from Utils.bethesda import nvforever
-        return label == nvforever.LABEL and nvforever.supports_game(self._gs.game)
+        return (label == nvforever.LABEL
+                and nvforever.supports_game(game or self._gs.game))
 
     def _on_add_custom_exe(self):
         if self._gs.game is None:
@@ -13825,6 +13845,108 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # Surface it in the log + a toast instead.
         self._try_play()
 
+    def _selected_play_target(self):
+        """What the Play button launches: the active profile's selected entry."""
+        return _PlayTarget(
+            self._gs.game, self._gs.profile, self._gs.profile_dir(),
+            self._play_exe_selector.current(),
+            self._play_exe_paths, self._play_auto_exe_names)
+
+    def _play_target_current(self, target) -> bool:
+        """False once the user has moved off what *target* was launched from."""
+        if target.background:
+            return True
+        return (self._gs.game is target.game and self._gs.profile == target.profile
+                and (target.from_row
+                     or self._play_exe_selector.current() == target.entry))
+
+    def _game_row_target(self, name):
+        """Launch target for a game selector row, or None when it can't run.
+
+        A game other than the active one gets a private copy with its last-used
+        profile loaded, so nothing the UI is showing moves."""
+        from gui_qt.game_state import _GAMES, _profiles_for_game
+        from Utils.bethesda import nvforever
+        from Utils.executables.launch import (
+            detect_framework_exes, is_game_launch_exe, load_custom_exes)
+        from Utils.games.frameworks import STATE_NOT_DEPLOYED
+        from Utils.profiles.state import read_selected_exe
+        game = _GAMES.get(name)
+        if game is None or not game.is_configured():
+            return None
+        if game is self._gs.game:
+            target = replace(self._selected_play_target(), from_row=True)
+            selected = target.entry
+        else:
+            from copy import copy
+            profiles = _profiles_for_game(name)
+            if not profiles:
+                return None
+            profile = game.get_last_active_profile()
+            if profile not in profiles:
+                profile = profiles[0]
+            profile_dir = game.get_profile_root() / "profiles" / profile
+            game = copy(game)
+            game.set_active_profile_dir(profile_dir)
+            game.refresh_paths(force=True)
+            # No conflict scan ran for this game, so list every loader it could
+            # have; the deploy before launch puts a staged one in place.
+            declared = getattr(game, "framework_launch_exes", None) or {}
+            auto = detect_framework_exes(game, dict.fromkeys(declared, STATE_NOT_DEPLOYED))
+            paths = {path.name: path for path in [*load_custom_exes(game), *auto]}
+            target = _PlayTarget(
+                game, profile, profile_dir, game.name, paths,
+                {path.name for path in auto}, background=True, from_row=True)
+            selected = read_selected_exe(profile_dir)
+        # Keep a selected script extender / game launcher, but never let a
+        # remembered tool (xEdit, BodySlide...) run in place of the game.
+        path = target.exe_paths.get(selected)
+        if ((path is not None and is_game_launch_exe(game, path))
+                or (selected == nvforever.LABEL and nvforever.supports_game(game)
+                    and nvforever.installed_version(game))):
+            return replace(target, entry=selected)
+        return replace(target, entry=game.name)
+
+    def _game_row_session(self, name):
+        """The live session that started game *name* (not a tool beside it)."""
+        from gui_qt.game_state import _GAMES
+        game = _GAMES.get(name)
+        if game is None:
+            return None
+        return next((session for key, session in self._play_sessions.items()
+                     if key[0] == game.instance_id and session.starts_game), None)
+
+    def _game_row_state(self, name):
+        """Play/stop button state for a game selector row (see SelectorButton)."""
+        session = self._game_row_session(name)
+        if session is None:
+            return None if name in getattr(self, "_missing_game_paths", {}) else "play"
+        if session.stopping:
+            return "stopping"
+        if session.active and (session is not self._play_launching or session.preparing):
+            return "stop"
+        return "starting"
+
+    def _on_game_row_button(self, name, state):
+        """Play/stop button on a game selector row; the active game stays put."""
+        session = self._game_row_session(name)
+        if state == "stop":
+            if session is not None and self._game_row_state(name) == "stop":
+                self._stop_play_session(session)
+            return
+        if session is not None:
+            return
+        try:
+            target = self._game_row_target(name)
+        except Exception as exc:
+            self._append_log(f"Play error: {exc!r}")
+            self._play_failed(f"{exc!r}", entry=name)
+            return
+        if target is None:
+            self._notify(self.tr("No configured game selected."), "warning")
+            return
+        self._try_play(target=target)
+
     def _try_play(self, **kwargs):
         """_do_play, with any exception logged and shown to the user."""
         try:
@@ -13834,17 +13956,19 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._append_log(f"Play error: {exc!r}")
             for ln in traceback.format_exc().strip().splitlines():
                 self._append_log(f"Play error:   {ln}")
-            self._play_failed(f"{exc!r}")
+            target = kwargs.get("target")
+            self._play_failed(f"{exc!r}", entry=target.game.name if target else "")
 
-    def _new_play_session(self, entry: str, label: str, companions=()):
+    def _new_play_session(self, target, label: str, companions=(), *, starts_game=True):
         from Utils.processes.game import LaunchSession
         session = LaunchSession(
             label, log_fn=self._append_log, allow_exclusive=not companions,
             companion_prefixes=frozenset(prefix for peer in companions
                                          for prefix in peer.wine_prefixes))
+        session.starts_game = starts_game
         session.set_state_callback(
             lambda active, s=session: self._play_process_state.emit(s, active))
-        self._play_sessions[self._play_key(entry)] = session
+        self._play_sessions[self._play_key(target.entry, target)] = session
         self._play_launching = session
         self._play_toast_owner = session
         self._refresh_play_controls()
@@ -13874,6 +13998,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
     def _refresh_play_controls(self):
         self._set_deploy_buttons_enabled(getattr(self, "_deploy_controls_available", True))
         self._refresh_exe_settings_actions()
+        self._game_selector.refresh_item_buttons()
         if not self._play_in_use() and self._auto_deploy_after_play:
             self._auto_deploy_after_play = False
             self._maybe_auto_deploy()
@@ -13966,17 +14091,20 @@ class MainWindow(QMainWindow, PluginPanelControls):
         height = 420 if actionable else (340 if detail else 280)
         self._warn_popup.emit(self.tr("The game did not launch"), body, height)
 
-    def _dispatch_play(self, game, entry, label, executable, companions, launch, *, deploy_required):
+    def _dispatch_play(self, target, label, executable, companions, launch, *, deploy_required):
         from copy import copy
         from threading import Thread
+        from Utils.executables.launch import is_game_launch_exe
         from Utils.executables.logs import capture
         from Utils.operations import OperationBusy
         from Utils.processes import game as game_process, report as launch_report
         from Utils.processes.leases import register_desktop_launch
 
-        profile_dir = self._gs.profile_dir()
-        target_game = copy(game)
-        session = self._new_play_session(entry, label, companions)
+        profile_dir = target.profile_dir
+        target_game = copy(target.game)
+        session = self._new_play_session(
+            target, label, companions,
+            starts_game=executable is None or is_game_launch_exe(target_game, executable))
 
         def failed(detail):
             session.discard_failed_handoff()
@@ -14015,14 +14143,13 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._on_play_dispatched(session)
             failed(str(exc))
 
-    def _look_up_for_play(self, game, entry, lookup, resume):
+    def _look_up_for_play(self, target, lookup, resume):
         """Run ``lookup()`` on a worker, then Play again with ``resume(result)``: a
         running profile rebuild holds the file graph it has to read."""
         if self._play_lookup is not None:
             return
         request = self._play_lookup = {
-            "game": game, "profile": self._gs.profile, "entry": entry,
-            "resume": resume, "toast": False}
+            "target": target, "resume": resume, "toast": False}
 
         def worker():
             from gui_qt.runtime.safe_emit import safe_emit
@@ -14036,7 +14163,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         def still_looking():
             if self._play_lookup is request:
                 request["toast"] = True
-                self._start_play_toast(self.tr("Launching {0}…").format(entry))
+                self._start_play_toast(self.tr("Launching {0}…").format(target.entry))
 
         import threading
         threading.Thread(target=worker, daemon=True, name="play-lookup").start()
@@ -14047,21 +14174,24 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._play_lookup = None
         if request["toast"]:
             self._end_play_toast()
-        if (self._gs.game is not request["game"]
-                or self._gs.profile != request["profile"]
-                or self._play_exe_selector.current() != request["entry"]):
+        target = request["target"]
+        if not self._play_target_current(target):
             self._append_log("Play: cancelled - the selection changed before launch.")
             return
         if error is not None:
             self._append_log(f"Play error: {error!r}")
-            self._play_failed(f"{error!r}")
+            self._play_failed(f"{error!r}", entry=target.game.name)
             return
-        self._try_play(**request["resume"](result))
+        self._try_play(target=target, **request["resume"](result))
 
-    def _do_play(self, *, together_choice=None, together_exe=..., wizard_tool=...):
-        """Launch the selected entry. *together_exe* and *wizard_tool* are finished
-        lookups (a result or None); ``...`` means not looked up yet."""
-        game = self._gs.game
+    def _do_play(self, *, target=None, together_choice=None, together_exe=...,
+                 wizard_tool=...):
+        """Launch *target* (default: the selected entry). *together_exe* and
+        *wizard_tool* are finished lookups (a result or None); ``...`` means not
+        looked up yet."""
+        if target is None:
+            target = self._selected_play_target()
+        game = target.game
         if game is None or not game.is_configured():
             self._notify(self.tr("No configured game selected."), "warning")
             return
@@ -14074,8 +14204,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                          "warning")
             return
         from Utils.executables import launch as exe_launch
-        entry = label = self._play_exe_selector.current()
-        key = self._play_key(entry)
+        entry = label = target.entry
+        key = self._play_key(entry, target)
         if key in self._play_sessions or self._play_launching is not None:
             return
         if (self._deploy_running or self._install_running or self._col_install_running
@@ -14088,7 +14218,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             from Utils.vfs import has_deployment_state
             from Utils.wabbajack.runtime import uses_stock_game
 
-            if (self._is_nvforever_entry(entry) or any(
+            if (self._is_nvforever_entry(entry, game) or any(
                     active_key[:2] != key[:2] or active_key[2] == nvforever.LABEL
                     for active_key in self._play_sessions)
                     or getattr(game, "vfs_launch_enabled", False)
@@ -14097,10 +14227,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     or any(peer.exclusive or peer.stopping for peer in companions)):
                 self._notify(self.tr("Close the running executables before using this launch route."), "warning")
                 return
-        if self._is_nvforever_entry(label):
-            self._play_nvforever(game)
+        if self._is_nvforever_entry(label, game):
+            self._play_nvforever(target)
             return
-        exe_path = self._play_exe_paths.get(label)
+        exe_path = target.exe_paths.get(label)
         log_executable = exe_path
         from Utils.bethesda import skyrim_together
         if together_exe is ...:
@@ -14108,7 +14238,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     and (together_choice is not False if exe_path is None
                          else skyrim_together.is_launcher(game, exe_path))):
                 self._look_up_for_play(
-                    game, entry, lambda: skyrim_together.find_launcher(game),
+                    target, lambda: skyrim_together.find_launcher(game),
                     lambda path: {"together_choice": together_choice, "together_exe": path})
                 return
             together_exe = None
@@ -14116,12 +14246,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
             if together_exe is not None:
                 if together_choice is None:
                     from gui_qt.dialogs.confirm import ConfirmOverlay
-                    profile = self._gs.profile
 
                     def _choose_together(choice):
-                        if (self._gs.game is game and self._gs.profile == profile
-                                and self._play_exe_selector.current() == label):
-                            self._try_play(together_choice=choice)
+                        if self._play_target_current(target):
+                            self._try_play(target=target, together_choice=choice)
 
                     ConfirmOverlay.show_over(
                         self, self.tr("Skyrim Together detected"),
@@ -14143,11 +14271,13 @@ class MainWindow(QMainWindow, PluginPanelControls):
             exe_path = together_exe or exe_path
         if companions and (exe_path is None or exe_launch.is_game_launch_exe(game, exe_path)):
             if any(name == game.name or (
-                    (path := self._play_exe_paths.get(name)) is not None
+                    (path := target.exe_paths.get(name)) is not None
                     and exe_launch.is_game_launch_exe(game, path))
                     for _, _, name in self._play_sessions):
                 self._notify(self.tr("This game is already running."), "warning")
                 return
+        if target.background:
+            wizard_tool = None      # wizard tabs belong to the active game
         if exe_path is not None and wizard_tool is ...:
             # If this exe belongs to a wizard tool (xEdit, BodySlide, Script
             # Merger, …), open the wizard instead of a bare Proton launch - the
@@ -14157,7 +14287,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             snapshot = self._current_graph_snapshot()
             if snapshot is None:
                 self._look_up_for_play(
-                    game, entry, lambda: wizard_tool_for_exe(game, exe_path.name),
+                    target, lambda: wizard_tool_for_exe(game, exe_path.name),
                     lambda tool: {"together_choice": together_choice,
                                   "together_exe": together_exe, "wizard_tool": tool})
                 return
@@ -14191,7 +14321,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     self._open_wizard_tool(tool)
                     return
             # Custom exe → Proton in the game prefix (or per-exe override).
-            is_auto = label in self._play_auto_exe_names or together_launch
+            is_auto = label in target.auto_names or together_launch
             can_deploy = hasattr(game, "deploy")
             if not exe_path.is_file() and not (is_auto and can_deploy):
                 self._play_failed(
@@ -14199,13 +14329,13 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     entry=label)
                 return
             if exe_launch.is_jar(exe_path):
-                target = exe_launch.launch_jar
+                launcher = exe_launch.launch_jar
             elif exe_launch.is_shell_script(exe_path):
                 # Linux-native launcher (BepInEx's run_bepinex.sh) - runs on
                 # the host, never through Proton.
-                target = exe_launch.launch_shell_script
+                launcher = exe_launch.launch_shell_script
             else:
-                target = exe_launch.launch_exe_via_proton
+                launcher = exe_launch.launch_exe_via_proton
 
             def _launch_exe():
                 # Physical deploys materialise the loader in the game root;
@@ -14213,6 +14343,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 # its logical game-root path so the launch wrapper can bind the
                 # deployed profile view over that directory.
                 run_path = exe_launch.resolve_deployed_exe(game, exe_path)
+                if run_path is None and target.background and is_auto:
+                    # The remembered loader is no longer in this profile.
+                    self._try_play(target=replace(target, entry=game.name))
+                    return
                 if run_path is None:
                     self._play_failed(
                         self.tr("Executable not found: {0}").format(exe_path),
@@ -14221,12 +14355,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
                 def launch(launch_game, log):
                     if together_choice:
-                        target(run_path, launch_game, log_fn=log,
-                               launch_settings_key=exe_launch.game_exe_key(launch_game))
+                        launcher(run_path, launch_game, log_fn=log,
+                                 launch_settings_key=exe_launch.game_exe_key(launch_game))
                     else:
-                        target(run_path, launch_game, log_fn=log)
+                        launcher(run_path, launch_game, log_fn=log)
 
-                self._dispatch_play(game, entry, label, log_executable, companions, launch,
+                self._dispatch_play(target, label, log_executable, companions, launch,
                                     deploy_required=needs_deploy)
 
             # Auto-detected script extenders must run against the CURRENT
@@ -14244,7 +14378,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                                     if game.get_deploy_active() else None)
                     except Exception:
                         deployed = None
-                    force_deploy = deployed != self._gs.profile
+                    force_deploy = deployed != target.profile
 
             def _deploy_and_launch():
                 if self._play_in_use() or self._post_deploy_action:
@@ -14259,7 +14393,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     _launch_exe()
 
                 self._post_deploy_action = _deploy_then_launch
-                self._on_deploy()
+                self._deploy_for_play(target)
 
             needs_deploy = can_deploy and (force_deploy
                                            or (together_choice and exe_launch.load_deploy_before_launch(game))
@@ -14279,13 +14413,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
                         from gui_qt.dialogs.confirm import ConfirmOverlay
 
                         self._end_play_toast()
-                        profile = self._gs.profile
-                        selected_entry = self._play_exe_selector.current()
 
                         def _confirm_deploy(accepted):
-                            if (accepted and self._gs.game is game
-                                    and self._gs.profile == profile
-                                    and self._play_exe_selector.current() == selected_entry):
+                            if accepted and self._play_target_current(target):
                                 self._start_play_toast(self.tr("Deploying, then launching {0}…").format(label))
                                 _deploy_and_launch()
 
@@ -14303,7 +14433,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         needs_deploy = hasattr(game, "deploy") and exe_launch.load_deploy_before_launch(game)
 
         def _launch():
-            self._dispatch_play(game, entry, label, None, companions, exe_launch.launch_game,
+            self._dispatch_play(target, label, None, companions, exe_launch.launch_game,
                                 deploy_required=needs_deploy)
 
         if not companions and needs_deploy:
@@ -14316,20 +14446,30 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 _launch()
 
             self._post_deploy_action = _deploy_then_launch
-            self._on_deploy()
+            self._deploy_for_play(target)
         else:
             _launch()
 
-    def _play_nvforever(self, game, *, launcher=False):
+    def _deploy_for_play(self, target):
+        """Deploy *target*'s profile; ``_post_deploy_action`` then launches it."""
+        if not target.background:
+            self._on_deploy()
+        elif hasattr(target.game, "get_modpaths_launch_string"):
+            self._prompt_mewgenics_deploy(target.game, background_profile=target.profile)
+        else:
+            self._start_deploy(target.game, target.profile, background=True)
+
+    def _play_nvforever(self, target, *, launcher=False):
         import threading
         from Utils.bethesda import nvforever
         from Utils.processes import game as game_process
         from Utils.processes import report as launch_report
 
+        game = target.game
         if not nvforever.installed_version(game):
             self._open_wizard_tool_by_id(nvforever.WIZARD_ID)
             return
-        profile_dir = self._gs.profile_dir()
+        profile_dir = target.profile_dir
         if profile_dir is None:
             self._notify(self.tr("Select a New Vegas profile."), "warning")
             return
@@ -14341,7 +14481,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
         label = self.tr("NVForever Launcher") if launcher else nvforever.LABEL
         self._start_play_toast(self.tr("Preparing {0}…").format(label))
-        session = self._new_play_session(nvforever.LABEL, label)
+        session = self._new_play_session(replace(target, entry=nvforever.LABEL), label)
         session.begin_preparation()
 
         def failed(detail):
@@ -14392,7 +14532,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             elif which == "display":
                 self._open_nvforever_display(game)
             elif which == "nvforever_launcher":
-                self._play_nvforever(game, launcher=True)
+                self._play_nvforever(self._selected_play_target(), launcher=True)
             elif which == "steam":
                 self._open_nvforever_steam_shortcut(game)
             else:
@@ -14781,13 +14921,13 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if self._staged_finish_queue:
             QTimer.singleShot(0, self._run_staged_finish)
 
-    def _prompt_mewgenics_deploy(self, game, timing_origin=None):
+    def _prompt_mewgenics_deploy(self, game, timing_origin=None, *, background_profile=None):
         """Ask whether to generate a Steam launch command or repack the gpak,
         then act on the choice (Tk parity: gui/mewgenics_dialogs.py)."""
         from gui_qt.files.mewgenics_deploy import (
             MewgenicsDeployChoiceOverlay, MewgenicsLaunchCommandOverlay,
         )
-        profile = self._gs.profile
+        profile = background_profile or self._gs.profile
 
         def _on_choice(result):
             if result != "repack" and self._post_deploy_action is not None:
@@ -14809,7 +14949,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 return
             # result == "repack" -> run the normal deploy pipeline
             self._start_deploy(
-                game, profile, timing_origin=timing_origin)
+                game, profile, timing_origin=timing_origin,
+                background=background_profile is not None)
 
         MewgenicsDeployChoiceOverlay(self.window(), _on_choice)
 
@@ -14873,9 +15014,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._restore_timing_previous = None
 
     def _start_deploy(self, game, profile, silent: bool = False,
-                      timing_origin=None):
+                      timing_origin=None, background: bool = False):
         """Run the deploy worker for *game* / *profile* without re-prompting
-        (used by the Mewgenics 'repack' choice, which has already decided)."""
+        (used by the Mewgenics 'repack' choice, which has already decided).
+        *background* - *game* is not the active one: leave the open lists alone."""
         if self._defer_deploy_for_play(silent):
             return
         if self._deploy_running:
@@ -14906,8 +15048,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._auto_deploy_in_progress = False
             if not any(getattr(cb, "_kind", None) == "deploy"
                        for cb in self._pending_after_staged):
-                def _later(g=game, p=profile, s=silent, t=timing_origin):
-                    self._start_deploy(g, p, silent=s, timing_origin=t)
+                def _later(g=game, p=profile, s=silent, t=timing_origin, b=background):
+                    self._start_deploy(g, p, silent=s, timing_origin=t, background=b)
                 _later._kind = "deploy"
                 self._pending_after_staged.append(_later)
             return
@@ -14918,6 +15060,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._deploy_timing_mark("deploy request accepted; worker starting")
         self._deploy_running = True
         self._op_game = game
+        self._op_background = background
         self._op_silent = silent
         self._op_is_restore = False
         self._op_title = "Deploying"
@@ -15380,6 +15523,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     validation_blocked: bool = False):
         operation_game = getattr(self, "_op_game", None) or self._gs.game
         self._op_game = None
+        background, self._op_background = self._op_background, False
+        if background:
+            # The dialogs below edit the game: hand them the real one, not the
+            # private copy that was deployed.
+            from gui_qt.game_state import _GAMES
+            operation_game = _GAMES.get(operation_game.name, operation_game)
         if kind == "deploy":
             self._deploy_timing_mark("worker result reached the Qt thread")
         elif kind == "restore":
@@ -15406,15 +15555,18 @@ class MainWindow(QMainWindow, PluginPanelControls):
             from Utils.deployment.pipeline import deleted_profile_repair
             repair = deleted_profile_repair(operation_game)
         if (kind in ("deploy", "restore")
+                and not background
                 and game is not None and game.is_configured()
                 and getattr(game, "auto_deploy", False)):
             self._auto_deploy_in_progress = True
-        self._deploy_refresh_pending = kind == "deploy" and repair is None
-        self._deploy_refresh_conflicts_done = False
-        self._restore_refresh_pending = kind == "restore" and repair is None
-        self._restore_refresh_conflicts_done = False
+        if not background:
+            self._deploy_refresh_pending = kind == "deploy" and repair is None
+            self._deploy_refresh_conflicts_done = False
+            self._restore_refresh_pending = kind == "restore" and repair is None
+            self._restore_refresh_conflicts_done = False
         # Refresh the modlist/conflicts + deployed-profile highlight after the op.
-        if repair is None:
+        # Another game's deploy changed nothing in the open lists.
+        if repair is None and not background:
             self._reload_modlist()
         self._update_deployed_profile_highlight()
         self._refresh_framework_banner()
@@ -15427,7 +15579,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         elif kind == "restore":
             self._restore_timing_mark(
                 "completion handler finished; profile refresh running")
-        game_name = self._gs.game.name if self._gs.game else self.tr("Game")
+        game_name = operation_game.name if operation_game else self.tr("Game")
         if success:
             msg = (self.tr("{0} Deployed") if kind == "deploy"
                    else self.tr("{0} Restored")).format(game_name)
@@ -15454,7 +15606,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
                     def error_dismissed(_ok):
                         self._deploy_error_popup = None
-                        if not validation_blocked:
+                        if not validation_blocked and not background:
                             self._offer_filegraph_recovery()
 
                     self._deploy_error_popup = ConfirmOverlay.show_message(
@@ -15478,6 +15630,18 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # _deploy_running so it stays queued until that finishes too).
         if self._staged_finish_queue and not self._deploy_rerun_pending:
             QTimer.singleShot(0, self._run_staged_finish)
+        if background:
+            # Launch now or not at all: a deploy waiting for the active profile
+            # may target the same game folder, so it must not run in between.
+            action, self._post_deploy_action = self._post_deploy_action, None
+            if action is not None and success and not self._deploy_rerun_pending:
+                action()
+            elif action is not None:
+                self._append_log("Play: the pending launch was cancelled.")
+                self._end_play_toast(
+                    self.tr("Another deploy is waiting - launch cancelled") if success
+                    else self.tr("Deploy failed - launch cancelled"), "error")
+            self._refresh_play_controls()
         # Coalesced re-deploy if mod state changed mid-deploy.
         if kind == "deploy" and self._deploy_rerun_pending:
             self._deploy_rerun_pending = False
@@ -15495,7 +15659,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     QTimer.singleShot(0, self._drain_pending_installs)
                 if self._staged_finish_queue:
                     QTimer.singleShot(0, self._run_staged_finish)
-        elif kind == "deploy":
+        elif kind == "deploy" and not background:
             # Play-button deploy-before-launch: fire the pending launch only
             # after the FINAL (non-coalesced) deploy, and only on success.
             action, self._post_deploy_action = self._post_deploy_action, None
@@ -23873,6 +24037,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
             return
         if self._auto_deploy_in_progress:
             self._auto_deploy_in_progress = False
+        elif self._op_background:
+            self._auto_deploy_after_play = True     # another game is deploying
         else:
             game = self._gs.game
             if (game is not None and game.is_configured()

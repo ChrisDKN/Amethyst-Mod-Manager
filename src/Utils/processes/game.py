@@ -223,6 +223,7 @@ class LaunchSession:
         self._finish_callbacks = []
         self._completion = None
         self._preparing = False
+        self.starts_game = False    # False = a tool run beside the game
 
     @property
     def active(self) -> bool:

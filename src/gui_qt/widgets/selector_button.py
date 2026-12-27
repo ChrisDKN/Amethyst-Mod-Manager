@@ -12,9 +12,11 @@ from __future__ import annotations
 from typing import Callable
 from PySide6.QtWidgets import (QToolButton, QMenu, QListWidget, QStyle,
                                QStyleOptionButton, QStyleOptionToolButton,
-                               QStylePainter)
-from PySide6.QtGui import QActionGroup, QIcon
-from PySide6.QtCore import Qt, QSize, QEvent, QObject, QTimer, Signal
+                               QStyledItemDelegate, QStylePainter, QToolTip)
+from PySide6.QtGui import (QActionGroup, QColor, QIcon, QPainter, QPen,
+                           QPolygonF)
+from PySide6.QtCore import (Qt, QSize, QEvent, QObject, QPointF, QRect,
+                            QRectF, QTimer, Signal)
 
 _QWIDGETSIZE_MAX = (1 << 24) - 1
 
@@ -92,6 +94,78 @@ def _item_list_qss() -> str:
     """
 
 
+# Row button states that react to a click (see _RowButtonDelegate).
+_CLICKABLE = ("play", "stop")
+
+
+class _RowButtonDelegate(QStyledItemDelegate):
+    """Draws a small square play/stop button at the right end of each row.
+
+    The state is asked for on every paint, so an open menu follows a game that
+    starts or exits. "starting"/"stopping" draw dimmed and can't be clicked."""
+
+    SIDE = 24
+    _GAP = 12       # between the label and the button
+    _MARGIN = 6     # between the button and the row's right edge
+
+    def __init__(self, lst):
+        super().__init__(lst)
+        self._list = lst
+
+    @classmethod
+    def button_rect(cls, row_rect: QRect) -> QRect:
+        side = min(cls.SIDE, row_rect.height() - 4)
+        return QRect(row_rect.right() + 1 - cls._MARGIN - side,
+                     row_rect.center().y() + 1 - side // 2, side, side)
+
+    def sizeHint(self, option, index):          # noqa: N802
+        hint = super().sizeHint(option, index)
+        hint.setWidth(hint.width() + self._GAP + self.SIDE + self._MARGIN)
+        return hint
+
+    def paint(self, painter, option, index):
+        super().paint(painter, option, index)
+        state = self._list.button_state(index.row())
+        if state is None:
+            return
+        from gui_qt.appearance.theme import active_palette, _c, contrast_text
+        p = active_palette()
+        hot = index.row() == self._list.hovered_button_row
+        stop = state in ("stop", "stopping")
+        fill = _c(p, "RED_BTN" if stop else "BTN_SUCCESS")
+        box = QRectF(self.button_rect(option.rect)).adjusted(0.5, 0.5, -0.5, -0.5)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if state not in _CLICKABLE:
+            painter.setOpacity(0.45)
+        painter.setPen(QPen(QColor(_c(p, "TEXT_MAIN") if hot else fill), 1))
+        painter.setBrush(QColor(fill))
+        painter.drawRoundedRect(box, 4, 4)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(contrast_text(fill)))
+        unit, c = box.width() / 24, box.center()
+        if stop:
+            half = 4.5 * unit
+            painter.drawRect(QRectF(c.x() - half, c.y() - half, 2 * half, 2 * half))
+        else:
+            # Nudged right so the triangle's visual weight sits in the centre.
+            painter.drawPolygon(QPolygonF([
+                QPointF(c.x() - 3.5 * unit, c.y() - 5.5 * unit),
+                QPointF(c.x() - 3.5 * unit, c.y() + 5.5 * unit),
+                QPointF(c.x() + 5.5 * unit, c.y())]))
+        painter.restore()
+
+    def helpEvent(self, event, view, option, index):    # noqa: N802
+        if (event.type() == QEvent.Type.ToolTip
+                and self._list.button_row_at(event.pos()) >= 0):
+            text = (self._list.tr("Stop {0}")
+                    if self._list.button_state(index.row()) == "stop"
+                    else self._list.tr("Play {0}"))
+            QToolTip.showText(event.globalPos(), text.format(index.data()), view)
+            return True
+        return super().helpEvent(event, view, option, index)
+
+
 class _ItemList(QListWidget):
     """The selector's choices as one scrollable list, standing in for a run of
     plain menu actions once they outgrow the button's scroll cap - the pinned
@@ -102,10 +176,14 @@ class _ItemList(QListWidget):
     event loop because the callback rebuilds the menu, which deletes this
     widget - it must not happen inside its own event handler."""
 
-    def __init__(self, menu, on_pick):
+    def __init__(self, menu, on_pick, on_button=None, button_state=None):
         super().__init__(menu)
         self._menu = menu
         self._on_pick = on_pick
+        self._on_button = on_button
+        self._button_state = button_state
+        self.hovered_button_row = -1
+        self._pressed_button: tuple[int, str] | None = None    # (row, state)
         self._labels: list[str | None] = []      # None = separator row
         self.current_row = -1
         self._pressed_row = -1
@@ -118,6 +196,30 @@ class _ItemList(QListWidget):
         # Focus stays with the menu (its keyboard navigation still reaches the
         # pinned actions); the list is mouse/wheel driven.
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        if on_button is not None:
+            self.setItemDelegate(_RowButtonDelegate(self))
+
+    def button_state(self, row: int) -> "str | None":
+        label = self._labels[row] if 0 <= row < len(self._labels) else None
+        if label is None or self._button_state is None:
+            return None
+        return self._button_state(label)
+
+    def button_row_at(self, pos, states=_CLICKABLE) -> int:
+        """Row whose button is under *pos* (viewport coords) and in one of
+        *states* (None = any), or -1."""
+        item = self.itemAt(pos)
+        row = self.row(item) if item is not None else -1
+        state = self.button_state(row)
+        if (state is not None and (states is None or state in states) and _RowButtonDelegate.button_rect(
+                self.visualItemRect(item)).contains(pos)):
+            return row
+        return -1
+
+    def _set_hovered_button_row(self, row: int):
+        if row != self.hovered_button_row:
+            self.hovered_button_row = row
+            self.viewport().update()
 
     def add_row(self, label: str, icon, text: str, bold: bool, current: bool):
         from PySide6.QtWidgets import QListWidgetItem
@@ -150,9 +252,26 @@ class _ItemList(QListWidget):
         hints = [self.sizeHintForRow(i) for i in range(min(self.count(), 8))]
         return max([h for h in hints if h > 0] or [24])
 
+    def mouseMoveEvent(self, event):
+        self._set_hovered_button_row(
+            self.button_row_at(event.position().toPoint()))
+        if self._pressed_button is None:      # else it would drag-select rows
+            super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):
+        self._set_hovered_button_row(-1)
+        super().leaveEvent(event)
+
     def mousePressEvent(self, event):
-        self._pressed_row = -1
+        self._pressed_row, self._pressed_button = -1, None
         if event.button() == Qt.LeftButton:
+            row = self.button_row_at(event.position().toPoint(), None)
+            if row >= 0:
+                # A dimmed button swallows the click too, or it would select
+                # the row (switching games) instead. State as of the press: a
+                # game exiting before the release must not turn Stop into Play.
+                self._pressed_button = (row, self.button_state(row))
+                return
             item = self.itemAt(event.position().toPoint())
             row = self.row(item) if item is not None else -1
             if 0 <= row < len(self._labels) and self._labels[row] is not None:
@@ -160,6 +279,15 @@ class _ItemList(QListWidget):
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event):
+        pressed, self._pressed_button = self._pressed_button, None
+        if pressed is not None:
+            row, state = pressed
+            if (state in _CLICKABLE
+                    and self.button_row_at(event.position().toPoint()) == row):
+                self._menu.close()
+                QTimer.singleShot(
+                    0, lambda l=self._labels[row]: self._on_button(l, state))
+            return
         item = self.itemAt(event.position().toPoint())
         row = self.row(item) if item is not None else -1
         label = self._labels[row] if 0 <= row < len(self._labels) else None
@@ -182,7 +310,8 @@ class SelectorButton(QToolButton):
                  prefix="", suffix="", min_width=170, icon=None, icon_px=18,
                  item_icons=None, icon_provider=None, scroll_after=None,
                  face_icon=None, face_icon_px=None, display_fn=None,
-                 allow_reselect=False, parent=None):
+                 allow_reselect=False, on_item_button=None, item_button_state=None,
+                 parent=None):
         """*items*   - list of selectable labels.
         *current*   - initially selected label (defaults to items[0]).
         *actions*   - list of (label, callback) pinned below a separator.
@@ -218,12 +347,21 @@ class SelectorButton(QToolButton):
                       the profile selector to show the default profile's
                       translated name while "default" (its folder name) is what
                       travels back into paths. Identity when None.
+        *on_item_button* - called with (label, state) when the small play/stop
+                      button on a row is clicked; the row itself still selects.
+                      Giving one makes the items a scrollable list at any
+                      count, since plain menu actions can't hold a second
+                      click target.
+        *item_button_state* - called with a label for its button: "play",
+                      "stop", "starting", "stopping", or None for no button.
         """
         super().__init__(parent)
         self._items: list[str] = list(items or [])
         self._actions = list(actions or [])
         self._on_select = on_select
         self._allow_reselect = allow_reselect
+        self._on_item_button = on_item_button
+        self._item_button_state = item_button_state
         self._prefix = prefix
         self._suffix = suffix or ""
         self._icon = icon
@@ -355,6 +493,11 @@ class SelectorButton(QToolButton):
         if label in self._items:
             self._current = label
             self._rebuild()
+
+    def refresh_item_buttons(self):
+        """Repaint the row buttons of an open menu after a state change."""
+        if self._item_list is not None:
+            self._item_list.viewport().update()
 
     def set_suffix(self, suffix: str):
         """Replace the face annotation drawn after the current label (e.g. the
@@ -604,8 +747,9 @@ class SelectorButton(QToolButton):
         # Exclusive action group → the selectable items render as radio buttons.
         self._group = QActionGroup(self._menu)
         self._group.setExclusive(True)
-        if (self._scroll_after is not None
-                and len(self._items) > self._scroll_after):
+        if self._items and (self._on_item_button is not None or (
+                self._scroll_after is not None
+                and len(self._items) > self._scroll_after)):
             self._add_item_list()
         else:
             for label in self._items:
@@ -648,11 +792,18 @@ class SelectorButton(QToolButton):
             return self.tr("{0}   ✓ deployed").format(shown)
         return shown
 
+    def _max_list_rows(self) -> int:
+        """Rows the item list shows before it scrolls."""
+        count = self._item_list.count()
+        return count if self._scroll_after is None else min(count, self._scroll_after)
+
     def _add_item_list(self):
         """Add the selectable items as one scrollable list capped at
         _scroll_after rows, so the pinned actions below stay in view."""
         from PySide6.QtWidgets import QWidgetAction
-        lst = _ItemList(self._menu, self._choose)
+        lst = self._item_list = _ItemList(
+            self._menu, self._choose, self._on_item_button,
+            self._item_button_state)
         lst.setIconSize(QSize(self._item_icon_px, self._item_icon_px))
         lst.setStyleSheet(_item_list_qss())
         for label in self._items:
@@ -663,15 +814,14 @@ class SelectorButton(QToolButton):
                         bold=label == self._highlighted,
                         current=label == self._current)
             lst.item(lst.count() - 1).setToolTip(self._item_tooltips.get(label, self._display(label)))
-        lst.setFixedHeight(lst.row_height() * self._scroll_after + 4)
-        # Room for the text, the scrollbar the cap guarantees, and the row
+        lst.setFixedHeight(lst.row_height() * self._max_list_rows() + 4)
+        # Room for the text, the scrollbar a capped list shows, and the row
         # padding/margins the QSS above adds around both.
         lst.setMinimumWidth(lst.sizeHintForColumn(0)
                             + lst.verticalScrollBar().sizeHint().width() + 24)
         wa = QWidgetAction(self._menu)
         wa.setDefaultWidget(lst)
         self._menu.addAction(wa)
-        self._item_list = lst
 
     def _prep_item_list(self):
         """Fit the item list beside its button, refresh it, and scroll current."""
@@ -692,7 +842,7 @@ class SelectorButton(QToolButton):
                     0, self._menu.sizeHint().height() - lst.height())
             other_height = self._item_list_other_height
             rows = max(1, min(
-                self._scroll_after,
+                self._max_list_rows(),
                 (room - other_height - 12) // row_height,
             ))
             list_height = row_height * rows + 4
