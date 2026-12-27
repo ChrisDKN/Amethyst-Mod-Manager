@@ -498,7 +498,10 @@ class NxmHandler:
         *creates* a DE-specific file (#187).
         """
         paths: list[Path] = []
-        xdg_cfg = os.environ.get("XDG_CONFIG_HOME")
+        # Flatpak redirects XDG_CONFIG_HOME to ~/.var/app/<id>/config, which the
+        # host never reads, so use the real host location (see _desktop_path).
+        xdg_cfg = (None if Path("/.flatpak-info").exists()
+                   else os.environ.get("XDG_CONFIG_HOME"))
         cfg_base = Path(xdg_cfg) if xdg_cfg else Path.home() / ".config"
         paths.append(cfg_base / "mimeapps.list")
 

@@ -49,6 +49,25 @@ class MimeappsPathTests(unittest.TestCase):
                 self.assertFalse(self.legacy.exists())
                 self.assertFalse((self.config / "xfce-mimeapps.list").exists())
 
+    def test_flatpak_writes_host_config_not_sandbox_config(self) -> None:
+        sandbox = self.home / ".var/app/test/config"
+        sandbox.mkdir(parents=True)
+        real_exists = Path.exists
+
+        def fake_exists(path, *args, **kwargs):
+            return (str(path) == "/.flatpak-info"
+                    or real_exists(path, *args, **kwargs))
+
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(sandbox)}), \
+                patch.object(Path, "exists", fake_exists):
+            NxmHandler._write_mimeapps_association()
+            Ror2mmHandler._write_mimeapps_association()
+        content = (self.config / "mimeapps.list").read_text(encoding="utf-8")
+        self.assertIn(_NXM, content)
+        self.assertIn(_ROR2MM, content)
+        self.assertFalse((sandbox / "mimeapps.list").exists())
+        self.assertFalse(self.legacy.exists())
+
     def test_write_updates_existing_legacy_file(self) -> None:
         self.legacy.write_text("[Default Applications]\n", encoding="utf-8")
         NxmHandler._write_mimeapps_association()
