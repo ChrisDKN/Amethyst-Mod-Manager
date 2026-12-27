@@ -14,5 +14,6 @@ py.install_sources(
   'pipboy.py',
   'stardew.py',
   'tokyonight.py',
+  'vice.py',
   subdir: 'themes',
 )
