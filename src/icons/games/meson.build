@@ -25,6 +25,7 @@ py.install_sources(
   'hogwarts_legacy.png',
   'Hollow_Knight_Silksong.png',
   'inscryption.png',
+  'inzoi.png',
   'jagged_alliance_3.png',
   'kingdom_come_deliverance_2.png',
   'kingdom_come_deliverance.png',
