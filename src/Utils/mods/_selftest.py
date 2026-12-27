@@ -355,6 +355,45 @@ def test_link_relationships_follow_links_and_groups() -> None:
         assert found["Alias"].source == original
 
 
+def test_contained_paths_match_the_full_check() -> None:
+    import os
+    from Utils.mods.install import (
+        UnsafeInstallPath, _ContainedPaths, _require_path_within)
+
+    def allowed(check) -> bool:
+        try:
+            check()
+            return True
+        except UnsafeInstallPath:
+            return False
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root = base / "root"
+        (root / "real").mkdir(parents=True)
+        (root / "real/file").touch()
+        (base / "root-sibling").mkdir()
+        (base / "root-sibling/file").touch()
+        for name, target in (("inside", root / "real"), ("outside", base / "root-sibling"),
+                             ("file_in", root / "real/file"),
+                             ("file_out", base / "root-sibling/file"),
+                             ("loop", root / "loop"), ("dangling", base / "gone")):
+            os.symlink(target, root / name)
+        os.symlink(root, base / "alias")
+        relatives = ("", "real", "real/file", "real/new/deep", "inside/file", "outside/file",
+                     "file_in", "file_out", "loop", "loop/x", "dangling", "dangling/x", "..",
+                     "../root-sibling/file", "real/../../root-sibling", "real/..")
+        for top in (root, base / "alias"):
+            paths = _ContainedPaths(top)
+            for relative in relatives * 2:
+                candidate = top / relative
+                full = allowed(lambda: _require_path_within(top, candidate, label="x"))
+                fast = allowed(lambda: paths.require(candidate, label="x"))
+                assert fast == full, (str(candidate), fast, full)
+        assert not allowed(lambda: _ContainedPaths(root).require(root / "outside/file", label="x"))
+        assert allowed(lambda: _ContainedPaths(root).require(root / "real/file", label="x"))
+
+
 if __name__ == "__main__":
     test_finish_install_aborts_when_hook_fails()
     print("✓ ordinary hook failure aborts before install commit")
@@ -378,3 +417,5 @@ if __name__ == "__main__":
     print("✓ rerun-FOMOD check keeps a reinstalled mod's metadata")
     test_link_relationships_follow_links_and_groups()
     print("✓ mod links are found across profiles and groups")
+    test_contained_paths_match_the_full_check()
+    print("✓ cached path containment matches the full check")

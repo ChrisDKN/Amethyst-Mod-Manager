@@ -247,5 +247,87 @@ class CollectionArchiveDownloadTests(unittest.TestCase):
         self.assertEqual(self.downloads, ["good"])
 
 
+class InstallSchedulerTests(unittest.TestCase):
+    """Shared collection/Wabbajack install pipeline and worker controller."""
+
+    def _resources(self, costs=None):
+        from Utils.downloads.install import AdjustableWorkerLimit
+        from Utils.downloads.resources import InstallResources
+
+        limit = AdjustableWorkerLimit()
+        limit.set_limit(8)
+        with mock.patch("Utils.downloads.resources._storage", return_value=("disk", False)), \
+                mock.patch("os.cpu_count", return_value=8), \
+                mock.patch("os.process_cpu_count", return_value=8, create=True):
+            resources = InstallResources(limit, "/", "/", lambda: (0, False), 0, costs or {})
+        self.addCleanup(resources.close)
+        return resources
+
+    def test_cached_archives_do_not_use_the_ready_budget(self) -> None:
+        from Utils.downloads.install import InstallControl, consume_pipeline
+
+        cached = [SimpleNamespace(name=f"c{i}", size=300, cached=True) for i in range(4)]
+        missing = [SimpleNamespace(name="d", size=100, cached=False)]
+        together = threading.Barrier(4, timeout=5)
+        queued = []
+
+        def install(item, _result):
+            if item.cached:
+                together.wait()
+
+        errors = consume_pipeline(
+            cached + missing, lambda item: item, install, InstallControl(),
+            download_workers=8, install_workers=8, defer_large=False,
+            ready_budget_bytes=100, on_queue_changed=lambda size, _waiting: queued.append(size),
+            ready_cost=lambda item: 0 if item.cached else item.size)
+        self.assertEqual(errors, [])
+        self.assertEqual((max(queued), queued[-1]), (100, 0))
+
+    def test_ready_budget_still_limits_downloads(self) -> None:
+        from Utils.downloads.install import InstallControl, consume_pipeline
+
+        items = [SimpleNamespace(name=f"d{i}", size=60) for i in range(6)]
+        queued = []
+        errors = consume_pipeline(
+            items, lambda item: item, lambda *_: None, InstallControl(),
+            download_workers=6, install_workers=6, defer_large=False,
+            ready_budget_bytes=100, on_queue_changed=lambda size, _waiting: queued.append(size))
+        self.assertEqual(errors, [])
+        self.assertEqual((max(queued), queued[-1]), (60, 0))
+
+    def test_controller_starts_with_several_workers(self) -> None:
+        self.assertEqual(self._resources().limit, 3)
+
+    def test_staging_counts_as_install_work(self) -> None:
+        from Utils.downloads.resources import EXTRACTION_SHARE
+
+        resources = self._resources({1: 1000})
+        resources.progress(1, 10, 10, end=EXTRACTION_SHARE)
+        self.assertEqual(resources._completed_work, 500)
+        seen = []
+        with resources.work(1, None):
+            resources.map_files(seen.append, range(1000))
+        self.assertEqual(sorted(seen), list(range(1000)))
+        self.assertAlmostEqual(resources._completed_work, 1000)
+
+    def test_file_batches_stop_on_errors_and_cancel(self) -> None:
+        resources = self._resources()
+
+        def broken(item):
+            raise OSError("disk full")
+
+        with self.assertRaisesRegex(OSError, "disk full"):
+            resources.map_files(broken, range(1000))
+        stop, seen = threading.Event(), []
+
+        def cancelling(item):
+            seen.append(item)
+            stop.set()
+
+        with self.assertRaises(InterruptedError):
+            resources.map_files(cancelling, range(10000), stop)
+        self.assertLess(len(seen), 10)
+
+
 if __name__ == "__main__":
     unittest.main()

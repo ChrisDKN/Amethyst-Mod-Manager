@@ -211,6 +211,9 @@ def run_install(request, *, callbacks=None, control=None, report=None):
                     update_extraction(row, current, total)
                 reconstruction.cb = replace(cb, on_extract_update=extraction_progress)
                 queue_budget = ready_budget(download_plan)
+                planned_downloads = {a.key for a in download_plan}
+                def ready_cost(archive):
+                    return max(1, archive.size) if archive.key in planned_downloads else 0
                 large_archives = {
                     archive.key for archive in needed
                     if max(archive.size, sum(
@@ -323,7 +326,8 @@ def run_install(request, *, callbacks=None, control=None, report=None):
                         on_downloads_complete=downloads_finished,
                         download_group=download_priority, on_download_group=start_download_group,
                         interleave_groups=True, install_key=lambda archive: priorities[archive.key],
-                        ready_budget_bytes=queue_budget, on_queue_changed=resources.queue_changed,
+                        ready_budget_bytes=queue_budget, ready_cost=ready_cost,
+                        on_queue_changed=resources.queue_changed,
                         trace=scheduler_trace if scheduler_trace.enabled else None)
                 except BaseException:
                     scheduler_trace.finish("failed")

@@ -47,7 +47,7 @@ from Utils.diagnostics.performance import InstallerTrace
 from Utils.config_paths import get_download_cache_dir_for_game, list_all_cache_dirs
 from Utils.downloads.locations import (
     is_default_downloads_disabled, load_extra_download_locations)
-from Utils.downloads.resources import InstallResources
+from Utils.downloads.resources import EXTRACTION_SHARE, InstallResources
 from Utils.downloads.scheduler import order_by_size, run_pipelined, take_admitted
 from Utils.downloads.speed import RollingDownloadSpeed
 from Utils.archives.budget import ExtractionMemoryBudget, probe_archive
@@ -1457,7 +1457,7 @@ def run_collection_install(
         cb.on_extract_add(mod.file_id, _preferred or (mod.mod_name or mod.file_name or ""))
         def _install_progress(done, total, _phase=None, _file_id=mod.file_id):
             if resources is not None and _phase == "Extracting":
-                resources.progress(_file_id, int(done), int(total))
+                resources.progress(_file_id, int(done), int(total), end=EXTRACTION_SHARE)
             cb.on_extract_update(_file_id, int(done), int(total))
         try:
             folder_name = install_collection_archive(

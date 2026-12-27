@@ -10,7 +10,7 @@ from Thunderstore.ror2mm_handler import Ror2mmLink
 from Thunderstore.thunderstore_download import download_package, fetch_version_info
 from Utils.config_paths import get_download_cache_dir_for_game
 from Utils.downloads.install import InstallCallbacks, InstallControl, consume_pipeline
-from Utils.downloads.resources import InstallResources
+from Utils.downloads.resources import EXTRACTION_SHARE, InstallResources
 from Utils.downloads.speed import RollingDownloadSpeed
 from Utils.mods.copy import resolve_target_staging
 from Utils.mods.install import install_collection_archive, FOMOD_DEFERRED, BAIN_DEFERRED
@@ -155,7 +155,7 @@ def install_entries(entries, game, profile_dir, *, stamp_meta,
 
         def extraction_progress(done, total, phase=None):
             if phase == "Extracting":
-                resources.progress(job.row, int(done), int(total))
+                resources.progress(job.row, int(done), int(total), end=EXTRACTION_SHARE)
             cb.on_extract_update(job.row, int(done), int(total))
 
         try:

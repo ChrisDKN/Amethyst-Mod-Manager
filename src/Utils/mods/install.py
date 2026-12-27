@@ -140,6 +140,35 @@ def _require_path_within(root: Path, candidate: Path, *, label: str) -> Path:
     return candidate
 
 
+class _ContainedPaths:
+    """:func:`_require_path_within` for many paths under one root, resolving each folder once."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self._real = os.path.realpath(root)
+        self._parents: dict[str, bool] = {}
+
+    def _parent_within(self, parent: str) -> bool:
+        known = self._parents.get(parent)
+        if known is None:
+            real = os.path.realpath(parent)
+            known = self._parents[parent] = (
+                real == self._real or real.startswith(self._real.rstrip("/") + "/"))
+        return known
+
+    def require(self, candidate: Path, *, label: str) -> Path:
+        # Only a plain name inside a contained folder is accepted here; links
+        # and anything unusual still get the full per-path resolve.
+        parent, name = os.path.split(candidate)
+        try:
+            if (name not in ("", ".", "..") and self._parent_within(parent)
+                    and not os.path.islink(candidate)):
+                return candidate
+        except (OSError, ValueError):
+            pass
+        return _require_path_within(self.root, candidate, label=label)
+
+
 # ---- case-insensitive copy core (moved from gui/install_mod.py, shared) ------
 # These resolve FOMOD/archive paths case-insensitively against the real (case-
 # sensitive Linux) filesystem and dedup by destination - the accumulated fixes
@@ -366,48 +395,39 @@ def _copy_file_list(file_list, src_root: str, dest_root: Path, log_fn,
     vortex_pairs = []
     file_list = [item for item in file_list
                  if str(item[1]).replace("\\", "/").rsplit("/", 1)[-1].lower() != SOURCE_MAP]
-    checked: list[tuple[str, str, bool]] = []
-    source_check_cache: dict = {}
+    source_paths = _ContainedPaths(src_root_path)
+    dest_paths = _ContainedPaths(dest_root)
+    checked: list[tuple[Path, str, bool]] = []
+    source_cache: dict = {}
     for src_rel, dst_rel, is_folder in file_list:
         safe_src = _normalise_relative_install_path(
             src_rel, label="install source")
         safe_dst = _normalise_relative_install_path(
             dst_rel, label="install destination")
-        source_probe = _resolve_src_case(
-            src_root_path, safe_src, source_check_cache)
-        _require_path_within(
-            src_root_path, source_probe, label="install source")
+        # Always resolve the SOURCE case-insensitively. FOMOD XML paths are
+        # Windows-cased, but the extracted archive may be lower/other-cased
+        # on disk (e.g. CACO ships "Complete Alchemy & Cooking Overhaul.esp"
+        # in the XML but "complete alchemy...esp" on disk). A raw case-
+        # sensitive join here fails src.is_file() and silently drops the
+        # file - even when src_rel == dst_rel (the parser's rule for a
+        # <file destination="">), which is the common case for main files.
+        src = _resolve_src_case(src_root_path, safe_src, source_cache)
+        source_paths.require(src, label="install source")
         destination_probe = dest_root.joinpath(
             *safe_dst.rstrip("/").split("/")) if safe_dst else dest_root
-        _require_path_within(
-            dest_root, destination_probe, label="install destination")
-        checked.append((safe_src, safe_dst, is_folder))
-    file_list = checked
+        dest_paths.require(destination_probe, label="install destination")
+        checked.append((src, safe_dst, is_folder))
 
     folder_copied = 0
     file_entries: list = []
-    _src_cache: dict = {}
     _dst_cache: dict = {}
-    for src_rel, dst_rel, is_folder in file_list:
-        if src_rel:
-            # Always resolve the SOURCE case-insensitively. FOMOD XML paths are
-            # Windows-cased, but the extracted archive may be lower/other-cased
-            # on disk (e.g. CACO ships "Complete Alchemy & Cooking Overhaul.esp"
-            # in the XML but "complete alchemy...esp" on disk). A raw case-
-            # sensitive join here fails src.is_file() and silently drops the
-            # file - even when src_rel == dst_rel (the parser's rule for a
-            # <file destination="">), which is the common case for main files.
-            src = _resolve_src_case(src_root_path, src_rel, _src_cache)
-        else:
-            src = src_root_path
-        _require_path_within(src_root_path, src, label="install source")
+    for src, dst_rel, is_folder in checked:
         dst = (_resolve_dst_case(dest_root, dst_rel, _dst_cache)
                if dst_rel else dest_root / dst_rel)
         if is_folder:
             if not dst_rel:
                 dst = dest_root
-            _require_path_within(
-                dest_root, dst, label="install destination")
+            dest_paths.require(dst, label="install destination")
             if src.is_dir():
                 folder_copied += _copytree_case_insensitive(src, dst)
                 if track_vortex:
@@ -421,8 +441,7 @@ def _copy_file_list(file_list, src_root: str, dest_root: Path, log_fn,
                 dst = dest_root / src.name
             elif dst_rel.endswith("/") or dst_rel.endswith("\\"):
                 dst = _resolve_dst_case(dest_root, dst_rel.rstrip("/\\"), _dst_cache) / src.name
-            _require_path_within(
-                dest_root, dst, label="install destination")
+            dest_paths.require(dst, label="install destination")
             if src.is_file():
                 file_entries.append((src, dst))
 
