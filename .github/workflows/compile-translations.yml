@@ -32,11 +32,11 @@ jobs:
     steps:
       # Called and manually dispatched workflows run against the default branch,
       # so pin the checkout to the branch containing the translations.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: Resources
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
