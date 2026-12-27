@@ -669,6 +669,7 @@ def deploy_custom_rules(
     projected_data_prefix: str | None = None,
     projected_targets: tuple[str, ...] = ("game", "prefix"),
     resolved_entries=None,
+    graph_prefix_routes: bool = False,
 ) -> set[str]:
     """Deploy filemap entries that match a CustomRule to their designated dirs.
 
@@ -829,6 +830,7 @@ def deploy_custom_rules(
     _filegraph_sources: dict[tuple[str, str], str] = {}
     _legacy_rows: list[tuple[str, str]] = []
     _source_roots: dict[str, str] = {}
+    _graph_prefix: list = []
     projected_entries = (filegraph_entries(include_vortex=False)
                          if resolved_entries is None else resolved_entries)
     for _entry in projected_entries:
@@ -861,6 +863,9 @@ def deploy_custom_rules(
             handled_lower.add(_entry.legacy_rel.lower())
             continue
         _legacy_rows.append((_entry.legacy_rel, _entry.mod_name))
+        if (graph_prefix_routes and _entry.target == "prefix"
+                and prefix_root is not None and _entry.source_path is not None):
+            _graph_prefix.append(_entry)
         if _entry.source_root is None:
             continue
         _root_string = _source_roots.get(_entry.mod_name)
@@ -1096,6 +1101,21 @@ def deploy_custom_rules(
                     tasks.append((
                         src, _resolve_destination(rule, destination), sib_mod_name))
                 handled_lower.add(sib_lower)
+
+    # The rows above are conflict winners, so a mod whose include_siblings
+    # primary was overridden has no drag left. The graph routed each mod whole.
+    _rule_handled = set(handled_lower)
+    for _entry in _graph_prefix:
+        _key = _entry.legacy_rel.replace("\\", "/").lower()
+        if _key in _rule_handled or _entry.mod_name in _raw_mods:
+            continue
+        tasks.append((
+            _entry.source_path,
+            _resolve_destination(
+                CustomRule(dest="", to_prefix=True),
+                prefix_root / _entry.destination),
+            _entry.mod_name))
+        handled_lower.add(_key)
 
     if not tasks:
         return handled_lower

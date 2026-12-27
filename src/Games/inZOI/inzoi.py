@@ -11,11 +11,15 @@ Two kinds of mods exist:
       -> <game>/BlueClient/Content/Paks/~mods/   (UE5Game's default rules)
       These need a community mod enabler (dsound.dll + bitfix/), which goes to
       <game>/BlueClient/Binaries/Win64/.
+
+Engine.ini tweaks go to the game's config folder in the prefix:
+      <prefix>/drive_c/users/steamuser/AppData/Local/BlueClient/Saved/Config/Windows/
 """
 
 from __future__ import annotations
 
 import json
+from itertools import chain, count
 from pathlib import Path
 
 from Games.ue5_game import UE5Game, UE5Rule
@@ -26,12 +30,22 @@ _MANIFEST = "mod_manifest.json"
 _PROJECT_DIR = "BlueClient"
 _DOCUMENTS = "drive_c/users/steamuser/Documents/inZOI"
 _MODS_DIR = f"{_DOCUMENTS}/Mods"
+_CONFIG_DIR = f"drive_c/users/steamuser/AppData/Local/{_PROJECT_DIR}/Saved/Config/Windows"
+_STRIP_PREFIXES = frozenset({"inzoi", "blueclient"})
 
 
 def _manifest_in(folder: Path) -> Path | None:
     """The folder's own manifest, matched case-insensitively."""
     return next((f for f in folder.iterdir()
                  if f.name.casefold() == _MANIFEST and f.is_file()), None)
+
+
+def _free_name(root: Path, *candidates: str) -> str:
+    """First candidate (then numbered variants of it) usable as a folder in *root*."""
+    taken = {child.name.casefold() for child in root.iterdir()} | _STRIP_PREFIXES
+    numbered = (f"{candidates[0]}_{n}" for n in count(2))
+    return next(name for name in chain(candidates, numbered)
+                if name.casefold() not in taken)
 
 
 def _mod_folders(root: Path) -> list[Path]:
@@ -106,16 +120,21 @@ class InZOI(UE5Game):
         # top-level folder, so its paks never reach the ~mods rule.
         return [CustomRule(rule_id="inzoi:official-mods", dest=_MODS_DIR,
                            filenames=[_MANIFEST], include_siblings=True,
+                           to_prefix=True),
+                CustomRule(rule_id="inzoi:engine-ini", dest=_CONFIG_DIR,
+                           filenames=["Engine.ini"], flatten=True,
                            to_prefix=True)]
 
     @property
     def _ue5_pre_passthrough_rules(self) -> list[UE5Rule]:
-        return [UE5Rule(dest="Binaries/Win64", folder="bitfix")]
+        return [UE5Rule(dest="Binaries/Win64", folder_anywhere="bitfix",
+                        flatten=True)]
 
     @property
     def _ue5_post_passthrough_rules(self) -> list[UE5Rule]:
-        return [UE5Rule(dest="Binaries/Win64", extensions=[".dll", ".asi"],
-                        flatten=True)]
+        # .ini files are the settings of the .dll/.asi they ship with.
+        return [UE5Rule(dest="Binaries/Win64",
+                        extensions=[".dll", ".asi", ".ini"], flatten=True)]
 
     @property
     def wine_dll_overrides(self) -> dict[str, str]:
@@ -135,7 +154,7 @@ class InZOI(UE5Game):
 
     @property
     def mod_folder_strip_prefixes(self) -> set[str]:
-        return {"inzoi", "blueclient"}
+        return set(_STRIP_PREFIXES)
 
     @property
     def mod_staging_requires_subdir(self) -> bool:
@@ -153,10 +172,10 @@ class InZOI(UE5Game):
             data = json.loads(_manifest_in(mod_dir).read_text(encoding="utf-8-sig"))
             name = data["ProjectName"].strip()
         except (AttributeError, KeyError, OSError, TypeError, ValueError):
-            return mod_dir.name
+            name = ""
         if not name or name.startswith(".") or "\\" in name or Path(name).name != name:
-            return mod_dir.name
-        return name
+            name = mod_dir.name
+        return _free_name(mod_dir, name, mod_dir.name)
 
     @property
     def additional_install_logic(self) -> list:
@@ -167,6 +186,12 @@ class InZOI(UE5Game):
         """Turn ``Wrapper/.../<Mod>/mod_manifest.json`` into ``<Mod>/...``."""
         if _manifest_in(mod_dir):
             return
+        # Free the name of a wrapper that is called the same as the mod inside it.
+        for wrapper in {mod_dir / folder.relative_to(mod_dir).parts[0]
+                        for folder in _mod_folders(mod_dir)
+                        if folder.parent != mod_dir and folder.name.casefold()
+                        == folder.relative_to(mod_dir).parts[0].casefold()}:
+            wrapper.rename(mod_dir / _free_name(mod_dir, f"{wrapper.name}_wrapper"))
         for folder in _mod_folders(mod_dir):
             if folder.parent == mod_dir:
                 continue
