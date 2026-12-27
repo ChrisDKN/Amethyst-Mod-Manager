@@ -110,7 +110,7 @@ def handler(scheme):
                 if not path.is_file():
                     continue
                 lines = []
-                for line in path.read_text(encoding="utf-8").splitlines():
+                for line in path.read_text(encoding="utf-8-sig").splitlines():
                     if line.strip().startswith(f"x-scheme-handler/{cls._SCHEME}="):
                         values = [value for value in line.split("=", 1)[1].split(";") if value and value != cls._DESKTOP_FILE_NAME]
                         if not values:
