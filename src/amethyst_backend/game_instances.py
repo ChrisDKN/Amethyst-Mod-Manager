@@ -112,7 +112,7 @@ def create_instance(game, game_path, prefix_path, staging_path, deploy_mode,
         raise
 
 
-def remove_instance(game, log, *, delete_data=False):
+def remove_instance(game, log, *, delete_data=False, missing_paths=()):
     from Utils.config_paths import remove_game_download_cache_link
     from Utils.deployment.locking import game_mutation_lock
     from Utils.deployment.missing_installation import RECOVERY_DIR
@@ -126,10 +126,11 @@ def remove_instance(game, log, *, delete_data=False):
         if game.get_deploy_active():
             restored = run_restore_pipeline(
                 game, game.get_last_deployed_profile(), log_fn=log,
-                use_recorded_paths=bool(game.get_deployment_context()), raise_busy=True)
+                use_recorded_paths=bool(game.get_deployment_context()), raise_busy=True,
+                missing_paths=missing_paths)
             if not restored or game.get_deploy_active():
                 raise JobError("instance_restore_failed", "Restoration failed. The instance and its recovery data have been kept.")
-        staging_lock = game_mutation_lock(game) if root.is_dir() or not delete_data else nullcontext()
+        staging_lock = game_mutation_lock(game) if root.is_dir() else nullcontext()
         with acquire_game_operation(game, "instance.remove"), staging_lock:
             validate_paths(game, staging_only=True)
             keep = {".amethyst-operation.lock", RECOVERY_DIR}

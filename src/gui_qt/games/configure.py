@@ -578,12 +578,15 @@ class ConfigureGameView(QWidget):
             self._duplicate_btn.setToolTip(self.tr("Create a fresh instance with independent locations, mods and profiles.") if supported
                                           else self.tr("This handler must declare independent instance support and its write targets."))
             bb.addWidget(self._duplicate_btn)
-        if configured:
+        # An unavailable game (moved, deleted, drive unplugged) can still be removed.
+        if configured or (has_locations
+                          and not getattr(self._game, "_instance_draft", False)):
             self._remove_btn = QPushButton(self.tr("Remove Instance"))
             self._remove_btn.setObjectName("DangerButton")
             self._remove_btn.setCursor(Qt.PointingHandCursor)
             self._remove_btn.clicked.connect(self._on_remove)
             bb.addWidget(self._remove_btn)
+        if configured:
             self._clean_btn = QPushButton(self.tr("Clean Game Folder"))
             self._clean_btn.setObjectName("DangerButton")
             self._clean_btn.setCursor(Qt.PointingHandCursor)
@@ -3220,8 +3223,10 @@ class ConfigureGameView(QWidget):
     def _on_remove(self):
         if self._destructive_busy:
             return
+        from Utils.deployment.pipeline import missing_restore_paths
         from gui_qt.dialogs.confirm import ConfirmOverlay
 
+        missing_paths = missing_restore_paths(self._game)
         msg = self.tr(
             "Remove {0} from Amethyst? The game will be restored and its "
             "instance configuration removed.\n\n"
@@ -3229,17 +3234,24 @@ class ConfigureGameView(QWidget):
             "saves), overwrite files, and installed tools. Downloaded archives "
             "and deployment recovery backups are kept.\n\n"
             "This cannot be undone.").format(self._game.name)
+        if missing_paths:
+            msg += "\n\n" + self.tr(
+                "Amethyst could not find the locations below from the previous "
+                "deployment, so files there cannot be restored. If the drive is "
+                "disconnected, reconnect it before removing.")
 
         def confirmed(ok):
             if ok:
-                self._do_remove(delete_data=dialog.checkbox_checked())
+                self._do_remove(delete_data=dialog.checkbox_checked(),
+                                missing_paths=missing_paths)
 
         dialog = ConfirmOverlay.show_over(
             self, self.tr("Remove Instance - {0}").format(self._game.name),
-            msg, confirmed, card_h=300,
+            msg, confirmed, card_h=460 if missing_paths else 300,
+            list_items=[str(path) for path in missing_paths] or None,
             checkbox_label=self.tr("Also delete mods and instance data"))
 
-    def _do_remove(self, *, delete_data=False):
+    def _do_remove(self, *, delete_data=False, missing_paths=()):
         if self._destructive_busy:
             return
         self._destructive_busy = True
@@ -3253,7 +3265,8 @@ class ConfigureGameView(QWidget):
             from amethyst_backend.game_instances import remove_instance
             from Utils.app_log import app_log
             try:
-                remove_instance(g, app_log, delete_data=delete_data)
+                remove_instance(g, app_log, delete_data=delete_data,
+                                missing_paths=missing_paths)
             except Exception as exc:
                 safe_emit(sig.remove_failed, str(exc))
                 return
