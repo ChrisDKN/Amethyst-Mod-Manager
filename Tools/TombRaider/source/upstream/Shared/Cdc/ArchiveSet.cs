@@ -160,7 +160,10 @@ namespace TrRebootTools.Shared.Cdc
                 if ((Game == CdcGame.Tr2013 && id > 127) || (Game == CdcGame.Shadow && id > 255) ||
                     (Game == CdcGame.Rise && id > short.MaxValue))
                     throw new InvalidDataException("Too many active archives for this game's TIGER format");
+                // Use the base game's ID (its archive has the lowest ID): directory order is arbitrary
+                // outside Windows, and a DLC's ID stops the mod loading when that DLC isn't owned.
                 string? steamId = _archives.Values
+                                           .OrderBy(a => a.Id)
                                            .SelectMany(a => (IEnumerable<string>?)a.MetaData?.CustomEntries ?? [])
                                            .FirstOrDefault(c => c.StartsWith("steamID:"));
 
