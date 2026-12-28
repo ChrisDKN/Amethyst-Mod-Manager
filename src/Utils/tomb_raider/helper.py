@@ -17,11 +17,11 @@ from Utils.ca_bundle import get_ssl_context
 from Utils.config_paths import get_tools_dir
 
 REVISION = "a79c48b75f1ffaaf623dc73a625211bf98ff0504"
-VERSION = "1.0.6"
+VERSION = "1.0.7"
 _BASE_URL = "https://raw.githubusercontent.com/ChrisDKN/Amethyst-Mod-Manager/Resources/Tools/TombRaider"
 _PACKAGES = {
-    "linux-x64": (34174546, "39f0a6a290643496033e610627a2ca5a1ebd50cfb5ea65522fee34acfd67fd89"),
-    "linux-arm64": (32404006, "a4216e1d0b833e49dce326492e57aebe7c8e3e19a29a4998bbf25bbf05eac52d"),
+    "linux-x64": (34176022, "b93ca3cd30fd756db5067342c51dfea07064e5203fa6337add0c5e883c9207b6"),
+    "linux-arm64": (32405678, "db56e92e754d0ee8697effb1bd20cd7fda4e8d3536784554131898b4ede098a0"),
 }
 _FILES = {
     "amethyst-trreboot", "TR2013_PC_Release.list.gz", "ROTR_PC_Release.list.gz",
