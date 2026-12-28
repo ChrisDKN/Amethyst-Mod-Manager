@@ -14,7 +14,7 @@ Mod structure:
 
 from pathlib import Path
 
-from Games.base_game import BaseGame
+from Games.base_game import BaseGame, README_FILENAMES
 from Utils.vfs import ProfileVFSGameMixin
 from Utils.deployment import (
     CustomRule,
@@ -129,7 +129,7 @@ class KingdomComeDeliverance2(ProfileVFSGameMixin, BaseGame):
 
     @property
     def conflict_ignore_filenames(self) -> set[str]:
-        return {"*read*.txt","*install*.txt"}
+        return {*README_FILENAMES,"*install*.txt"}
 
     @property
     def custom_routing_rules(self) -> list[CustomRule]:

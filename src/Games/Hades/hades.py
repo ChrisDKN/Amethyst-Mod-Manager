@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from Games.Custom.custom_game import RootCustomGame
+from Games.base_game import README_FILENAMES
 from Utils.deployment import LinkMode
 
 
@@ -18,7 +19,7 @@ _DEFINITION = {
     "steam_id": "1145360",
     "nexus_game_domain": "hades",
     "auto_install_deps": ["vcredist"],
-    "conflict_ignore_filenames": ["license", "*read*.txt", "*.md"],
+    "conflict_ignore_filenames": ["license", *README_FILENAMES, "*.md"],
     "mod_folder_strip_prefixes_post": ["Content", "Mods"],
     "mod_required_top_level_folders": ["Content", "x64", "x86", "x64VK"],
     "mod_auto_strip_until_required": True,

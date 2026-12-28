@@ -34,7 +34,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from Games.base_game import BaseGame
+from Games.base_game import BaseGame, README_FILENAMES
 from Utils.vfs import ProfileVFSGameMixin
 from Utils.deployment import LinkMode, cleanup_custom_deploy_dirs, load_per_mod_strip_prefixes, load_separator_deploy_paths, expand_separator_deploy_paths, expand_separator_raw_deploy, _resolve_nocase, _resolve_root_path, _write_deploy_snapshot, _move_runtime_files, _FILEMAP_SNAPSHOT_NAME
 from Utils.mods.modlist import ensure_mod_preserving_position, read_modlist
@@ -172,7 +172,7 @@ class Witcher3(ProfileVFSGameMixin, BaseGame):
 
     @property
     def conflict_ignore_filenames(self) -> set[str]:
-        return {"info.xml","*read*.txt","*.md","*.url","*.zip"}
+        return {"info.xml",*README_FILENAMES,"*.md","*.url","*.zip"}
 
     @property
     def nexus_game_domain(self) -> str:

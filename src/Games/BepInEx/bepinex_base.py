@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from Games.base_game import BaseGame
+from Games.base_game import BaseGame, README_FILENAMES
 from Utils.vfs import ProfileVFSGameMixin
 from Utils.deployment import (
     LinkMode,
@@ -89,7 +89,7 @@ class BepInExBase(ProfileVFSGameMixin, BaseGame):
             "icon.png",
             "manifest.json",
             "LocalizationExample.zip",
-            "*read*.txt",
+            *README_FILENAMES,
             "changelog*.txt",
             "steam_appid.txt",
             "license",

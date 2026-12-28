@@ -17,7 +17,7 @@ import os
 import shutil
 from pathlib import Path
 
-from Games.base_game import BaseGame, MODERN_DIRECTX_DEPS
+from Games.base_game import BaseGame, MODERN_DIRECTX_DEPS, README_FILENAMES
 from Utils.vfs import ProfileVFSGameMixin
 from Utils.deployment import (
     DeploymentValidationError,
@@ -121,7 +121,7 @@ class Cyberpunk2077(ProfileVFSGameMixin, BaseGame):
     @property
     def conflict_detection_ignore_filenames(self) -> set[str]:
         return {
-            "*read*.txt",
+            *README_FILENAMES,
             "*.png",
             "*.jpg",
             "*.jpeg"

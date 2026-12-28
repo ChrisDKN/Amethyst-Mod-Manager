@@ -6,6 +6,7 @@ from pathlib import Path
 
 from Games.Custom.custom_game import RootCustomGame
 from Games.Hades.hades import _importer_module
+from Games.base_game import README_FILENAMES
 from Utils.deployment import LinkMode
 
 
@@ -21,7 +22,7 @@ _DEFINITION = {
     "thunderstore_community": "hades-ii",
     "auto_install_deps": ["vcredist"],
     "conflict_ignore_filenames": [
-        "license", "license.*", "*read*.txt", "*.md", "icon.png",
+        "license", "license.*", *README_FILENAMES, "*.md", "icon.png",
     ],
     "mod_folder_strip_prefixes_post": ["Content"],
     "mod_required_top_level_folders": ["Content", "Ship", "Release"],

@@ -7,7 +7,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from Games.base_game import BaseGame, MODERN_DIRECTX_DEPS, WizardTool
+from Games.base_game import BaseGame, MODERN_DIRECTX_DEPS, README_FILENAMES, WizardTool
 from Games.Bethesda.bethesda_ini import (
     _read_ini_key, _set_ini_key, game_default_ini, resolve_ini_path, seed_missing_ini,
 )
@@ -184,7 +184,7 @@ class BethesdaBase(ProfileVFSGameMixin, BaseGame):
 
     @property
     def conflict_ignore_filenames(self) -> set[str]:
-        return {"info.xml", "*read*.txt", "*.md", "*.url", "*.zip"}
+        return {"info.xml", *README_FILENAMES, "*.md", "*.url", "*.zip"}
 
     @property
     def conflict_ignore_foldernames(self) -> set[str]:

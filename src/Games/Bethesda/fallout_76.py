@@ -2,6 +2,7 @@ from pathlib import Path
 
 from Games.Bethesda.bethesda_base import BethesdaBase
 from Games.Bethesda.bethesda_ini import _read_ini_key, _set_ini_key
+from Games.base_game import README_FILENAMES
 
 
 class Fallout_76(BethesdaBase):
@@ -56,7 +57,7 @@ class Fallout_76(BethesdaBase):
 
     @property
     def conflict_ignore_filenames(self) -> set[str]:
-        return {"info.xml","*read*.txt","*.jpg","*.png","Fallout76Custom.ini"}
+        return {"info.xml",*README_FILENAMES,"*.jpg","*.png","Fallout76Custom.ini"}
 
     @property
     def archive_extensions(self) -> frozenset[str]:

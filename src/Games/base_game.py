@@ -35,6 +35,12 @@ if TYPE_CHECKING:
 # fxc2 d3dcompiler_47. Installed via the Proton-menu installers, not winetricks.
 MODERN_DIRECTX_DEPS = ["vcredist", "d3dcompiler_47"]
 
+# Shared conflict_ignore_filenames globs for mod readmes. Never widen these to
+# "*read*.txt": it also matches required files such as "...multithreaded_english.txt".
+README_FILENAMES = frozenset({
+    "*readme*.txt", "*read me*.txt", "*read_me*.txt", "*read-me*.txt",
+})
+
 
 # Shared serialisation tables for load_paths/save_paths. Note that we map both
 # "symlink" and "copy" → SYMLINK on read - historically the user-facing "copy"
