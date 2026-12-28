@@ -4,8 +4,11 @@
 - Added Rise of the Tomb Raider
 - Added Shadow of the Tomb Raider
 - Added Dragon Age: Inquisition (#933)
+- Added inZOI (#938)
 ## Additions
 - Added an option in the notification menu to supress notification pop ups
+- Added a setting to stop Amethyst taking focus when a download is started from your browser. (#936)
+- Added quick launch play buttons to added games in the game dropdown menu
 ## Changes
 - Modals can now be dragged and moved within the application
 ## Bug Fixes
@@ -39,6 +42,17 @@
 - Fixed the FOMOD installer showing the wrong step count and "Finish" too early when later pages depend on your choices.
 - Fixed FOMOD choices from pages that are no longer shown affecting the install after going back and changing an earlier option.
 - Fixed cancelling the Skyrim SE and Fallout 4 downgraders being reported as a failed launch.
+- Fixed Deploy failing for Bethesda games when profile-specific saves are enabled but no Proton prefix is set.
+- Fixed Deploy failing with "FOREIGN KEY constraint failed", or using another mod's files, after renaming a mod to a name that another mod had used.
+- Fixed creating a profile freezing Amethyst and copying the whole game when the default profile is deployed with VFS.
+- Fixed LAV Filters and other Winetricks components failing to install from the Flatpak version, and components such as VC++ being installed into the wrong Proton prefix.
+- Fixed the Flatpak version crashing at startup or when going online on Ubuntu and Linux Mint with kernel 7.3.0-23.
+- Fixed the AppImage version losing its own files while running, which broke buttons and tabs, after another Amethyst process or a game was stopped.
+- Fixed the interface freezing or becoming very slow while Amethyst works in the background, such as scanning or sorting mods.
+- Fixed the interface freezing during Wabbajack and collection installs, after removing or updating mods, and while refreshing Profile Groups.
+- Fixed the interface freezing when switching profiles or themes, pressing Play, holding down a keyboard shortcut, or opening the Wizard menu or the list of Windows components.
+- Fixed the interface freezing at startup when the system keyring does not respond, and while logs are written to a busy disk.
+- Fixed an interrupted collection download leaving a broken file behind ("cached archive read failed"), and reopening a collection while it loads starting the download again.
 
 ---
 
