@@ -41,6 +41,15 @@ from Utils.config_paths import get_profiles_dir
 
 _PROFILES_DIR = get_profiles_dir()
 _REDMOD_TOOL = Path("tools/redmod/bin/redMod.exe")
+# Files the game and redscript own in r6/cache. redscript tracks its original
+# bundle through these, so an old copy deployed from Overwrite makes it report
+# "The REDScript backup has been corrupted".
+_VANILLA_CACHE_FILES = ("final.redscripts", "tweakdb.bin", "tweakdb_ep1.bin")
+_REDSCRIPT_STATE_FILES = (
+    "final.redscripts.bk", "final.redscripts.ts", "redscript.ts")
+_REDSCRIPT_OUTPUT_FILE = "final.redscripts.modded"
+# Name redscript (0.5.18+) adds to every bundle it compiles.
+_REDSCRIPT_SIGNATURE = b"$REDSCRIPT_SIGNATURE"
 _REDMOD_MISSING = (
     "Cyberpunk 2077 REDmod DLC is missing (tools/redmod/bin/redMod.exe). "
     "In Steam, open Cyberpunk 2077 > Properties > DLC and install/enable "
@@ -135,7 +144,9 @@ class Cyberpunk2077(ProfileVFSGameMixin, BaseGame):
     def restore_whitelist(self) -> list[RestoreWhitelistRule]:
         return super().restore_whitelist + [
             RestoreWhitelistRule(
-                path="r6/cache", filenames=["tweakdb.bin", "tweakdb_ep1.bin"],
+                path="r6/cache",
+                filenames=[*_VANILLA_CACHE_FILES, *_REDSCRIPT_STATE_FILES,
+                           _REDSCRIPT_OUTPUT_FILE],
             ),
             RestoreWhitelistRule(path="archive/pc", folders=["content", "ep1"]),
         ]
@@ -330,6 +341,9 @@ class Cyberpunk2077(ProfileVFSGameMixin, BaseGame):
                 prefix_root=self.get_prefix_path(),
             )
 
+        custom_exclude = custom_exclude | self._hold_back_overwrite_cache(
+            game_root, _log)
+
         _log(f"Transferring mod files into game root ({mode.name}) ...")
         linked_mod, _ = deploy_filemap_to_root(filemap, game_root, staging,
                                                mode=mode,
@@ -355,6 +369,90 @@ class Cyberpunk2077(ProfileVFSGameMixin, BaseGame):
                 _log(f"WARN: archive modlist.txt not written: {exc}")
 
         _log(f"Deploy complete. {linked_mod} mod file(s) placed in game root.")
+
+    @staticmethod
+    def _redscript_compiled(cache: Path) -> tuple[bool, bool]:
+        """Return (final.redscripts is compiled, its timestamp file matches it)."""
+        bundle = cache / "final.redscripts"
+        matches = False
+        for name in ("final.redscripts.ts", "redscript.ts"):
+            stamp = cache / name
+            if stamp.is_file():
+                raw = stamp.read_bytes()
+                # Little-endian u128 nanoseconds; Wine keeps 100ns precision.
+                matches = (len(raw) >= 16
+                           and int.from_bytes(raw[:16], "little") // 100
+                           == bundle.stat().st_mtime_ns // 100)
+                break
+        return matches or _REDSCRIPT_SIGNATURE in bundle.read_bytes(), matches
+
+    def _clean_redscript_cache(self, game_root: Path, log_fn) -> None:
+        """Undo redscript's compile so r6/cache holds the game's own bundle."""
+        cache = _resolve_root_path(
+            game_root, Path("r6/cache/final.redscripts")).parent
+        bundle = cache / "final.redscripts"
+        backup = cache / "final.redscripts.bk"
+        try:
+            if not bundle.is_file():
+                return
+            compiled, matches = self._redscript_compiled(cache)
+            if compiled:
+                # Without a matching timestamp the backup may predate a game
+                # update, so only a proven pair is put back.
+                if (not matches or not backup.is_file()
+                        or _REDSCRIPT_SIGNATURE in backup.read_bytes()):
+                    log_fn("  WARN: r6/cache/final.redscripts is compiled by "
+                           "redscript and has no usable original. If the game "
+                           "reports a corrupted REDScript backup, delete "
+                           "r6/cache and verify the game files.")
+                    return
+                # Copy rather than move: the backup can be a link to Overwrite.
+                temp = cache / "final.redscripts.bk.tmp"
+                shutil.copy2(backup, temp)
+                os.replace(temp, bundle)
+                log_fn("  Restored the original r6/cache/final.redscripts.")
+            for name in (*_REDSCRIPT_STATE_FILES, _REDSCRIPT_OUTPUT_FILE):
+                (cache / name).unlink(missing_ok=True)
+        except OSError as exc:
+            log_fn(f"  WARN: could not clean redscript's files in r6/cache: {exc}")
+
+    def _hold_back_overwrite_cache(self, game_root: Path, log_fn) -> set[str]:
+        """Return Overwrite's r6/cache files to skip, seeding any the game lacks."""
+        from Utils.filegraph.deploy import entries
+
+        names = {*_VANILLA_CACHE_FILES, *_REDSCRIPT_STATE_FILES,
+                 _REDSCRIPT_OUTPUT_FILE}
+        captured: dict[str, Path] = {}
+        for entry in entries(include_vortex=False):
+            folder, _, name = (entry.legacy_rel or "").lower().rpartition("/")
+            if (entry.mod_name == "[Overwrite]" and folder == "r6/cache"
+                    and name in names and entry.source_path is not None):
+                captured[name] = entry.source_path
+        if not captured:
+            return set()
+
+        # Older versions moved these into Overwrite, so the game may have no
+        # copy left. The .bk/.ts pair is only useful next to a compiled bundle,
+        # and only valid together, so never mix it with the game's own.
+        cache = _resolve_root_path(
+            game_root, Path("r6/cache/final.redscripts")).parent
+
+        def _seed(names) -> None:
+            for name in names:
+                if name in captured and not (cache / name).exists():
+                    cache.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(captured[name], cache / name)
+                    log_fn(f"  Returned r6/cache/{name} from Overwrite to the "
+                           "game folder.")
+
+        _seed(_VANILLA_CACHE_FILES)
+        if (not any((cache / name).exists() for name in _REDSCRIPT_STATE_FILES)
+                and (cache / "final.redscripts").is_file()
+                and self._redscript_compiled(cache)[0]):
+            _seed(_REDSCRIPT_STATE_FILES)
+        log_fn(f"  Skipped {len(captured)} game cache file(s) in Overwrite "
+               "(r6/cache is managed by the game and redscript).")
+        return {f"r6/cache/{name}" for name in captured}
 
     # -----------------------------------------------------------------------
     # Archive load order (archive/pc/mod/modlist.txt)
@@ -859,6 +957,9 @@ class Cyberpunk2077(ProfileVFSGameMixin, BaseGame):
         if not archive_if_missing(game_root, filemap.parent / "archive_modlist.state",
                                   filemap.parent / "archive_modlist_backup.txt"):
             self._cleanup_archive_modlist(filemap, game_root, log_fn=_log)
+        # Before deployed files are removed: older versions deployed the
+        # .bk/.ts files, and they are only usable while all three are present.
+        self._clean_redscript_cache(game_root, _log)
         removed = restore_filemap_from_root(
             filemap, game_root, log_fn=_log,
             restore_whitelist=self.restore_whitelist_matcher())
