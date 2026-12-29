@@ -25,6 +25,7 @@ py.install_sources(
   'safe_emit.py',
   'shortcuts.py',
   'splash.py',
+  'startup_update.py',
   'worker.py',
   subdir: 'gui_qt/runtime',
 )

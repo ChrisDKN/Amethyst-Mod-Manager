@@ -646,3 +646,52 @@ def update_flatpak_from_remote(*, allow_prerelease: bool = False) -> str:
     if not flatpak_remote_branch_available(branch):
         return "no-branch"
     return _launch_remote_reinstall(branch)
+
+
+# ── Shared by the startup prompt and the in-window check ────────────────────
+
+
+def check_for_app_update(*, force: bool = False,
+                         offer_downgrade: bool = False) -> tuple[str, tuple | None]:
+    """Return (status, offer); status is available, current, pending or failed."""
+    from Utils.ui.config import load_allow_prerelease
+    from version import __version__
+
+    if not (is_appimage() or is_flatpak()):
+        aur_ver = _fetch_aur_version(force=force)
+        if aur_ver is None:
+            return "failed", None
+        if _is_newer_version(__version__, aur_ver):
+            return "available", (__version__, aur_ver, "aur", False, False, "")
+        return "current", None
+
+    allow_pre = load_allow_prerelease()
+    mode = "appimage" if is_appimage() else "flatpak"
+    result = _fetch_latest_version(
+        allow_prerelease=allow_pre, force=force, appimage=mode == "appimage")
+    if result is None:
+        return "failed", None
+    latest, is_pre, appimage_url = result
+    newer = _is_newer_version(__version__, latest)
+    if not newer and not (offer_downgrade and latest != __version__):
+        return "current", None
+    # GitHub Releases decides the *version strings*, but for a remote-tracked
+    # flatpak the *install* comes from our OSTree remote - which can lag Pages
+    # publishing or lack the beta branch entirely. Only offer what the remote can
+    # actually deliver; None (host unreachable) falls back to the GitHub-only
+    # decision. Checkbox = channel = OSTree branch: stables are published to BOTH
+    # branches, so beta-channel users get new stables without branch hopping.
+    if mode == "flatpak" and flatpak_installed_from_remote():
+        if flatpak_remote_update_ready("beta" if allow_pre else "stable") is False:
+            return "pending", None
+    return "available", (__version__, latest, mode, is_pre, not newer, appimage_url)
+
+
+def start_app_update(mode: str, latest: str, appimage_url: str) -> str:
+    """Launch the detached updater; return launched, no-branch or unavailable."""
+    if mode != "flatpak":
+        return "launched" if run_appimage_update(appimage_url) else "unavailable"
+    if flatpak_installed_from_remote():
+        from Utils.ui.config import load_allow_prerelease
+        return update_flatpak_from_remote(allow_prerelease=load_allow_prerelease())
+    return "launched" if run_flatpak_installer(latest) else "unavailable"

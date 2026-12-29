@@ -534,7 +534,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
         "_saves_filter_panel": "saves",
     }
 
-    def __init__(self, app, splash=None, startup_timing=None):
+    def __init__(self, app, splash=None, startup_timing=None,
+                 check_app_update=True):
         phase_started = _startup_time.perf_counter()
         super().__init__()
         self._startup_timing = startup_timing
@@ -1073,7 +1074,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._update_overlay = None
         self._app_update_found.connect(self._on_app_update_found)
         self._app_update_checked.connect(self._on_app_update_checked)
-        QTimer.singleShot(2000, self._check_for_app_update)
+        # Skipped when run() already got an answer before building the window.
+        if check_app_update:
+            QTimer.singleShot(2000, self._check_for_app_update)
         # First-run onboarding: show it (as a fullscreen tab) only when the flag
         # is unset/0 AND no games are configured. Either a completed onboarding
         # or an existing game is enough to skip it. Deferred so the window
@@ -3836,13 +3839,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         """
         import threading
         from gui_qt.runtime.safe_emit import safe_emit
-        from version import __version__
-        from Utils.ui.config import (
-            load_allow_prerelease, load_update_notifications,
-        )
+        from Utils.ui.config import load_update_notifications
         from Utils.github.app_updates import (
-            is_appimage, is_flatpak,
-            _fetch_latest_version, _fetch_aur_version, _is_newer_version,
+            check_for_app_update, is_flatpak, polish_flatpak_origin,
         )
 
         force_fresh = bool(force_fresh or force_downgrade_prompt or notify_result)
@@ -3860,63 +3859,20 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # its no-enumerate origin remote and relies on startup to heal it.
         if not force_fresh and not load_update_notifications():
             if is_flatpak():
-                def _polish_only():
-                    from Utils.github.app_updates import polish_flatpak_origin
-                    polish_flatpak_origin()
-                threading.Thread(target=_polish_only, daemon=True).start()
+                threading.Thread(target=polish_flatpak_origin, daemon=True).start()
             return
 
         def _do_check():
-            allow_pre = load_allow_prerelease()
-            if is_appimage() or is_flatpak():
-                mode = "appimage" if is_appimage() else "flatpak"
-                if mode == "flatpak":
-                    # Idempotent tidy-up of a bundle-created origin remote
-                    # (enumerate + proper title) so Discover shows real target
-                    # versions instead of the branch name. Cheap; daemon thread.
-                    from Utils.github.app_updates import polish_flatpak_origin
-                    polish_flatpak_origin()
-                result = _fetch_latest_version(
-                    allow_prerelease=allow_pre, force=force_fresh,
-                    appimage=mode == "appimage")
-                if result is None:
-                    return "failed"
-                latest, is_pre, appimage_url = result
-                newer = _is_newer_version(__version__, latest)
-                if newer or (force_downgrade_prompt and latest != __version__):
-                    # GitHub Releases decides the *version strings*, but for a
-                    # remote-tracked flatpak the *install* comes from our OSTree
-                    # remote - which can lag Pages publishing or lack the beta
-                    # branch entirely. Only show the banner when the remote can
-                    # actually deliver; None (host unreachable) falls back to
-                    # the GitHub-only decision.
-                    if mode == "flatpak":
-                        from Utils.github.app_updates import (
-                            flatpak_installed_from_remote,
-                            flatpak_remote_update_ready,
-                        )
-                        if flatpak_installed_from_remote():
-                            # Checkbox = channel = OSTree branch. Stables are
-                            # published to BOTH branches (the beta branch's
-                            # contract is "newest release, beta or stable"), so
-                            # beta-channel users get new stables as ordinary
-                            # beta-branch updates - no branch hopping needed.
-                            branch = "beta" if allow_pre else "stable"
-                            if flatpak_remote_update_ready(branch) is False:
-                                return "pending"
-                    safe_emit(self._app_update_found,
-                              (__version__, latest, mode, is_pre, not newer,
-                               appimage_url))
-                    return "available"
-            else:
-                aur_ver = _fetch_aur_version(force=force_fresh)
-                if aur_ver is None:
-                    return "failed"
-                if _is_newer_version(__version__, aur_ver):
-                    safe_emit(self._app_update_found,
-                              (__version__, aur_ver, "aur", False, False, ""))
-                    return "available"
-            return "current"
+            if is_flatpak():
+                # Idempotent tidy-up of a bundle-created origin remote
+                # (enumerate + proper title) so Discover shows real target
+                # versions instead of the branch name. Cheap; daemon thread.
+                polish_flatpak_origin()
+            status, offer = check_for_app_update(
+                force=force_fresh, offer_downgrade=force_downgrade_prompt)
+            if offer is not None:
+                safe_emit(self._app_update_found, offer)
+            return status
 
         def _run():
             result = "failed"
@@ -3960,47 +3916,11 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._update_overlay = None
 
         def _on_update():
-            if mode == "flatpak":
-                from Utils.ui.config import load_allow_prerelease
-                from Utils.github.app_updates import (
-                    flatpak_installed_from_remote, update_flatpak_from_remote,
-                    run_flatpak_installer,
-                )
-                # Checkbox = channel = branch (stables are published to both
-                # branches, so the beta branch always carries the newest
-                # release - the banner's offer is deliverable either way).
-                allow_pre = load_allow_prerelease()
-                if flatpak_installed_from_remote():
-                    status = update_flatpak_from_remote(
-                        allow_prerelease=allow_pre)
-                else:
-                    status = ("launched" if run_flatpak_installer(latest)
-                              else "unavailable")
-                if status == "no-branch":
-                    # The requested channel isn't on the remote yet (e.g. beta
-                    # before the first beta release is published). The detached
-                    # install would fail silently - tell the user instead.
-                    channel = self.tr("beta") if allow_pre else self.tr("stable")
-                    self._notify(self.tr(
-                        "The {0} channel isn't published on the update remote "
-                        "yet - try again after the next {0} release.").format(
-                            channel), state="warning")
-                    return
-                if status != "launched":
-                    # Host flatpak unreachable - fall back to the releases page
-                    # rather than silently closing with nothing happening.
-                    from Utils.environment.xdg import open_url
-                    from Utils.github.app_updates import _APP_UPDATE_RELEASES_URL
-                    open_url(_APP_UPDATE_RELEASES_URL)
-                    return
-            else:
-                from Utils.github.app_updates import run_appimage_update
-                if not run_appimage_update(appimage_url):
-                    self._notify(self.tr(
-                        "Could not start the AppImage update. Check that its folder "
-                        "is writable, or download the update from the releases page."),
-                        state="warning")
-                    return
+            from Utils.github.app_updates import start_app_update
+            status = start_app_update(mode, latest, appimage_url)
+            if status != "launched":
+                self._report_app_update_failure(mode, status)
+                return
             # closeEvent handles the rest of the shutdown (NxmIPC etc.); the
             # AppImage updater waits for this process to exit before updating.
             self.close()
@@ -4013,6 +3933,31 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._modlist_panel_stack, current, latest, mode=mode,
             is_prerelease=is_prerelease, is_downgrade=is_downgrade,
             on_update=_on_update, on_close=_cleared)
+
+    def _report_app_update_failure(self, mode: str, status: str):
+        """Tell the user why the updater did not start."""
+        if status == "no-branch":
+            # The requested channel isn't on the remote yet (e.g. beta before
+            # the first beta release is published). The detached install would
+            # fail silently - tell the user instead.
+            from Utils.ui.config import load_allow_prerelease
+            channel = (self.tr("beta") if load_allow_prerelease()
+                       else self.tr("stable"))
+            self._notify(self.tr(
+                "The {0} channel isn't published on the update remote "
+                "yet - try again after the next {0} release.").format(
+                    channel), state="warning")
+        elif mode == "flatpak":
+            # Host flatpak unreachable - fall back to the releases page
+            # rather than silently closing with nothing happening.
+            from Utils.environment.xdg import open_url
+            from Utils.github.app_updates import _APP_UPDATE_RELEASES_URL
+            open_url(_APP_UPDATE_RELEASES_URL)
+        else:
+            self._notify(self.tr(
+                "Could not start the AppImage update. Check that its folder "
+                "is writable, or download the update from the releases page."),
+                state="warning")
 
     def _prompt_ui_scale_restart(self):
         """Offer a self-restart after the UI scale changed (Settings). Qt reads
@@ -25555,6 +25500,11 @@ def run(startup_timing=None) -> int:
             "Validate/migrate application configuration",
             phase_started=phase_started, category="configuration")
 
+    # Runs beside the rest of startup so the wait before the window is short.
+    from gui_qt.runtime.startup_update import StartupUpdateCheck
+    update_check = StartupUpdateCheck()
+    update_check.start()
+
     # Apply the user's saved UI scale. Qt only reads QT_SCALE_FACTOR once, at
     # QApplication construction, so this must run before the QApplication below;
     # a scale change from Settings persists the value and self-re-execs (which
@@ -25741,9 +25691,26 @@ def run(startup_timing=None) -> int:
         if _splash is not None:
             _splash.reload_logo()
 
+    # MainWindow loads the profile, which is slow for big modlists, so the
+    # update prompt has to be answered first (GH#894).
+    update_wait_started = _startup_time.perf_counter()
+    update_check.wait()
+    if startup_timing is not None:
+        startup_timing.record(
+            "Wait for app update check", phase_started=update_wait_started,
+            category="services")
+    if not update_check.prompt(_splash):
+        if _splash is not None:
+            _splash.close()
+        return 0
+
     reporting_breadcrumb("application", "create_main_window")
     win = MainWindow(
-        app, splash=_splash, startup_timing=startup_timing)
+        app, splash=_splash, startup_timing=startup_timing,
+        check_app_update=not update_check.answered)
+    if update_check.failure is not None:
+        QTimer.singleShot(
+            0, lambda: win._report_app_update_failure(*update_check.failure))
     for message in plugin_store_messages:
         win._append_log(f"[plugin-store] {message}")
     for message in icon_pack_errors:

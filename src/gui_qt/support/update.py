@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, QEvent
 from PySide6.QtWidgets import (
-    QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QCheckBox,
+    QDialog, QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QCheckBox,
 )
 
 from gui_qt.appearance.theme import active_palette, _c
@@ -31,11 +31,13 @@ class UpdateOverlay(QFrame):
                  is_prerelease: bool = False,
                  is_downgrade: bool = False,
                  on_update=None,
-                 on_close=None):
+                 on_close=None,
+                 on_quit=None,
+                 floating: bool = True):
         super().__init__(host)
         self._host = host
         self._on_close = on_close
-        self._mover = CardMover(self)
+        self._floating = floating
         p = active_palette()
 
         self.setObjectName("UpdateCard")
@@ -127,9 +129,19 @@ class UpdateOverlay(QFrame):
         later.clicked.connect(self.close_overlay)
         bar.addWidget(later)
 
+        if on_quit is not None:
+            quit_btn = QPushButton(self.tr("Quit"))
+            quit_btn.setObjectName("FormButton")
+            quit_btn.setCursor(Qt.PointingHandCursor)
+            quit_btn.clicked.connect(on_quit)
+            bar.addWidget(quit_btn)
+
         bar.addStretch(1)
         v.addLayout(bar)
 
+        if not floating:        # the host's own layout places the card
+            return
+        self._mover = CardMover(self)
         host.installEventFilter(self)
         self.adjustSize()
         self._reposition()
@@ -140,7 +152,9 @@ class UpdateOverlay(QFrame):
     def _open_and_close(self, url: str):
         from Utils.environment.xdg import open_url
         open_url(url)
-        self.close_overlay()
+        # At startup, reading the page is not yet a decision to load the app.
+        if self._floating:
+            self.close_overlay()
 
     def close_overlay(self):
         try:
@@ -162,3 +176,30 @@ class UpdateOverlay(QFrame):
         if obj is self._host and event.type() == QEvent.Resize:
             self._reposition()
         return False
+
+
+class StartupUpdateDialog(QDialog):
+    """The update card as a window of its own, shown before the main window."""
+
+    def __init__(self, offer: tuple):
+        super().__init__(None)
+        self.update_requested = False
+        self.quit_requested = False
+        current, latest, mode, is_prerelease, is_downgrade, _url = offer
+        self.setWindowTitle("Amethyst Mod Manager")
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSizeConstraint(QVBoxLayout.SetFixedSize)
+        v.addWidget(UpdateOverlay(
+            self, current, latest, mode=mode, is_prerelease=is_prerelease,
+            is_downgrade=is_downgrade, floating=False,
+            on_update=self._request_update, on_close=lambda _: self.reject(),
+            # No in-app updater there, so leave a way out to run the AUR helper.
+            on_quit=self._request_quit if mode == "aur" else None))
+
+    def _request_update(self):
+        self.update_requested = True
+
+    def _request_quit(self):
+        self.quit_requested = True
+        self.reject()
