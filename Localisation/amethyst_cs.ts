@@ -3781,6 +3781,18 @@ Nastavení výchozího profilu tím nebude ovlivněno.</translation>
       <translation>Chybí požadované herní soubory nebo složky: {0}</translation>
     </message>
     <message>
+      <source>Flatpak only gave a temporary alias for this folder, which Proton can't open. Type the real folder path instead.</source>
+      <translation>Flatpak dal pouze dočasný alias pro tuto složku, který Proton nemůže otevřít. Zadejte místo toho skutečnou cestu ke složce.</translation>
+    </message>
+    <message>
+      <source>Flatpak can't access this folder yet. Save to grant access.</source>
+      <translation>Flatpak zatím nemá přístup k této složce. Uložit pro udělení přístupu.</translation>
+    </message>
+    <message>
+      <source>This folder is not a Proton prefix. Select the game's pfx folder, or leave this empty.</source>
+      <translation>Tato složka není prefixem Proton. Vyberte pfx složku, nebo ponechte prázdné.</translation>
+    </message>
+    <message>
       <source>Game executable not found on any drive.</source>
       <translation>Hra spustitelná nebyla nalezena na žádném disku.</translation>
     </message>
@@ -3909,6 +3921,18 @@ Flatpak používá nový přístup k souborovému systému při příštím spu�
       <translation>Nelze použít pevné odkazy: složka staging a adresář {0} se nacházejí na různých discích nebo v různých souborových systémech. Místo toho použijte symbolický odkaz.</translation>
     </message>
     <message>
+      <source>Preparing game tools…</source>
+      <translation>Příprava herních nástrojů…</translation>
+    </message>
+    <message>
+      <source>{0} ({1}%)</source>
+      <translation>{0} ({1}%)</translation>
+    </message>
+    <message>
+      <source>Game tool setup failed</source>
+      <translation>Nastavení herního nástroje se nezdařilo</translation>
+    </message>
+    <message>
       <source>Checking existing staging files…</source>
       <translation>Kontrola existujících souborů pro přípravu…</translation>
     </message>
@@ -3987,6 +4011,10 @@ This cannot be undone.</source>
 Zaškrtávací políčko také smaže postupné mody, profily (včetně ukládání profilů), přepsat soubory a nainstalované nástroje. Stažené archivy a zálohy k obnovení nasazení jsou zachovány.
 
 Tuto akci nelze vrátit zpět.</translation>
+    </message>
+    <message>
+      <source>Amethyst could not find the locations below from the previous deployment, so files there cannot be restored. If the drive is disconnected, reconnect it before removing.</source>
+      <translation>Amethyst nemohl najít níže uvedené lokace z předchozího nasazení, takže soubory nelze obnovit. Pokud je jednotka odpojena, připojte ji před odstraněním.</translation>
     </message>
     <message>
       <source>Also delete mods and instance data</source>
@@ -7955,6 +7983,29 @@ Klikněte na Hotovo pro vyčištění extrahovaných souborů a zavřít.</trans
     </message>
   </context>
   <context>
+    <name>FileSelectionOverlay</name>
+    <message>
+      <source>Select all</source>
+      <translation>Vybrat vše</translation>
+    </message>
+    <message>
+      <source>Select none</source>
+      <translation>Nevybrat</translation>
+    </message>
+    <message>
+      <source>Cancel</source>
+      <translation>Zrušit</translation>
+    </message>
+    <message>
+      <source>Install</source>
+      <translation>Instalovat</translation>
+    </message>
+    <message>
+      <source>{0} of {1} selected</source>
+      <translation>{0} z {1} vybráno</translation>
+    </message>
+  </context>
+  <context>
     <name>FilterMenuButton</name>
     <message>
       <source>Filters</source>
@@ -11606,6 +11657,18 @@ Spustit rychlou aktualizaci na všechny z nich teď?</translation>
       <translation>Hra, profil nebo Nexus se změnily. Opakujte reinstalaci.</translation>
     </message>
     <message>
+      <source>Conflict data is still building. Try again when it is ready.</source>
+      <translation>Konflikt se stále vytváří. Zkuste to znovu, až bude připraven.</translation>
+    </message>
+    <message>
+      <source>These replacement paths differ only in case. Rename or disable the conflicting files in Mod Files.</source>
+      <translation>Tyto náhradní cesty se liší pouze v případě. Přejmenujte nebo zakažte konfliktní soubory v souborech Modů.</translation>
+    </message>
+    <message>
+      <source>The file choices have changed. Refresh the conflicts and try again.</source>
+      <translation>Možnosti souboru se změnily. Aktualizujte konflikty a zkuste to znovu.</translation>
+    </message>
+    <message>
       <source>Remove game</source>
       <translation>Odstranit hru</translation>
     </message>
@@ -11644,6 +11707,14 @@ Spustit rychlou aktualizaci na všechny z nich teď?</translation>
     <message>
       <source>Close running executables before creating a profile.</source>
       <translation>Zavřít spustitelné soubory před vytvořením profilu.</translation>
+    </message>
+    <message>
+      <source>Profile creation</source>
+      <translation>Vytvoření profilu</translation>
+    </message>
+    <message>
+      <source>Creating profile '{0}'…</source>
+      <translation>Vytváření profilu '{0}'…</translation>
     </message>
     <message>
       <source>Starting…</source>
@@ -11702,8 +11773,44 @@ Spustit rychlou aktualizaci na všechny z nich teď?</translation>
       <translation>Zavřete spuštěné spustitelné soubory před nasazením.</translation>
     </message>
     <message>
+      <source>Amethyst will close once the tool has finished.</source>
+      <translation>Amethyst se ukončí, jakmile nástroj skončí.</translation>
+    </message>
+    <message>
+      <source>Close the tool and quit? Unsaved changes in the tool are lost. Amethyst closes after it has restored your files.</source>
+      <translation>Zavřít nástroj a ukončit? Neuložené změny v nástroji jsou ztraceny. Amethyst se uzavře poté, co obnoví vaše soubory.</translation>
+    </message>
+    <message>
+      <source>Close tool and quit</source>
+      <translation type="unfinished">Close tool and quit</translation>
+    </message>
+    <message>
+      <source>Wizard still working</source>
+      <translation type="unfinished">Wizard still working</translation>
+    </message>
+    <message>
+      <source>A wizard is still preparing or restoring files. Quitting now can leave the game partly deployed.</source>
+      <translation type="unfinished">A wizard is still preparing or restoring files. Quitting now can leave the game partly deployed.</translation>
+    </message>
+    <message>
+      <source>Quit anyway</source>
+      <translation type="unfinished">Quit anyway</translation>
+    </message>
+    <message>
+      <source>Wait for mod removal to finish before closing Amethyst.</source>
+      <translation type="unfinished">Wait for mod removal to finish before closing Amethyst.</translation>
+    </message>
+    <message>
+      <source>Wait for the profile group refresh to finish before closing Amethyst.</source>
+      <translation type="unfinished">Wait for the profile group refresh to finish before closing Amethyst.</translation>
+    </message>
+    <message>
       <source>Wait for the executable to start or stop before closing Amethyst.</source>
       <translation>Počkejte na spuštění nebo zastavení spustitelného souboru, než ukončíte Amethyst.</translation>
+    </message>
+    <message>
+      <source>Wait for the deploy or restore to finish before closing Amethyst.</source>
+      <translation type="unfinished">Wait for the deploy or restore to finish before closing Amethyst.</translation>
     </message>
     <message>
       <source>Close the running executables before restoring.</source>
@@ -11724,6 +11831,18 @@ Spustit rychlou aktualizaci na všechny z nich teď?</translation>
     <message>
       <source>{0} Restored</source>
       <translation>{0} Obnovený</translation>
+    </message>
+    <message>
+      <source>Deployment blocked: {0}</source>
+      <translation type="unfinished">Deployment blocked: {0}</translation>
+    </message>
+    <message>
+      <source>Deployment blocked</source>
+      <translation type="unfinished">Deployment blocked</translation>
+    </message>
+    <message>
+      <source>Another deploy is waiting - launch cancelled</source>
+      <translation type="unfinished">Another deploy is waiting - launch cancelled</translation>
     </message>
     <message>
       <source>{0} is not configured for this game.</source>
@@ -11808,6 +11927,10 @@ Spustit rychlou aktualizaci na všechny z nich teď?</translation>
     <message>
       <source>No game selected</source>
       <translation>Není vybrána žádná hra</translation>
+    </message>
+    <message>
+      <source>Mod files are still loading; some tools may be missing</source>
+      <translation type="unfinished">Mod files are still loading; some tools may be missing</translation>
     </message>
     <message>
       <source>No wizard tools for this game</source>
@@ -13206,6 +13329,14 @@ Spustit průvodce Downgrade pro opravu hry zpět na verzi FOSE podporu. Váš se
       <translation>Znovu stáhnout archiv…</translation>
     </message>
     <message>
+      <source>Profile group refresh</source>
+      <translation type="unfinished">Profile group refresh</translation>
+    </message>
+    <message>
+      <source>Refreshing profile group…</source>
+      <translation type="unfinished">Refreshing profile group…</translation>
+    </message>
+    <message>
       <source>Rolled back {0}</source>
       <translation>Vrácené zpět {0}</translation>
     </message>
@@ -13338,12 +13469,20 @@ Spustit průvodce Downgrade pro opravu hry zpět na verzi FOSE podporu. Váš se
       <translation>Nic</translation>
     </message>
     <message>
+      <source>Mods with TIGER resources</source>
+      <translation type="unfinished">Mods with TIGER resources</translation>
+    </message>
+    <message>
       <source>Mods with BA2 archives</source>
       <translation>Modifikace s archivy BA2</translation>
     </message>
     <message>
       <source>Mods with PAK archives</source>
       <translation>Modies with PAK archives</translation>
+    </message>
+    <message>
+      <source>Mods with patch files</source>
+      <translation type="unfinished">Mods with patch files</translation>
     </message>
     <message>
       <source>Mods with BSA archives</source>
@@ -13356,6 +13495,18 @@ Spustit průvodce Downgrade pro opravu hry zpět na verzi FOSE podporu. Váš se
     <message>
       <source>{0} enabled of {1} mods</source>
       <translation>{0} povoleno pro mody typu „{1}“</translation>
+    </message>
+    <message>
+      <source>Mod removal</source>
+      <translation type="unfinished">Mod removal</translation>
+    </message>
+    <message>
+      <source>Removing mods…</source>
+      <translation type="unfinished">Removing mods…</translation>
+    </message>
+    <message>
+      <source>Mod removal failed.</source>
+      <translation type="unfinished">Mod removal failed.</translation>
     </message>
     <message>
       <source>Removed {0} stale plugin(s)</source>
@@ -13620,6 +13771,10 @@ Obnovit nyní?</translation>
     <message>
       <source>Open as tab</source>
       <translation>Otevřít jako záložku</translation>
+    </message>
+    <message>
+      <source>The mods folder is missing: {0}. Reconnect its drive or put the folder back, then press Refresh.</source>
+      <translation type="unfinished">The mods folder is missing: {0}. Reconnect its drive or put the folder back, then press Refresh.</translation>
     </message>
     <message>
       <source>Report Bug</source>
@@ -14824,6 +14979,14 @@ Tuto akci nelze vrátit zpět.</translation>
       <translation>Seznam modifikací byl změněn. Vyberte položky znovu.</translation>
     </message>
     <message>
+      <source>Checking the selected mods…</source>
+      <translation type="unfinished">Checking the selected mods…</translation>
+    </message>
+    <message>
+      <source>Could not check the selected mods. See the log for details.</source>
+      <translation type="unfinished">Could not check the selected mods. See the log for details.</translation>
+    </message>
+    <message>
       <source>Link to source…</source>
       <translation>Odkaz na zdroj…</translation>
     </message>
@@ -15456,6 +15619,10 @@ Klepněte na tlačítko Hotovo pro uzavření.</translation>
       <translation>Archivní konflikt - plný</translation>
     </message>
     <message>
+      <source>Different replacements for the same resource within this mod. Click to resolve.</source>
+      <translation type="unfinished">Different replacements for the same resource within this mod. Click to resolve.</translation>
+    </message>
+    <message>
       <source>UUID Conflict</source>
       <translation>Konflikt UUID</translation>
     </message>
@@ -15800,6 +15967,14 @@ Your modlist was restored before downgrading - use Deploy to put it back.</sourc
     <message>
       <source>{0} finished. Click Done to close.</source>
       <translation>{0} skončil. Klepněte na tlačítko Hotovo pro uzavření.</translation>
+    </message>
+    <message>
+      <source>{0} was closed before finishing.
+
+If it reported an unsupported version, it only works with the Steam version of {1} it was built for, usually the latest one. If you did not close it, see the log for details.</source>
+      <translation type="unfinished">{0} was closed before finishing.
+
+If it reported an unsupported version, it only works with the Steam version of {1} it was built for, usually the latest one. If you did not close it, see the log for details.</translation>
     </message>
     <message>
       <source>{0} exited with code {1}. See the log for details.</source>
@@ -17571,6 +17746,10 @@ Denně: {1}</translation>
     <message>
       <source>No notifications</source>
       <translation>Žádné oznámení</translation>
+    </message>
+    <message>
+      <source>Suppress pop-up notifications</source>
+      <translation type="unfinished">Suppress pop-up notifications</translation>
     </message>
     <message>
       <source>Clear all</source>
@@ -22965,6 +23144,14 @@ ametyst.flatpakrepo</translation>
       <translation>Stahování je uloženo do mezipaměti, ale není nainstalováno. Platí pro nxm:// a modl:// odkazy, prohlížeč Nexus, Změna verze, instalace kolekce, stahování a aktualizace/přeinstalování stahování - jejich instalační tlačítka se stanou staženým. Nainstalujte si je z karty Stahování nebo z tlačítka Instalační mód.</translation>
     </message>
     <message>
+      <source>Focus main window when a download is started</source>
+      <translation type="unfinished">Focus main window when a download is started</translation>
+    </message>
+    <message>
+      <source>Bring Amethyst to the front when a download link is clicked in your browser (nxm, modl, ror2mm and gale links). When off, downloads start in the background. The window still comes forward if a link needs your attention, such as choosing a game or dependencies, or opens a collection.</source>
+      <translation type="unfinished">Bring Amethyst to the front when a download link is clicked in your browser (nxm, modl, ror2mm and gale links). When off, downloads start in the background. The window still comes forward if a link needs your attention, such as choosing a game or dependencies, or opens a collection.</translation>
+    </message>
+    <message>
       <source>Run extractions at low CPU priority and, when supported, idle disk priority so they yield to other applications. Extraction speed is unaffected while the system is otherwise idle.</source>
       <translation>Spusťte extrakce s nízkou prioritou procesoru, a pokud je podporován, nečinnou prioritu disku, aby se dostaly do jiných aplikací. Rychlost extrakce není ovlivněna, pokud je systém jinak neaktivní.</translation>
     </message>
@@ -23588,6 +23775,22 @@ ametyst.flatpakrepo</translation>
       <translation>Cesta k souboru</translation>
     </message>
     <message>
+      <source>Conflicting replacements within this mod</source>
+      <translation type="unfinished">Conflicting replacements within this mod</translation>
+    </message>
+    <message>
+      <source>Game resource</source>
+      <translation type="unfinished">Game resource</translation>
+    </message>
+    <message>
+      <source>Select the replacement to keep. Other files for the same resource will be disabled in this profile.</source>
+      <translation type="unfinished">Select the replacement to keep. Other files for the same resource will be disabled in this profile.</translation>
+    </message>
+    <message>
+      <source>Keep selected file</source>
+      <translation type="unfinished">Keep selected file</translation>
+    </message>
+    <message>
       <source>Mod(s) beaten</source>
       <translation>Porazil(i) mod(y)</translation>
     </message>
@@ -23610,6 +23813,14 @@ ametyst.flatpakrepo</translation>
     <message>
       <source>Could not compute conflicts - see the log.</source>
       <translation>Nelze spočítat konflikty - viz záznam.</translation>
+    </message>
+    <message>
+      <source>{0} ({1})</source>
+      <translation type="unfinished">{0} ({1})</translation>
+    </message>
+    <message>
+      <source>Updating conflict choices…</source>
+      <translation type="unfinished">Updating conflict choices…</translation>
     </message>
     <message>
       <source>{0}  ({1})</source>
@@ -26572,6 +26783,10 @@ Nejnovější verze:  {1}</translation>
       <translation>Později</translation>
     </message>
     <message>
+      <source>Quit</source>
+      <translation type="unfinished">Quit</translation>
+    </message>
+    <message>
       <source>Retained: existing, shared, or uncertain origin</source>
       <translation>Zachováno: existující, sdílený nebo nejistý původ</translation>
     </message>
@@ -29318,6 +29533,17 @@ Publikace dělá tuto revizi jeden uživatel nainstalovat. Nelze ho nepublikovat
     </message>
   </context>
   <context>
+    <name>self._list</name>
+    <message>
+      <source>Stop {0}</source>
+      <translation type="unfinished">Stop {0}</translation>
+    </message>
+    <message>
+      <source>Play {0}</source>
+      <translation type="unfinished">Play {0}</translation>
+    </message>
+  </context>
+  <context>
     <name>self._window</name>
     <message>
       <source>An archive operation is already running.</source>
@@ -29461,6 +29687,14 @@ Publikace dělá tuto revizi jeden uživatel nainstalovat. Nelze ho nepublikovat
     <message>
       <source>None</source>
       <translation>Nic</translation>
+    </message>
+    <message>
+      <source>Mods with TIGER resources</source>
+      <translation type="unfinished">Mods with TIGER resources</translation>
+    </message>
+    <message>
+      <source>Mods with patch files</source>
+      <translation type="unfinished">Mods with patch files</translation>
     </message>
     <message>
       <source>Mods with {0} archives</source>
