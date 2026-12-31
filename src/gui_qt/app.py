@@ -12964,10 +12964,11 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._notify(self.tr("Select a configured game with Thunderstore or Hexium support first."), "warning")
             return
         origin = self._gs.game_name
+        from gui_qt.runtime.safe_emit import safe_emit
         from Utils.ui.portal import pick_file
         pick_file(
             "Import r2modman/Gale profile",
-            lambda path: self._r2_file_picked.emit((origin, path)),
+            lambda path: safe_emit(self._r2_file_picked, (origin, path)),
             filters=[("r2modman/Gale profile (*.r2z *.r2x *.txt)",
                       ["*.r2z", "*.r2x", "*.txt"])])
 
@@ -13014,10 +13015,11 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # on a WORKER thread - QTimer.singleShot(0, …) from there never fires (no
         # event loop on that thread), so marshal to the GUI thread with a Signal
         # (auto-queued to the receiver's thread).
+        from gui_qt.runtime.safe_emit import safe_emit
         from Utils.ui.portal import pick_file
         pick_file(
             "Import profile",
-            lambda p: self._import_file_picked.emit(p),
+            lambda p: safe_emit(self._import_file_picked, p),
             filters=[("Amethyst Manifest (*.amethyst *.zip *.json)",
                       ["*.amethyst", "*.zip", "*.json"]),
                      ("All files", ["*"])])
@@ -13690,9 +13692,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
             return
         # Picker callback fires on the portal WORKER thread → marshal via Signal.
         from Utils.executables.launch import EXE_PICKER_FILTERS
+        from gui_qt.runtime.safe_emit import safe_emit
         from Utils.ui.portal import pick_file
         pick_file("Select executable",
-                  lambda p: self._custom_exe_picked.emit(p),
+                  lambda p: safe_emit(self._custom_exe_picked, p),
                   filters=EXE_PICKER_FILTERS)
 
     def _on_custom_exe_picked(self, path):
@@ -15696,6 +15699,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # The picker callback fires on the portal WORKER thread; QTimer.singleShot
         # from there never fires (no event loop on that thread), so marshal to the
         # GUI thread with a Signal (auto-queued to the receiver's thread).
+        from gui_qt.runtime.safe_emit import safe_emit
         from Utils.ui.portal import pick_files
         from Utils.ui.config import load_install_mod_directory
         from Utils.environment.xdg import xdg_download_dir
@@ -15704,7 +15708,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             downloads = xdg_download_dir()
             initial_dir = str(downloads if os.path.isdir(downloads) else Path.home())
         pick_files("Select mod archive(s)",
-                   lambda ps: self._install_files_picked.emit(ps),
+                   lambda ps: safe_emit(self._install_files_picked, ps),
                    initial_dir=initial_dir)
 
     def _on_install_files_picked(self, paths):
@@ -25587,7 +25591,9 @@ def run(startup_timing=None) -> int:
     phase_started = _startup_time.perf_counter()
     reporting_breadcrumb("application", "create_qt_application")
     app = QApplication(sys.argv)
-    from gui_qt.runtime.safe_emit import stop_signal_delivery
+    from gui_qt.runtime.safe_emit import (
+        start_signal_delivery, stop_signal_delivery)
+    start_signal_delivery()
     app.aboutToQuit.connect(stop_signal_delivery)
     if startup_timing is not None:
         startup_timing.record(

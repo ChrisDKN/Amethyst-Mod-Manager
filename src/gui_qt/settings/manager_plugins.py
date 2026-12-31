@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from functools import partial
+
 from Utils.games.instances import instance_id as game_instance_id
 
 from PySide6.QtCore import Qt, Signal, QTimer
@@ -8,6 +10,7 @@ from PySide6.QtWidgets import (QCheckBox, QFormLayout, QHBoxLayout, QLabel,
 
 from amethyst_plugins.i18n import translate
 from gui_qt.dialogs.base import OverlayBase
+from gui_qt.runtime.safe_emit import safe_emit
 from .plugin_fields import SettingField
 
 
@@ -126,7 +129,8 @@ class ManagerPluginOverlay(OverlayBase):
             self._log(self.tr("Could not save plugin settings: {0}").format(exc))
             return
         self.session = Session(self.plugin, self.game, self.profile, settings,
-                               log=self._message.emit, preview=self._preview.emit,
+                               log=partial(safe_emit, self._message),
+                               preview=partial(safe_emit, self._preview),
                                action_id=self.action_id, menu_context=self.menu_context,
                                inventory_reader=self._host._plugin_ui.events.inventory,
                                selection_reader=self._host._plugin_ui.selections.selection,
@@ -135,7 +139,7 @@ class ManagerPluginOverlay(OverlayBase):
                                notification_dismiss=lambda key: self._host._plugin_ui.notifications.dismiss(
                                    self.plugin, game_instance_id(self.game), self.profile, key))
         self.session.workflow = self.workflow
-        self.session.progress = self._job_progress.emit
+        self.session.progress = partial(safe_emit, self._job_progress)
         self.running = True
         self.output.clear()
         self.details.hide()
