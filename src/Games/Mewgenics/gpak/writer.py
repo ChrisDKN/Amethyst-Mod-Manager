@@ -14,6 +14,8 @@ import zlib
 from pathlib import Path
 from typing import Iterator
 
+from Utils.atomic_write import atomic_writer
+
 
 def _iter_files(source_dir: Path) -> Iterator[tuple[Path, str]]:
     """Yield (absolute path, archive name with forward slashes) for each file under source_dir."""
@@ -58,7 +60,8 @@ def pack_gpak(
     if progress_fn:
         progress_fn(0, total)
 
-    with output.open("wb") as out:
+    # The archive is often the only copy, so never leave it half-written.
+    with atomic_writer(output, "wb", encoding=None) as out:
         # Directory: file count
         out.write(struct.pack("<I", len(files)))
 
