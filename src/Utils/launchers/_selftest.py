@@ -86,11 +86,22 @@ def test_own_manifest_still_found():
         assert _launchers(common, _DARKTIDE) == ("steam",)
 
 
+def test_folder_shared_with_another_app_is_still_the_game():
+    with tempfile.TemporaryDirectory() as tmp:
+        steamapps = Path(tmp) / "steamapps"
+        common = steamapps / "common"
+        _touch(common / "Darktide" / "launcher" / "Launcher.exe")
+        _acf(steamapps, "1361210", "Darktide")
+        _acf(steamapps, "999999", "Darktide")
+        assert _launchers(common, _DARKTIDE) == ("steam",)
+
+
 def main() -> None:
     for check in (
         test_other_steam_app_with_generic_launcher_is_not_the_game,
         test_unmanifested_folder_still_found_by_exe_scan,
         test_own_manifest_still_found,
+        test_folder_shared_with_another_app_is_still_the_game,
     ):
         check()
         print(f"ok    {check.__name__}")
