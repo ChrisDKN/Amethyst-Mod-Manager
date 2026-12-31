@@ -329,5 +329,31 @@ class InstallSchedulerTests(unittest.TestCase):
         self.assertLess(len(seen), 10)
 
 
+class CollectionLoadOrderTests(unittest.TestCase):
+    MODS = [{"name": name, "source": {"fileId": fid, "logicalFilename": name}}
+            for fid, name in ((1, "First"), (2, "Second"), (3, "Third"))]
+    RULES = [{"type": "after", "source": {"logicalFileName": "First"},
+              "reference": {"logicalFileName": "Third"}}]
+
+    def test_plain_name_load_order_uses_the_mod_rules(self) -> None:
+        from Utils.collections.install_manifest import CollectionManifestIndex
+
+        schema = {"mods": self.MODS, "modRules": self.RULES}
+        expected = CollectionManifestIndex(schema).priorities
+        self.assertLess(expected[1], expected[3])
+        for load_order in (["First", "Third"], [None, 7], "First", None):
+            with self.subTest(load_order=load_order):
+                index = CollectionManifestIndex({**schema, "loadOrder": load_order})
+                self.assertEqual(index.priorities, expected)
+
+    def test_file_id_load_order_is_kept(self) -> None:
+        from Utils.collections.reset import _resolve_collection_priorities
+
+        order = [{"fileId": 2}, "stray", {"fileId": 1}, {"fileId": 3}]
+        self.assertEqual(
+            _resolve_collection_priorities({"mods": self.MODS, "loadOrder": order}),
+            {3: 0, 1: 1, 2: 2})
+
+
 if __name__ == "__main__":
     unittest.main()
