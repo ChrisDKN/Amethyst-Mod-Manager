@@ -3781,6 +3781,18 @@ De instellingen van het standaardprofiel blijven ongewijzigd.</translation>
       <translation>Vereiste spelbestanden of mappen ontbreken: {0}</translation>
     </message>
     <message>
+      <source>Flatpak only gave a temporary alias for this folder, which Proton can't open. Type the real folder path instead.</source>
+      <translation>Flatpak gaf alleen een tijdelijke alias voor deze map, die Proton niet kan openen. Typ in plaats daarvan het pad van de echte map.</translation>
+    </message>
+    <message>
+      <source>Flatpak can't access this folder yet. Save to grant access.</source>
+      <translation>Flatpak heeft nog geen toegang tot deze map. Opslaan om toegang te verlenen.</translation>
+    </message>
+    <message>
+      <source>This folder is not a Proton prefix. Select the game's pfx folder, or leave this empty.</source>
+      <translation>Deze map is geen Proton prefix. Selecteer de pfx map van het spel of laat deze leeg.</translation>
+    </message>
+    <message>
       <source>Game executable not found on any drive.</source>
       <translation>Spel uitvoerbaar niet gevonden op een schijf.</translation>
     </message>
@@ -3909,6 +3921,18 @@ Flatpak past nieuwe filesystem toegang toe bij de volgende lancering. Herstart n
       <translation>Hardlinks kunnen niet worden gebruikt: de map ‘staging’ en {0} staan op verschillende schijven of bestandssystemen. Gebruik in plaats daarvan een symlink.</translation>
     </message>
     <message>
+      <source>Preparing game tools…</source>
+      <translation type="unfinished">Preparing game tools…</translation>
+    </message>
+    <message>
+      <source>{0} ({1}%)</source>
+      <translation>{0} ({1}%)</translation>
+    </message>
+    <message>
+      <source>Game tool setup failed</source>
+      <translation>Spelgereedschap instellen mislukt</translation>
+    </message>
+    <message>
       <source>Checking existing staging files…</source>
       <translation>Bestaande staging-bestanden worden gecontroleerd…</translation>
     </message>
@@ -3987,6 +4011,10 @@ This cannot be undone.</source>
 Het selectievakje verwijdert ook gefaseerde mods, profielen (inclusief profielopslaan), overschrijf bestanden en geïnstalleerde tools. Gedownloade archieven en implementatie herstel back-ups worden bewaard.
 
 Dit kan niet ongedaan worden gemaakt.</translation>
+    </message>
+    <message>
+      <source>Amethyst could not find the locations below from the previous deployment, so files there cannot be restored. If the drive is disconnected, reconnect it before removing.</source>
+      <translation>Amethyst kon de locaties hieronder van de vorige implementatie, dus bestanden kunnen niet worden hersteld. Als de verbinding met het station wordt verbroken, maak opnieuw verbinding voordat u het verwijdert.</translation>
     </message>
     <message>
       <source>Also delete mods and instance data</source>
@@ -7955,6 +7983,29 @@ Klik Klaar om de uitgepakte bestanden op te ruimen en te sluiten.</translation>
     </message>
   </context>
   <context>
+    <name>FileSelectionOverlay</name>
+    <message>
+      <source>Select all</source>
+      <translation>Alles selecteren</translation>
+    </message>
+    <message>
+      <source>Select none</source>
+      <translation>Niets selecteren</translation>
+    </message>
+    <message>
+      <source>Cancel</source>
+      <translation>annuleren</translation>
+    </message>
+    <message>
+      <source>Install</source>
+      <translation>Installeren</translation>
+    </message>
+    <message>
+      <source>{0} of {1} selected</source>
+      <translation>{0} van {1} geselecteerd</translation>
+    </message>
+  </context>
+  <context>
     <name>FilterMenuButton</name>
     <message>
       <source>Filters</source>
@@ -11607,6 +11658,18 @@ Snelle update uitvoeren op alle van hen nu?</translation>
       <translation>Het spel, profiel of Nexus login is veranderd. Probeer het opnieuw te installeren.</translation>
     </message>
     <message>
+      <source>Conflict data is still building. Try again when it is ready.</source>
+      <translation>Conflictgegevens worden nog steeds gebouwd. Probeer het opnieuw wanneer het klaar is.</translation>
+    </message>
+    <message>
+      <source>These replacement paths differ only in case. Rename or disable the conflicting files in Mod Files.</source>
+      <translation>Deze vervangende paden verschillen alleen in het geval. Hernoem of schakel de conflicterende bestanden in Mod Bestanden uit.</translation>
+    </message>
+    <message>
+      <source>The file choices have changed. Refresh the conflicts and try again.</source>
+      <translation>De bestandskeuzes zijn veranderd. Vernieuw de conflicten en probeer het opnieuw.</translation>
+    </message>
+    <message>
       <source>Remove game</source>
       <translation>Verwijder spel</translation>
     </message>
@@ -11645,6 +11708,14 @@ Snelle update uitvoeren op alle van hen nu?</translation>
     <message>
       <source>Close running executables before creating a profile.</source>
       <translation>Sluit de uitvoerbare bestanden voordat u een profiel aanmaakt.</translation>
+    </message>
+    <message>
+      <source>Profile creation</source>
+      <translation>Profiel aanmaken</translation>
+    </message>
+    <message>
+      <source>Creating profile '{0}'…</source>
+      <translation>Aanmaken profiel '{0}'…</translation>
     </message>
     <message>
       <source>Starting…</source>
@@ -11703,8 +11774,44 @@ Snelle update uitvoeren op alle van hen nu?</translation>
       <translation>Sluit de lopende uitvoerbare bestanden voor de implementatie.</translation>
     </message>
     <message>
+      <source>Amethyst will close once the tool has finished.</source>
+      <translation>Amethist zal sluiten zodra het gereedschap klaar is.</translation>
+    </message>
+    <message>
+      <source>Close the tool and quit? Unsaved changes in the tool are lost. Amethyst closes after it has restored your files.</source>
+      <translation>Sluit de tool en sluit af? Niet-opgeslagen wijzigingen in de tool gaan verloren. Methyst sluit nadat het uw bestanden heeft hersteld.</translation>
+    </message>
+    <message>
+      <source>Close tool and quit</source>
+      <translation>Sluit gereedschap en sluit af</translation>
+    </message>
+    <message>
+      <source>Wizard still working</source>
+      <translation>Wizard werkt nog steeds</translation>
+    </message>
+    <message>
+      <source>A wizard is still preparing or restoring files. Quitting now can leave the game partly deployed.</source>
+      <translation>Een wizard is nog bezig met het voorbereiden of herstellen van bestanden. Als u nu afsluit kan het spel gedeeltelijk geïmplementeerd worden.</translation>
+    </message>
+    <message>
+      <source>Quit anyway</source>
+      <translation>Toch afsluiten</translation>
+    </message>
+    <message>
+      <source>Wait for mod removal to finish before closing Amethyst.</source>
+      <translation>Wacht tot de mod verwijdering klaar is voordat Amethyst wordt gesloten.</translation>
+    </message>
+    <message>
+      <source>Wait for the profile group refresh to finish before closing Amethyst.</source>
+      <translation>Wacht tot de profielgroep vernieuwd is voordat u Amethyst sluit.</translation>
+    </message>
+    <message>
       <source>Wait for the executable to start or stop before closing Amethyst.</source>
       <translation>Wacht tot het uitvoerbaar bestand start of stopt voordat u Amethyst sluit.</translation>
+    </message>
+    <message>
+      <source>Wait for the deploy or restore to finish before closing Amethyst.</source>
+      <translation>Wacht tot de implementatie voltooid is of herstel om Amethyst te sluiten.</translation>
     </message>
     <message>
       <source>Close the running executables before restoring.</source>
@@ -11725,6 +11832,18 @@ Snelle update uitvoeren op alle van hen nu?</translation>
     <message>
       <source>{0} Restored</source>
       <translation>{0} Gerestaureerd</translation>
+    </message>
+    <message>
+      <source>Deployment blocked: {0}</source>
+      <translation>Implementatie geblokkeerd: {0}</translation>
+    </message>
+    <message>
+      <source>Deployment blocked</source>
+      <translation>Implementatie geblokkeerd</translation>
+    </message>
+    <message>
+      <source>Another deploy is waiting - launch cancelled</source>
+      <translation>Een andere implementatie wacht op - lancering geannuleerd</translation>
     </message>
     <message>
       <source>{0} is not configured for this game.</source>
@@ -11809,6 +11928,10 @@ Snelle update uitvoeren op alle van hen nu?</translation>
     <message>
       <source>No game selected</source>
       <translation>Er is geen spel geselecteerd</translation>
+    </message>
+    <message>
+      <source>Mod files are still loading; some tools may be missing</source>
+      <translation>Modbestanden worden nog steeds geladen; sommige gereedschappen ontbreken mogelijk</translation>
     </message>
     <message>
       <source>No wizard tools for this game</source>
@@ -13207,6 +13330,14 @@ Voer de Downgrade wizard om het spel terug te patchen naar een versie die FOSE o
       <translation type="unfinished">Redownloading archive…</translation>
     </message>
     <message>
+      <source>Profile group refresh</source>
+      <translation>Profiel groep vernieuwen</translation>
+    </message>
+    <message>
+      <source>Refreshing profile group…</source>
+      <translation type="unfinished">Refreshing profile group…</translation>
+    </message>
+    <message>
       <source>Rolled back {0}</source>
       <translation>Teruggezet {0}</translation>
     </message>
@@ -13339,12 +13470,20 @@ Voer de Downgrade wizard om het spel terug te patchen naar een versie die FOSE o
       <translation>geen</translation>
     </message>
     <message>
+      <source>Mods with TIGER resources</source>
+      <translation>Mods met TIGER resources</translation>
+    </message>
+    <message>
       <source>Mods with BA2 archives</source>
       <translation>Mods met BA2-archieven</translation>
     </message>
     <message>
       <source>Mods with PAK archives</source>
       <translation>Mods met PAK archieven</translation>
+    </message>
+    <message>
+      <source>Mods with patch files</source>
+      <translation>Mods met patch bestanden</translation>
     </message>
     <message>
       <source>Mods with BSA archives</source>
@@ -13357,6 +13496,18 @@ Voer de Downgrade wizard om het spel terug te patchen naar een versie die FOSE o
     <message>
       <source>{0} enabled of {1} mods</source>
       <translation>{0} {1}-mods ingeschakeld</translation>
+    </message>
+    <message>
+      <source>Mod removal</source>
+      <translation>Mod verwijdering</translation>
+    </message>
+    <message>
+      <source>Removing mods…</source>
+      <translation type="unfinished">Removing mods…</translation>
+    </message>
+    <message>
+      <source>Mod removal failed.</source>
+      <translation>Mod verwijderen mislukt.</translation>
     </message>
     <message>
       <source>Removed {0} stale plugin(s)</source>
@@ -13621,6 +13772,10 @@ Nu herstellen?</translation>
     <message>
       <source>Open as tab</source>
       <translation>Als tabblad openen</translation>
+    </message>
+    <message>
+      <source>The mods folder is missing: {0}. Reconnect its drive or put the folder back, then press Refresh.</source>
+      <translation>De mods map ontbreekt: {0}. Maak de schijf opnieuw verbinding of zet de map terug en druk daarna op Verversen.</translation>
     </message>
     <message>
       <source>Report Bug</source>
@@ -14825,6 +14980,14 @@ Dit kan niet ongedaan worden gemaakt.</translation>
       <translation>De mod lijst is veranderd. Selecteer de items opnieuw.</translation>
     </message>
     <message>
+      <source>Checking the selected mods…</source>
+      <translation>Controleren van de geselecteerde mods…</translation>
+    </message>
+    <message>
+      <source>Could not check the selected mods. See the log for details.</source>
+      <translation>Kon de geselecteerde mods niet controleren. Zie het logboek voor details.</translation>
+    </message>
+    <message>
       <source>Link to source…</source>
       <translation>Link naar bron…</translation>
     </message>
@@ -15457,6 +15620,10 @@ Klik op Gereed om te sluiten.</translation>
       <translation>Archiefconflict - volledig</translation>
     </message>
     <message>
+      <source>Different replacements for the same resource within this mod. Click to resolve.</source>
+      <translation>Verschillende vervangingen voor dezelfde bron binnen deze modus. Klik om op te lossen.</translation>
+    </message>
+    <message>
       <source>UUID Conflict</source>
       <translation>UUID-conflict</translation>
     </message>
@@ -15801,6 +15968,14 @@ Your modlist was restored before downgrading - use Deploy to put it back.</sourc
     <message>
       <source>{0} finished. Click Done to close.</source>
       <translation>{0} klaar. Klik op Gereed om te sluiten.</translation>
+    </message>
+    <message>
+      <source>{0} was closed before finishing.
+
+If it reported an unsupported version, it only works with the Steam version of {1} it was built for, usually the latest one. If you did not close it, see the log for details.</source>
+      <translation>{0} werd gesloten voordat het klaar was.
+
+Als het een niet-ondersteunde versie heeft gerapporteerd het werkt alleen met de Steam versie van {1} waarvoor het gebouwd is, meestal de nieuwste versie. Als je het niet hebt gesloten, bekijk dan het logboek voor details.</translation>
     </message>
     <message>
       <source>{0} exited with code {1}. See the log for details.</source>
@@ -17572,6 +17747,10 @@ Per dag: {1}</translation>
     <message>
       <source>No notifications</source>
       <translation>Geen meldingen</translation>
+    </message>
+    <message>
+      <source>Suppress pop-up notifications</source>
+      <translation>Onderdruk pop-up meldingen</translation>
     </message>
     <message>
       <source>Clear all</source>
@@ -22966,6 +23145,14 @@ flatpak remote-add --user amethist https://chrisdkn.github.io/Amethyst-Mod-Manag
       <translation>Downloads worden opgeslagen in de cache maar niet geïnstalleerd. Van toepassing op nxm:// en modl:// links, de Nexus browser, Verandering versie, collectie installaties, vereiste downloads en opnieuw installeren - hun installatie knoppen worden download. Installeer ze zelf vanuit het tabblad Downloads of de knop Installeren.</translation>
     </message>
     <message>
+      <source>Focus main window when a download is started</source>
+      <translation>Focus hoofdvenster wanneer een download wordt gestart</translation>
+    </message>
+    <message>
+      <source>Bring Amethyst to the front when a download link is clicked in your browser (nxm, modl, ror2mm and gale links). When off, downloads start in the background. The window still comes forward if a link needs your attention, such as choosing a game or dependencies, or opens a collection.</source>
+      <translation>Breng Amethyst naar de voorgrond als er op een downloadlink in uw browser wordt geklikt (nxm, modl, ror2mm en gale links). Download, als uit, start op de achtergrond. Het venster verschijnt nog steeds als een link je aandacht nodig heeft, zoals het kiezen van een spel of afhankelijkheden, of een collectie openen.</translation>
+    </message>
+    <message>
       <source>Run extractions at low CPU priority and, when supported, idle disk priority so they yield to other applications. Extraction speed is unaffected while the system is otherwise idle.</source>
       <translation>Voer extracties uit met lage CPU-prioriteit en, wanneer ondersteund, inactieve schijfprioriteit zodat ze aan andere applicaties voldoen. Extractiesnelheid wordt niet beïnvloed terwijl het systeem anders inactief is.</translation>
     </message>
@@ -23589,6 +23776,22 @@ flatpak remote-add --user amethist https://chrisdkn.github.io/Amethyst-Mod-Manag
       <translation>Bestandspad</translation>
     </message>
     <message>
+      <source>Conflicting replacements within this mod</source>
+      <translation>Conflicterende vervangingen binnen deze mod</translation>
+    </message>
+    <message>
+      <source>Game resource</source>
+      <translation>Spel bron</translation>
+    </message>
+    <message>
+      <source>Select the replacement to keep. Other files for the same resource will be disabled in this profile.</source>
+      <translation>Selecteer de vervanging om te behouden. Andere bestanden voor dezelfde bron zullen uitgeschakeld worden in dit profiel.</translation>
+    </message>
+    <message>
+      <source>Keep selected file</source>
+      <translation>Geselecteerde bestand behouden</translation>
+    </message>
+    <message>
       <source>Mod(s) beaten</source>
       <translation>Verslagen mod(s)</translation>
     </message>
@@ -23611,6 +23814,14 @@ flatpak remote-add --user amethist https://chrisdkn.github.io/Amethyst-Mod-Manag
     <message>
       <source>Could not compute conflicts - see the log.</source>
       <translation>Kon conflicten niet berekenen - zie het logboek.</translation>
+    </message>
+    <message>
+      <source>{0} ({1})</source>
+      <translation>{0} ({1})</translation>
+    </message>
+    <message>
+      <source>Updating conflict choices…</source>
+      <translation type="unfinished">Updating conflict choices…</translation>
     </message>
     <message>
       <source>{0}  ({1})</source>
@@ -26573,6 +26784,10 @@ Nieuwste versie:  {1}</translation>
       <translation>Later</translation>
     </message>
     <message>
+      <source>Quit</source>
+      <translation>Afsluiten</translation>
+    </message>
+    <message>
       <source>Retained: existing, shared, or uncertain origin</source>
       <translation>Retourneerd: bestaande, gedeelde of onzekere oorsprong</translation>
     </message>
@@ -29319,6 +29534,17 @@ Publishing maakt deze revisie de ene gebruikers installeren. Het kan niet on-gep
     </message>
   </context>
   <context>
+    <name>self._list</name>
+    <message>
+      <source>Stop {0}</source>
+      <translation>Stop {0}</translation>
+    </message>
+    <message>
+      <source>Play {0}</source>
+      <translation>Speel {0}</translation>
+    </message>
+  </context>
+  <context>
     <name>self._window</name>
     <message>
       <source>An archive operation is already running.</source>
@@ -29462,6 +29688,14 @@ Publishing maakt deze revisie de ene gebruikers installeren. Het kan niet on-gep
     <message>
       <source>None</source>
       <translation>geen</translation>
+    </message>
+    <message>
+      <source>Mods with TIGER resources</source>
+      <translation>Mods met TIGER resources</translation>
+    </message>
+    <message>
+      <source>Mods with patch files</source>
+      <translation>Mods met patch bestanden</translation>
     </message>
     <message>
       <source>Mods with {0} archives</source>

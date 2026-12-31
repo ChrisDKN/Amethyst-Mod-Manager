@@ -3781,6 +3781,18 @@ The default profile's settings are not affected.</source>
       <translation>必要なゲームファイルまたはフォルダがありません: {0}</translation>
     </message>
     <message>
+      <source>Flatpak only gave a temporary alias for this folder, which Proton can't open. Type the real folder path instead.</source>
+      <translation>Flatpakはこのフォルダの一時的なエイリアスを与えました。Protonが開くことができません。代わりに実際のフォルダパスを入力してください。</translation>
+    </message>
+    <message>
+      <source>Flatpak can't access this folder yet. Save to grant access.</source>
+      <translation>Flatpakはまだこのフォルダにアクセスできません。保存してアクセスを許可してください。</translation>
+    </message>
+    <message>
+      <source>This folder is not a Proton prefix. Select the game's pfx folder, or leave this empty.</source>
+      <translation>このフォルダはProtonのプレフィックスではありません。ゲームのpfxフォルダを選択するか、空のままにしてください。</translation>
+    </message>
+    <message>
       <source>Game executable not found on any drive.</source>
       <translation>どのドライブにもゲームの実行ファイルが見つかりません。</translation>
     </message>
@@ -3909,6 +3921,18 @@ Flatpakは次の起動時に新しいファイルシステムアクセスを適�
       <translation>ハードリンクは使用できません：staging フォルダと {0} は異なるドライブまたはファイルシステム上にあります。代わりにシンボリックリンクを使用してください。</translation>
     </message>
     <message>
+      <source>Preparing game tools…</source>
+      <translation type="unfinished">Preparing game tools…</translation>
+    </message>
+    <message>
+      <source>{0} ({1}%)</source>
+      <translation>{0} ({1}%)</translation>
+    </message>
+    <message>
+      <source>Game tool setup failed</source>
+      <translation>ゲームツールのセットアップに失敗しました</translation>
+    </message>
+    <message>
       <source>Checking existing staging files…</source>
       <translation>既存のステージングファイルを確認中…</translation>
     </message>
@@ -3987,6 +4011,10 @@ This cannot be undone.</source>
 The checkbox also deletes staged mods, profiles (including profile saves), overwrite files, and installed tools. Downloaded archives and deployment recovery backups are kept.
 
 This cannot be undone.</translation>
+    </message>
+    <message>
+      <source>Amethyst could not find the locations below from the previous deployment, so files there cannot be restored. If the drive is disconnected, reconnect it before removing.</source>
+      <translation>アメジストは以前の展開から以下の場所を見つけることができなかったため、ファイルを復元することはできません。 ドライブが切断されている場合は、削除する前に再接続してください。</translation>
     </message>
     <message>
       <source>Also delete mods and instance data</source>
@@ -7955,6 +7983,29 @@ Doneをクリックして抽出されたファイルをクリーンアップし�
     </message>
   </context>
   <context>
+    <name>FileSelectionOverlay</name>
+    <message>
+      <source>Select all</source>
+      <translation>すべて選択</translation>
+    </message>
+    <message>
+      <source>Select none</source>
+      <translation>選択なし</translation>
+    </message>
+    <message>
+      <source>Cancel</source>
+      <translation>キャンセル</translation>
+    </message>
+    <message>
+      <source>Install</source>
+      <translation>インストール</translation>
+    </message>
+    <message>
+      <source>{0} of {1} selected</source>
+      <translation type="unfinished">{0} of {1} selected</translation>
+    </message>
+  </context>
+  <context>
     <name>FilterMenuButton</name>
     <message>
       <source>Filters</source>
@@ -11607,6 +11658,18 @@ Run Quick Update on all of them now?</source>
       <translation>ゲーム、プロファイル、または Nexus ログインが変更されました。再インストールをやり直してください。</translation>
     </message>
     <message>
+      <source>Conflict data is still building. Try again when it is ready.</source>
+      <translation>競合データはまだ構築中です。準備ができたらもう一度お試しください。</translation>
+    </message>
+    <message>
+      <source>These replacement paths differ only in case. Rename or disable the conflicting files in Mod Files.</source>
+      <translation>これらの置き換えパスは、場合によってのみ異なります。Mod ファイルで競合するファイルの名前を変更または無効にします。</translation>
+    </message>
+    <message>
+      <source>The file choices have changed. Refresh the conflicts and try again.</source>
+      <translation>ファイルの選択が変更されました。競合を更新して再度お試し下さい。</translation>
+    </message>
+    <message>
       <source>Remove game</source>
       <translation>ゲームを削除</translation>
     </message>
@@ -11645,6 +11708,14 @@ Run Quick Update on all of them now?</source>
     <message>
       <source>Close running executables before creating a profile.</source>
       <translation>プロファイルを作成する前に実行中の実行ファイルを閉じます。</translation>
+    </message>
+    <message>
+      <source>Profile creation</source>
+      <translation>プロファイルの作成</translation>
+    </message>
+    <message>
+      <source>Creating profile '{0}'…</source>
+      <translation>プロファイル '{0}'… を作成しています</translation>
     </message>
     <message>
       <source>Starting…</source>
@@ -11703,8 +11774,44 @@ Run Quick Update on all of them now?</source>
       <translation>デプロイする前に実行中の実行ファイルを閉じます。</translation>
     </message>
     <message>
+      <source>Amethyst will close once the tool has finished.</source>
+      <translation>ツールが終了すると、アメジストは閉じます。</translation>
+    </message>
+    <message>
+      <source>Close the tool and quit? Unsaved changes in the tool are lost. Amethyst closes after it has restored your files.</source>
+      <translation>ツールを閉じて終了しますか？ツールの保存されていない変更は失われます。ファイルが復元されるとアメジストは閉じます。</translation>
+    </message>
+    <message>
+      <source>Close tool and quit</source>
+      <translation>ツールを閉じて終了</translation>
+    </message>
+    <message>
+      <source>Wizard still working</source>
+      <translation>ウィザードはまだ動作しています</translation>
+    </message>
+    <message>
+      <source>A wizard is still preparing or restoring files. Quitting now can leave the game partly deployed.</source>
+      <translation>ウィザードはまだファイルを準備または復元しています。今すぐ終了すると、ゲームは一部展開されたままになります。</translation>
+    </message>
+    <message>
+      <source>Quit anyway</source>
+      <translation>とにかく終了</translation>
+    </message>
+    <message>
+      <source>Wait for mod removal to finish before closing Amethyst.</source>
+      <translation>アメジストを閉じる前にModの削除が完了するのを待ちます。</translation>
+    </message>
+    <message>
+      <source>Wait for the profile group refresh to finish before closing Amethyst.</source>
+      <translation>アメジストを閉じる前にプロファイルグループの更新が完了するのを待ちます。</translation>
+    </message>
+    <message>
       <source>Wait for the executable to start or stop before closing Amethyst.</source>
       <translation>アメジストを閉じる前に実行可能ファイルが開始または停止するのを待ちます。</translation>
+    </message>
+    <message>
+      <source>Wait for the deploy or restore to finish before closing Amethyst.</source>
+      <translation>アメジストを閉じる前に、デプロイまたは終了するために復元を待ちます。</translation>
     </message>
     <message>
       <source>Close the running executables before restoring.</source>
@@ -11725,6 +11832,18 @@ Run Quick Update on all of them now?</source>
     <message>
       <source>{0} Restored</source>
       <translation>{0} 復元済み</translation>
+    </message>
+    <message>
+      <source>Deployment blocked: {0}</source>
+      <translation>デプロイがブロックされました: {0}</translation>
+    </message>
+    <message>
+      <source>Deployment blocked</source>
+      <translation>デプロイがブロックされました</translation>
+    </message>
+    <message>
+      <source>Another deploy is waiting - launch cancelled</source>
+      <translation>別のデプロイが待機中 - 起動がキャンセルされました</translation>
     </message>
     <message>
       <source>{0} is not configured for this game.</source>
@@ -11809,6 +11928,10 @@ Run Quick Update on all of them now?</source>
     <message>
       <source>No game selected</source>
       <translation>ゲームが選択されていません</translation>
+    </message>
+    <message>
+      <source>Mod files are still loading; some tools may be missing</source>
+      <translation>Modファイルを読み込んでいます。いくつかのツールが不足している可能性があります</translation>
     </message>
     <message>
       <source>No wizard tools for this game</source>
@@ -13207,6 +13330,14 @@ Run the Downgrade wizard to patch the game back to a version FOSE supports. Your
       <translation type="unfinished">Redownloading archive…</translation>
     </message>
     <message>
+      <source>Profile group refresh</source>
+      <translation>プロファイルグループの更新</translation>
+    </message>
+    <message>
+      <source>Refreshing profile group…</source>
+      <translation type="unfinished">Refreshing profile group…</translation>
+    </message>
+    <message>
       <source>Rolled back {0}</source>
       <translation>{0} を元に戻す</translation>
     </message>
@@ -13339,12 +13470,20 @@ Run the Downgrade wizard to patch the game back to a version FOSE supports. Your
       <translation>なし</translation>
     </message>
     <message>
+      <source>Mods with TIGER resources</source>
+      <translation>TIGERリソース付きMods</translation>
+    </message>
+    <message>
       <source>Mods with BA2 archives</source>
       <translation>BA2アーカイブを含むMOD</translation>
     </message>
     <message>
       <source>Mods with PAK archives</source>
       <translation>PAK アーカイブによる変更</translation>
+    </message>
+    <message>
+      <source>Mods with patch files</source>
+      <translation>パッチファイル付きMods</translation>
     </message>
     <message>
       <source>Mods with BSA archives</source>
@@ -13357,6 +13496,18 @@ Run the Downgrade wizard to patch the game back to a version FOSE supports. Your
     <message>
       <source>{0} enabled of {1} mods</source>
       <translation>{0} {1}のMODを有効化</translation>
+    </message>
+    <message>
+      <source>Mod removal</source>
+      <translation>Modの削除</translation>
+    </message>
+    <message>
+      <source>Removing mods…</source>
+      <translation type="unfinished">Removing mods…</translation>
+    </message>
+    <message>
+      <source>Mod removal failed.</source>
+      <translation>MODの削除に失敗しました。</translation>
     </message>
     <message>
       <source>Removed {0} stale plugin(s)</source>
@@ -13621,6 +13772,10 @@ Restore now?</source>
     <message>
       <source>Open as tab</source>
       <translation>タブとして開く</translation>
+    </message>
+    <message>
+      <source>The mods folder is missing: {0}. Reconnect its drive or put the folder back, then press Refresh.</source>
+      <translation>MODフォルダがありません: {0}. ドライブを再接続するか、フォルダを元に戻してから、更新を押します。</translation>
     </message>
     <message>
       <source>Report Bug</source>
@@ -14825,6 +14980,14 @@ This cannot be undone.</source>
       <translation>Modリストが変更されました。エントリを再度選択してください。</translation>
     </message>
     <message>
+      <source>Checking the selected mods…</source>
+      <translation type="unfinished">Checking the selected mods…</translation>
+    </message>
+    <message>
+      <source>Could not check the selected mods. See the log for details.</source>
+      <translation>選択した Mod を確認できませんでした。詳細はログを参照してください。</translation>
+    </message>
+    <message>
       <source>Link to source…</source>
       <translation type="unfinished">Link to source…</translation>
     </message>
@@ -15457,6 +15620,10 @@ Done をクリックして閉じます.</translation>
       <translation>アーカイブの競合 - 完全</translation>
     </message>
     <message>
+      <source>Different replacements for the same resource within this mod. Click to resolve.</source>
+      <translation>このMOD内の同じリソースの異なる置き換え。クリックして解決します。</translation>
+    </message>
+    <message>
       <source>UUID Conflict</source>
       <translation>UUIDコンフリクト</translation>
     </message>
@@ -15801,6 +15968,14 @@ Your modlist was restored before downgrading - use Deploy to put it back.</sourc
     <message>
       <source>{0} finished. Click Done to close.</source>
       <translation>{0} が完成しました。 Done をクリックして閉じます.</translation>
+    </message>
+    <message>
+      <source>{0} was closed before finishing.
+
+If it reported an unsupported version, it only works with the Steam version of {1} it was built for, usually the latest one. If you did not close it, see the log for details.</source>
+      <translation type="unfinished">{0} was closed before finishing.
+
+If it reported an unsupported version, it only works with the Steam version of {1} it was built for, usually the latest one. If you did not close it, see the log for details.</translation>
     </message>
     <message>
       <source>{0} exited with code {1}. See the log for details.</source>
@@ -17572,6 +17747,10 @@ Daily: {1}</source>
     <message>
       <source>No notifications</source>
       <translation>通知なし</translation>
+    </message>
+    <message>
+      <source>Suppress pop-up notifications</source>
+      <translation>ポップアップ通知を抑制する</translation>
     </message>
     <message>
       <source>Clear all</source>
@@ -22966,6 +23145,14 @@ flatpak リモート追加 --user amethyst https://chrisdkn.github.io/Amethyst-M
       <translation>ダウンロードはキャッシュに保存されますがインストールされていません。 nxm:// と modl:// のリンクに適用され、Nexus ブラウザー、変更バージョン、コレクションのインストール、要件のダウンロードと更新/再インストールの再インストールボタンがダウンロードになります。 format@@0タブまたはformat@@1ボタンからインストールします。</translation>
     </message>
     <message>
+      <source>Focus main window when a download is started</source>
+      <translation>ダウンロード開始時にメインウィンドウにフォーカス</translation>
+    </message>
+    <message>
+      <source>Bring Amethyst to the front when a download link is clicked in your browser (nxm, modl, ror2mm and gale links). When off, downloads start in the background. The window still comes forward if a link needs your attention, such as choosing a game or dependencies, or opens a collection.</source>
+      <translation>ダウンロードリンクがブラウザ(nxm、modl、ror2mm、galeリンク)でクリックされたときにアメジストをフロントに持参してください。 オフにすると、バックグラウンドでダウンロードが開始されます。 リンクがゲームや依存関係を選択したり、コレクションを開いたりするなどの注意が必要な場合は、ウィンドウはまだ前方に表示されます。</translation>
+    </message>
+    <message>
       <source>Run extractions at low CPU priority and, when supported, idle disk priority so they yield to other applications. Extraction speed is unaffected while the system is otherwise idle.</source>
       <translation>低いCPU優先度で抽出を実行し、サポートされている場合はアイドルディスク優先度で他のアプリケーションに収まります。 システムがアイドル状態である間、抽出速度は影響を受けません。</translation>
     </message>
@@ -23589,6 +23776,22 @@ flatpak リモート追加 --user amethyst https://chrisdkn.github.io/Amethyst-M
       <translation>ファイルパス</translation>
     </message>
     <message>
+      <source>Conflicting replacements within this mod</source>
+      <translation>この mod 内の置き換えが競合しています</translation>
+    </message>
+    <message>
+      <source>Game resource</source>
+      <translation>ゲーム リソース</translation>
+    </message>
+    <message>
+      <source>Select the replacement to keep. Other files for the same resource will be disabled in this profile.</source>
+      <translation>保持する置換を選択してください。このプロファイルでは、同じリソースの他のファイルは無効になります。</translation>
+    </message>
+    <message>
+      <source>Keep selected file</source>
+      <translation>選択したファイルを保持</translation>
+    </message>
+    <message>
       <source>Mod(s) beaten</source>
       <translation>クリアしたMOD</translation>
     </message>
@@ -23611,6 +23814,14 @@ flatpak リモート追加 --user amethyst https://chrisdkn.github.io/Amethyst-M
     <message>
       <source>Could not compute conflicts - see the log.</source>
       <translation>競合を計算できません - ログを参照してください.</translation>
+    </message>
+    <message>
+      <source>{0} ({1})</source>
+      <translation>{0} ({1})</translation>
+    </message>
+    <message>
+      <source>Updating conflict choices…</source>
+      <translation type="unfinished">Updating conflict choices…</translation>
     </message>
     <message>
       <source>{0}  ({1})</source>
@@ -26573,6 +26784,10 @@ Latest:  {1}</source>
       <translation>また後で</translation>
     </message>
     <message>
+      <source>Quit</source>
+      <translation>終了</translation>
+    </message>
+    <message>
       <source>Retained: existing, shared, or uncertain origin</source>
       <translation>保持されている: 既存、共有、または不確実な元</translation>
     </message>
@@ -29319,6 +29534,17 @@ Publishing makes this revision the one users install. It cannot be un-published,
     </message>
   </context>
   <context>
+    <name>self._list</name>
+    <message>
+      <source>Stop {0}</source>
+      <translation>{0} を停止</translation>
+    </message>
+    <message>
+      <source>Play {0}</source>
+      <translation>{0} をプレイ</translation>
+    </message>
+  </context>
+  <context>
     <name>self._window</name>
     <message>
       <source>An archive operation is already running.</source>
@@ -29462,6 +29688,14 @@ Publishing makes this revision the one users install. It cannot be un-published,
     <message>
       <source>None</source>
       <translation>なし</translation>
+    </message>
+    <message>
+      <source>Mods with TIGER resources</source>
+      <translation>TIGERリソース付きMods</translation>
+    </message>
+    <message>
+      <source>Mods with patch files</source>
+      <translation>パッチファイル付きMods</translation>
     </message>
     <message>
       <source>Mods with {0} archives</source>

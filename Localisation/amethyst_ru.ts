@@ -3781,6 +3781,18 @@ The default profile's settings are not affected.</source>
       <translation>Отсутствуют необходимые игровые файлы или папки: {0}</translation>
     </message>
     <message>
+      <source>Flatpak only gave a temporary alias for this folder, which Proton can't open. Type the real folder path instead.</source>
+      <translation>Flatpak предоставил только временный алиас для этой папки, который Proton не может открыть. Вместо этого напишите настоящий путь к папке.</translation>
+    </message>
+    <message>
+      <source>Flatpak can't access this folder yet. Save to grant access.</source>
+      <translation>Flatpak пока не может получить доступ к этой папке. Сохраните, чтобы предоставить доступ.</translation>
+    </message>
+    <message>
+      <source>This folder is not a Proton prefix. Select the game's pfx folder, or leave this empty.</source>
+      <translation>Эта папка не является префиксом Proton. Выберите папку pfx игры или оставьте это поле пустым.</translation>
+    </message>
+    <message>
       <source>Game executable not found on any drive.</source>
       <translation>Исполняемый файл игры не найден ни на одном диске.</translation>
     </message>
@@ -3909,6 +3921,18 @@ Flatpak применяет новый доступ к файловой сист�
       <translation>Невозможно использовать жесткие ссылки: папка staging и {0} находятся на разных дисках или в разных файловых системах. Вместо этого используйте символьные ссылки.</translation>
     </message>
     <message>
+      <source>Preparing game tools…</source>
+      <translation>Подготовка игровых инструментов…</translation>
+    </message>
+    <message>
+      <source>{0} ({1}%)</source>
+      <translation>{0} ({1}%)</translation>
+    </message>
+    <message>
+      <source>Game tool setup failed</source>
+      <translation>Не удалось настроить Game tool</translation>
+    </message>
+    <message>
       <source>Checking existing staging files…</source>
       <translation>Проверка существующих файлов промежуточного хранилища…</translation>
     </message>
@@ -3987,6 +4011,10 @@ This cannot be undone.</source>
 Флажок также удаляет сборочные модели, профили (включая сохранения профиля), перезаписывать файлы и установленные инструменты. Загруженные архивы и резервные копии для развертывания сохранены.
 
 Это не может быть отменено.</translation>
+    </message>
+    <message>
+      <source>Amethyst could not find the locations below from the previous deployment, so files there cannot be restored. If the drive is disconnected, reconnect it before removing.</source>
+      <translation>Аметист не смог найти места ниже после предыдущего развертывания, поэтому файлы не могут быть восстановлены. При отключении накопителя переподключите его перед удалением.</translation>
     </message>
     <message>
       <source>Also delete mods and instance data</source>
@@ -7955,6 +7983,29 @@ Click Done to clean up the extracted files and close.</source>
     </message>
   </context>
   <context>
+    <name>FileSelectionOverlay</name>
+    <message>
+      <source>Select all</source>
+      <translation>Выбрать все</translation>
+    </message>
+    <message>
+      <source>Select none</source>
+      <translation>Снять выделение</translation>
+    </message>
+    <message>
+      <source>Cancel</source>
+      <translation>Отмена</translation>
+    </message>
+    <message>
+      <source>Install</source>
+      <translation>Установить</translation>
+    </message>
+    <message>
+      <source>{0} of {1} selected</source>
+      <translation>{0} из {1} выбран</translation>
+    </message>
+  </context>
+  <context>
     <name>FilterMenuButton</name>
     <message>
       <source>Filters</source>
@@ -11607,6 +11658,18 @@ Run Quick Update on all of them now?</source>
       <translation>Игра, профиль или Nexus Логин изменен. Повторите попытку.</translation>
     </message>
     <message>
+      <source>Conflict data is still building. Try again when it is ready.</source>
+      <translation>Данные о конфликте все еще созданы. Попробуйте еще раз, когда они будут готовы.</translation>
+    </message>
+    <message>
+      <source>These replacement paths differ only in case. Rename or disable the conflicting files in Mod Files.</source>
+      <translation>Эти пути для замены отличаются только на случай. Переименуйте или отключите конфликтующие файлы в файле модов.</translation>
+    </message>
+    <message>
+      <source>The file choices have changed. Refresh the conflicts and try again.</source>
+      <translation>Выбор файла изменился. Обновите конфликты и повторите попытку.</translation>
+    </message>
+    <message>
       <source>Remove game</source>
       <translation>Удалить игру</translation>
     </message>
@@ -11645,6 +11708,14 @@ Run Quick Update on all of them now?</source>
     <message>
       <source>Close running executables before creating a profile.</source>
       <translation>Закрыть запущенные исполняемые файлы перед созданием профиля.</translation>
+    </message>
+    <message>
+      <source>Profile creation</source>
+      <translation>Создание профиля</translation>
+    </message>
+    <message>
+      <source>Creating profile '{0}'…</source>
+      <translation>Создание профиля '{0}'…</translation>
     </message>
     <message>
       <source>Starting…</source>
@@ -11703,8 +11774,44 @@ Run Quick Update on all of them now?</source>
       <translation>Закройте запущенные исполняемые файлы перед развертыванием.</translation>
     </message>
     <message>
+      <source>Amethyst will close once the tool has finished.</source>
+      <translation>Аметист закроется после того, как инструмент закончится.</translation>
+    </message>
+    <message>
+      <source>Close the tool and quit? Unsaved changes in the tool are lost. Amethyst closes after it has restored your files.</source>
+      <translation>Закрыть инструмент и выйти? Несохраненные изменения в инструменте потеряны. Аметист закрывается после восстановления файлов.</translation>
+    </message>
+    <message>
+      <source>Close tool and quit</source>
+      <translation>Закрыть инструмент и выйти</translation>
+    </message>
+    <message>
+      <source>Wizard still working</source>
+      <translation>Мастер все еще работает</translation>
+    </message>
+    <message>
+      <source>A wizard is still preparing or restoring files. Quitting now can leave the game partly deployed.</source>
+      <translation>Мастер все еще готовит или восстанавливает файлы. Выход из игры частично установлен.</translation>
+    </message>
+    <message>
+      <source>Quit anyway</source>
+      <translation>Все равно выйти</translation>
+    </message>
+    <message>
+      <source>Wait for mod removal to finish before closing Amethyst.</source>
+      <translation>Дождитесь завершения удаления модов перед закрытием аметиста.</translation>
+    </message>
+    <message>
+      <source>Wait for the profile group refresh to finish before closing Amethyst.</source>
+      <translation>Дождитесь завершения группы профиля перед закрытием Amethyst.</translation>
+    </message>
+    <message>
       <source>Wait for the executable to start or stop before closing Amethyst.</source>
       <translation>Дождитесь запуска или остановки исполняемого файла перед закрытием программы Amethyst.</translation>
+    </message>
+    <message>
+      <source>Wait for the deploy or restore to finish before closing Amethyst.</source>
+      <translation>Дождитесь завершения установки или восстановления перед закрытием Amethyst.</translation>
     </message>
     <message>
       <source>Close the running executables before restoring.</source>
@@ -11725,6 +11832,18 @@ Run Quick Update on all of them now?</source>
     <message>
       <source>{0} Restored</source>
       <translation>{0} Восстановлено</translation>
+    </message>
+    <message>
+      <source>Deployment blocked: {0}</source>
+      <translation>Развертывание заблокировано: {0}</translation>
+    </message>
+    <message>
+      <source>Deployment blocked</source>
+      <translation>Развертывание заблокировано</translation>
+    </message>
+    <message>
+      <source>Another deploy is waiting - launch cancelled</source>
+      <translation>Ожидает другого развертывания - запуск отменен</translation>
     </message>
     <message>
       <source>{0} is not configured for this game.</source>
@@ -11809,6 +11928,10 @@ Run Quick Update on all of them now?</source>
     <message>
       <source>No game selected</source>
       <translation>Игра не выбрана</translation>
+    </message>
+    <message>
+      <source>Mod files are still loading; some tools may be missing</source>
+      <translation>Файлы модов все еще загружаются; некоторые инструменты могут отсутствовать</translation>
     </message>
     <message>
       <source>No wizard tools for this game</source>
@@ -13207,6 +13330,14 @@ Run the Downgrade wizard to patch the game back to a version FOSE supports. Your
       <translation>Перезагрузка архива…</translation>
     </message>
     <message>
+      <source>Profile group refresh</source>
+      <translation>Обновление группы профилей</translation>
+    </message>
+    <message>
+      <source>Refreshing profile group…</source>
+      <translation>Обновление группы профилей…</translation>
+    </message>
+    <message>
       <source>Rolled back {0}</source>
       <translation>Отменено {0}</translation>
     </message>
@@ -13339,12 +13470,20 @@ Run the Downgrade wizard to patch the game back to a version FOSE supports. Your
       <translation>Нет</translation>
     </message>
     <message>
+      <source>Mods with TIGER resources</source>
+      <translation>Моды с ресурсами TIGER</translation>
+    </message>
+    <message>
       <source>Mods with BA2 archives</source>
       <translation>Модификации с архивами BA2</translation>
     </message>
     <message>
       <source>Mods with PAK archives</source>
       <translation>Моды с архивами PAK</translation>
+    </message>
+    <message>
+      <source>Mods with patch files</source>
+      <translation>Моды с файлами патча</translation>
     </message>
     <message>
       <source>Mods with BSA archives</source>
@@ -13357,6 +13496,18 @@ Run the Downgrade wizard to patch the game back to a version FOSE supports. Your
     <message>
       <source>{0} enabled of {1} mods</source>
       <translation>{0} включены модификации «{1}»</translation>
+    </message>
+    <message>
+      <source>Mod removal</source>
+      <translation>Удаление модов</translation>
+    </message>
+    <message>
+      <source>Removing mods…</source>
+      <translation>Удаление модов…</translation>
+    </message>
+    <message>
+      <source>Mod removal failed.</source>
+      <translation>Не удалось удалить мод.</translation>
     </message>
     <message>
       <source>Removed {0} stale plugin(s)</source>
@@ -13621,6 +13772,10 @@ Restore now?</source>
     <message>
       <source>Open as tab</source>
       <translation>Открыть в виде вкладки</translation>
+    </message>
+    <message>
+      <source>The mods folder is missing: {0}. Reconnect its drive or put the folder back, then press Refresh.</source>
+      <translation>Папка модов отсутствует: {0}. Переподключите диск или поместите папку обратно, затем нажмите кнопку Обновить</translation>
     </message>
     <message>
       <source>Report Bug</source>
@@ -14825,6 +14980,14 @@ This cannot be undone.</source>
       <translation>Список модов изменен. Выберите записи снова.</translation>
     </message>
     <message>
+      <source>Checking the selected mods…</source>
+      <translation>Проверка выбранных модов…</translation>
+    </message>
+    <message>
+      <source>Could not check the selected mods. See the log for details.</source>
+      <translation>Не удалось проверить выбранные модификации. Смотрите журнал для подробностей.</translation>
+    </message>
+    <message>
       <source>Link to source…</source>
       <translation>Ссылка на источник…</translation>
     </message>
@@ -15457,6 +15620,10 @@ Click Done to close.</source>
       <translation>Конфликт - Полный</translation>
     </message>
     <message>
+      <source>Different replacements for the same resource within this mod. Click to resolve.</source>
+      <translation>Различные замены для одного и того же ресурса в пределах этого мода. Нажмите, чтобы решить.</translation>
+    </message>
+    <message>
       <source>UUID Conflict</source>
       <translation>UUID конфликт</translation>
     </message>
@@ -15801,6 +15968,14 @@ Your modlist was restored before downgrading - use Deploy to put it back.</sourc
     <message>
       <source>{0} finished. Click Done to close.</source>
       <translation>{0} закончился. Нажмите Сделано, чтобы закрыть.</translation>
+    </message>
+    <message>
+      <source>{0} was closed before finishing.
+
+If it reported an unsupported version, it only works with the Steam version of {1} it was built for, usually the latest one. If you did not close it, see the log for details.</source>
+      <translation>{0} был закрыт перед завершением.
+
+Если она сообщила о неподдерживаемой версии, он работает только с Steam версией {1} , для которой он был создан, как правило, последний. Если вы не закрыли его, обратитесь к журналу для подробностей.</translation>
     </message>
     <message>
       <source>{0} exited with code {1}. See the log for details.</source>
@@ -17572,6 +17747,10 @@ Daily: {1}</source>
     <message>
       <source>No notifications</source>
       <translation>Никаких уведомлений</translation>
+    </message>
+    <message>
+      <source>Suppress pop-up notifications</source>
+      <translation>Отключить всплывающие уведомления</translation>
     </message>
     <message>
       <source>Clear all</source>
@@ -22966,6 +23145,14 @@ flatpak remote-add - пользователь аметист https://chrisdkn.gi
       <translation>Загрузки сохраняются в кэш, но не установлены. Применяется к ссылкам nxm:// и modl:// браузеру Nexus, Изменить версию, установить коллекцию и скачать и обновить/переустановить - их кнопки становятся Загрузчиком. Установите их на вкладку Downloads или кнопку Install Mod.</translation>
     </message>
     <message>
+      <source>Focus main window when a download is started</source>
+      <translation>Фокус главного окна при запуске загрузки</translation>
+    </message>
+    <message>
+      <source>Bring Amethyst to the front when a download link is clicked in your browser (nxm, modl, ror2mm and gale links). When off, downloads start in the background. The window still comes forward if a link needs your attention, such as choosing a game or dependencies, or opens a collection.</source>
+      <translation>Если в браузере нажать на ссылку на скачивание Аметист (nxm, modl, ror2mm и gale link). Когда загрузка выключена, загрузка начинается в фоновом режиме. Окно все еще поступает, если ссылка нуждается в вашем внимании, например, выбор игры или зависимостей, или открывает коллекцию.</translation>
+    </message>
+    <message>
       <source>Run extractions at low CPU priority and, when supported, idle disk priority so they yield to other applications. Extraction speed is unaffected while the system is otherwise idle.</source>
       <translation>Выполнять извлечения с низким приоритетом процессора и, если поддерживается, простаивать приоритет диска, чтобы они приносили пользу другим приложениям. Скорость извлечения не затронута, пока система в противном случае не работает.</translation>
     </message>
@@ -23589,6 +23776,22 @@ flatpak remote-add - пользователь аметист https://chrisdkn.gi
       <translation>Путь к файлу</translation>
     </message>
     <message>
+      <source>Conflicting replacements within this mod</source>
+      <translation>Конфликтующие замены в этом моде</translation>
+    </message>
+    <message>
+      <source>Game resource</source>
+      <translation>Игровой ресурс</translation>
+    </message>
+    <message>
+      <source>Select the replacement to keep. Other files for the same resource will be disabled in this profile.</source>
+      <translation>Выберите замену для хранения. Другие файлы для того же ресурса будут отключены в этом профиле.</translation>
+    </message>
+    <message>
+      <source>Keep selected file</source>
+      <translation>Сохранить выбранный файл</translation>
+    </message>
+    <message>
       <source>Mod(s) beaten</source>
       <translation>Пройденные моды</translation>
     </message>
@@ -23611,6 +23814,14 @@ flatpak remote-add - пользователь аметист https://chrisdkn.gi
     <message>
       <source>Could not compute conflicts - see the log.</source>
       <translation>Конфликтов вычислить не удалось - смотрите журнал.</translation>
+    </message>
+    <message>
+      <source>{0} ({1})</source>
+      <translation>{0} ({1})</translation>
+    </message>
+    <message>
+      <source>Updating conflict choices…</source>
+      <translation>Обновление вариантов конфликтов…</translation>
     </message>
     <message>
       <source>{0}  ({1})</source>
@@ -26573,6 +26784,10 @@ Latest:  {1}</source>
       <translation>Позже</translation>
     </message>
     <message>
+      <source>Quit</source>
+      <translation>Выйти</translation>
+    </message>
+    <message>
       <source>Retained: existing, shared, or uncertain origin</source>
       <translation>Сохранено: существующий, разделяемый или неопределенный источник</translation>
     </message>
@@ -29319,6 +29534,17 @@ Publishing makes this revision the one users install. It cannot be un-published,
     </message>
   </context>
   <context>
+    <name>self._list</name>
+    <message>
+      <source>Stop {0}</source>
+      <translation>Остановить {0}</translation>
+    </message>
+    <message>
+      <source>Play {0}</source>
+      <translation>Играть {0}</translation>
+    </message>
+  </context>
+  <context>
     <name>self._window</name>
     <message>
       <source>An archive operation is already running.</source>
@@ -29462,6 +29688,14 @@ Publishing makes this revision the one users install. It cannot be un-published,
     <message>
       <source>None</source>
       <translation>Нет</translation>
+    </message>
+    <message>
+      <source>Mods with TIGER resources</source>
+      <translation>Моды с ресурсами TIGER</translation>
+    </message>
+    <message>
+      <source>Mods with patch files</source>
+      <translation>Моды с файлами патча</translation>
     </message>
     <message>
       <source>Mods with {0} archives</source>
