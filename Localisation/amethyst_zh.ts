@@ -3781,6 +3781,18 @@ The default profile's settings are not affected.</source>
       <translation>缺少所需的游戏文件或文件夹： {0}</translation>
     </message>
     <message>
+      <source>Flatpak only gave a temporary alias for this folder, which Proton can't open. Type the real folder path instead.</source>
+      <translation type="unfinished">Flatpak only gave a temporary alias for this folder, which Proton can't open. Type the real folder path instead.</translation>
+    </message>
+    <message>
+      <source>Flatpak can't access this folder yet. Save to grant access.</source>
+      <translation type="unfinished">Flatpak can't access this folder yet. Save to grant access.</translation>
+    </message>
+    <message>
+      <source>This folder is not a Proton prefix. Select the game's pfx folder, or leave this empty.</source>
+      <translation type="unfinished">This folder is not a Proton prefix. Select the game's pfx folder, or leave this empty.</translation>
+    </message>
+    <message>
       <source>Game executable not found on any drive.</source>
       <translation>所有磁盘上都未找到游戏可执行文件。</translation>
     </message>
@@ -3909,6 +3921,18 @@ Flatpak 会在下次启动时应用新的文件系统访问权限。现在重启
       <translation>无法使用硬链接：暂存文件夹与 {0} 位于不同的磁盘或文件系统。请改用符号链接。</translation>
     </message>
     <message>
+      <source>Preparing game tools…</source>
+      <translation type="unfinished">Preparing game tools…</translation>
+    </message>
+    <message>
+      <source>{0} ({1}%)</source>
+      <translation type="unfinished">{0} ({1}%)</translation>
+    </message>
+    <message>
+      <source>Game tool setup failed</source>
+      <translation type="unfinished">Game tool setup failed</translation>
+    </message>
+    <message>
       <source>Checking existing staging files…</source>
       <translation>正在检查现有暂存文件……</translation>
     </message>
@@ -3983,6 +4007,10 @@ The checkbox also deletes staged mods, profiles (including profile saves), overw
 
 This cannot be undone.</source>
       <translation/>
+    </message>
+    <message>
+      <source>Amethyst could not find the locations below from the previous deployment, so files there cannot be restored. If the drive is disconnected, reconnect it before removing.</source>
+      <translation type="unfinished">Amethyst could not find the locations below from the previous deployment, so files there cannot be restored. If the drive is disconnected, reconnect it before removing.</translation>
     </message>
     <message>
       <source>Also delete mods and instance data</source>
@@ -7951,6 +7979,29 @@ Click Done to clean up the extracted files and close.</source>
     </message>
   </context>
   <context>
+    <name>FileSelectionOverlay</name>
+    <message>
+      <source>Select all</source>
+      <translation type="unfinished">Select all</translation>
+    </message>
+    <message>
+      <source>Select none</source>
+      <translation type="unfinished">Select none</translation>
+    </message>
+    <message>
+      <source>Cancel</source>
+      <translation type="unfinished">Cancel</translation>
+    </message>
+    <message>
+      <source>Install</source>
+      <translation type="unfinished">Install</translation>
+    </message>
+    <message>
+      <source>{0} of {1} selected</source>
+      <translation type="unfinished">{0} of {1} selected</translation>
+    </message>
+  </context>
+  <context>
     <name>FilterMenuButton</name>
     <message>
       <source>Filters</source>
@@ -11603,6 +11654,18 @@ Run Quick Update on all of them now?</source>
       <translation>游戏、 个人资料或 Nexus 登录已更改。请重试重新安装。</translation>
     </message>
     <message>
+      <source>Conflict data is still building. Try again when it is ready.</source>
+      <translation type="unfinished">Conflict data is still building. Try again when it is ready.</translation>
+    </message>
+    <message>
+      <source>These replacement paths differ only in case. Rename or disable the conflicting files in Mod Files.</source>
+      <translation type="unfinished">These replacement paths differ only in case. Rename or disable the conflicting files in Mod Files.</translation>
+    </message>
+    <message>
+      <source>The file choices have changed. Refresh the conflicts and try again.</source>
+      <translation type="unfinished">The file choices have changed. Refresh the conflicts and try again.</translation>
+    </message>
+    <message>
       <source>Remove game</source>
       <translation>移除游戏</translation>
     </message>
@@ -11641,6 +11704,14 @@ Run Quick Update on all of them now?</source>
     <message>
       <source>Close running executables before creating a profile.</source>
       <translation>在创建配置文件之前关闭运行中的可执行文件。</translation>
+    </message>
+    <message>
+      <source>Profile creation</source>
+      <translation type="unfinished">Profile creation</translation>
+    </message>
+    <message>
+      <source>Creating profile '{0}'…</source>
+      <translation type="unfinished">Creating profile '{0}'…</translation>
     </message>
     <message>
       <source>Starting…</source>
@@ -11699,8 +11770,44 @@ Run Quick Update on all of them now?</source>
       <translation>在部署前关闭运行的可执行文件。</translation>
     </message>
     <message>
+      <source>Amethyst will close once the tool has finished.</source>
+      <translation type="unfinished">Amethyst will close once the tool has finished.</translation>
+    </message>
+    <message>
+      <source>Close the tool and quit? Unsaved changes in the tool are lost. Amethyst closes after it has restored your files.</source>
+      <translation type="unfinished">Close the tool and quit? Unsaved changes in the tool are lost. Amethyst closes after it has restored your files.</translation>
+    </message>
+    <message>
+      <source>Close tool and quit</source>
+      <translation type="unfinished">Close tool and quit</translation>
+    </message>
+    <message>
+      <source>Wizard still working</source>
+      <translation type="unfinished">Wizard still working</translation>
+    </message>
+    <message>
+      <source>A wizard is still preparing or restoring files. Quitting now can leave the game partly deployed.</source>
+      <translation type="unfinished">A wizard is still preparing or restoring files. Quitting now can leave the game partly deployed.</translation>
+    </message>
+    <message>
+      <source>Quit anyway</source>
+      <translation type="unfinished">Quit anyway</translation>
+    </message>
+    <message>
+      <source>Wait for mod removal to finish before closing Amethyst.</source>
+      <translation type="unfinished">Wait for mod removal to finish before closing Amethyst.</translation>
+    </message>
+    <message>
+      <source>Wait for the profile group refresh to finish before closing Amethyst.</source>
+      <translation type="unfinished">Wait for the profile group refresh to finish before closing Amethyst.</translation>
+    </message>
+    <message>
       <source>Wait for the executable to start or stop before closing Amethyst.</source>
       <translation>等待可执行文件在关闭Amethystor之前开始或停止。</translation>
+    </message>
+    <message>
+      <source>Wait for the deploy or restore to finish before closing Amethyst.</source>
+      <translation type="unfinished">Wait for the deploy or restore to finish before closing Amethyst.</translation>
     </message>
     <message>
       <source>Close the running executables before restoring.</source>
@@ -11721,6 +11828,18 @@ Run Quick Update on all of them now?</source>
     <message>
       <source>{0} Restored</source>
       <translation>{0} 已还原</translation>
+    </message>
+    <message>
+      <source>Deployment blocked: {0}</source>
+      <translation type="unfinished">Deployment blocked: {0}</translation>
+    </message>
+    <message>
+      <source>Deployment blocked</source>
+      <translation type="unfinished">Deployment blocked</translation>
+    </message>
+    <message>
+      <source>Another deploy is waiting - launch cancelled</source>
+      <translation type="unfinished">Another deploy is waiting - launch cancelled</translation>
     </message>
     <message>
       <source>{0} is not configured for this game.</source>
@@ -11805,6 +11924,10 @@ Run Quick Update on all of them now?</source>
     <message>
       <source>No game selected</source>
       <translation>未选择游戏</translation>
+    </message>
+    <message>
+      <source>Mod files are still loading; some tools may be missing</source>
+      <translation type="unfinished">Mod files are still loading; some tools may be missing</translation>
     </message>
     <message>
       <source>No wizard tools for this game</source>
@@ -13203,6 +13326,14 @@ Run the Downgrade wizard to patch the game back to a version FOSE supports. Your
       <translation type="unfinished">Redownloading archive…</translation>
     </message>
     <message>
+      <source>Profile group refresh</source>
+      <translation type="unfinished">Profile group refresh</translation>
+    </message>
+    <message>
+      <source>Refreshing profile group…</source>
+      <translation type="unfinished">Refreshing profile group…</translation>
+    </message>
+    <message>
       <source>Rolled back {0}</source>
       <translation>已回滚 {0}</translation>
     </message>
@@ -13335,12 +13466,20 @@ Run the Downgrade wizard to patch the game back to a version FOSE supports. Your
       <translation>无</translation>
     </message>
     <message>
+      <source>Mods with TIGER resources</source>
+      <translation type="unfinished">Mods with TIGER resources</translation>
+    </message>
+    <message>
       <source>Mods with BA2 archives</source>
       <translation>含 BA2 压缩包的模组</translation>
     </message>
     <message>
       <source>Mods with PAK archives</source>
       <translation>含 PAK 压缩包的模组</translation>
+    </message>
+    <message>
+      <source>Mods with patch files</source>
+      <translation type="unfinished">Mods with patch files</translation>
     </message>
     <message>
       <source>Mods with BSA archives</source>
@@ -13353,6 +13492,18 @@ Run the Downgrade wizard to patch the game back to a version FOSE supports. Your
     <message>
       <source>{0} enabled of {1} mods</source>
       <translation>{1} 个模组中已启用 {0} 个</translation>
+    </message>
+    <message>
+      <source>Mod removal</source>
+      <translation type="unfinished">Mod removal</translation>
+    </message>
+    <message>
+      <source>Removing mods…</source>
+      <translation type="unfinished">Removing mods…</translation>
+    </message>
+    <message>
+      <source>Mod removal failed.</source>
+      <translation type="unfinished">Mod removal failed.</translation>
     </message>
     <message>
       <source>Removed {0} stale plugin(s)</source>
@@ -13617,6 +13768,10 @@ Restore now?</source>
     <message>
       <source>Open as tab</source>
       <translation>作为标签页打开</translation>
+    </message>
+    <message>
+      <source>The mods folder is missing: {0}. Reconnect its drive or put the folder back, then press Refresh.</source>
+      <translation type="unfinished">The mods folder is missing: {0}. Reconnect its drive or put the folder back, then press Refresh.</translation>
     </message>
     <message>
       <source>Report Bug</source>
@@ -14821,6 +14976,14 @@ This cannot be undone.</source>
       <translation>模组列表已更改。再次选择条目。</translation>
     </message>
     <message>
+      <source>Checking the selected mods…</source>
+      <translation type="unfinished">Checking the selected mods…</translation>
+    </message>
+    <message>
+      <source>Could not check the selected mods. See the log for details.</source>
+      <translation type="unfinished">Could not check the selected mods. See the log for details.</translation>
+    </message>
+    <message>
       <source>Link to source…</source>
       <translation>链接到源…</translation>
     </message>
@@ -15453,6 +15616,10 @@ Click Done to close.</source>
       <translation>压缩包冲突——完全被覆盖</translation>
     </message>
     <message>
+      <source>Different replacements for the same resource within this mod. Click to resolve.</source>
+      <translation type="unfinished">Different replacements for the same resource within this mod. Click to resolve.</translation>
+    </message>
+    <message>
       <source>UUID Conflict</source>
       <translation>UUID 冲突</translation>
     </message>
@@ -15799,6 +15966,14 @@ Your modlist was restored before downgrading - use Deploy to put it back.</sourc
     <message>
       <source>{0} finished. Click Done to close.</source>
       <translation>{0} 运行结束。点击“完成”关闭。</translation>
+    </message>
+    <message>
+      <source>{0} was closed before finishing.
+
+If it reported an unsupported version, it only works with the Steam version of {1} it was built for, usually the latest one. If you did not close it, see the log for details.</source>
+      <translation type="unfinished">{0} was closed before finishing.
+
+If it reported an unsupported version, it only works with the Steam version of {1} it was built for, usually the latest one. If you did not close it, see the log for details.</translation>
     </message>
     <message>
       <source>{0} exited with code {1}. See the log for details.</source>
@@ -17570,6 +17745,10 @@ Daily: {1}</source>
     <message>
       <source>No notifications</source>
       <translation>暂无通知</translation>
+    </message>
+    <message>
+      <source>Suppress pop-up notifications</source>
+      <translation type="unfinished">Suppress pop-up notifications</translation>
     </message>
     <message>
       <source>Clear all</source>
@@ -22962,6 +23141,14 @@ flatpak remote-add --user amethyst https://chrisdkn.github.io/Amethyst-Mod-Manag
       <translation>下载会保存到缓存但不安装。适用于 nxm:// 与 modl:// 链接、Nexus 浏览器、更改版本、合集安装、模组依赖下载以及更新/重装时的重新下载——它们的“安装”按钮会变为“下载”。之后可从“下载”标签页或“安装模组”按钮自行安装。</translation>
     </message>
     <message>
+      <source>Focus main window when a download is started</source>
+      <translation type="unfinished">Focus main window when a download is started</translation>
+    </message>
+    <message>
+      <source>Bring Amethyst to the front when a download link is clicked in your browser (nxm, modl, ror2mm and gale links). When off, downloads start in the background. The window still comes forward if a link needs your attention, such as choosing a game or dependencies, or opens a collection.</source>
+      <translation type="unfinished">Bring Amethyst to the front when a download link is clicked in your browser (nxm, modl, ror2mm and gale links). When off, downloads start in the background. The window still comes forward if a link needs your attention, such as choosing a game or dependencies, or opens a collection.</translation>
+    </message>
+    <message>
       <source>Run extractions at low CPU priority and, when supported, idle disk priority so they yield to other applications. Extraction speed is unaffected while the system is otherwise idle.</source>
       <translation>以低 CPU 优先级运行解压，在支持时也使用空闲磁盘优先级，使解压让位于其他应用程序。系统其余部分空闲时解压速度不受影响。</translation>
     </message>
@@ -23585,6 +23772,22 @@ flatpak remote-add --user amethyst https://chrisdkn.github.io/Amethyst-Mod-Manag
       <translation>文件路径</translation>
     </message>
     <message>
+      <source>Conflicting replacements within this mod</source>
+      <translation type="unfinished">Conflicting replacements within this mod</translation>
+    </message>
+    <message>
+      <source>Game resource</source>
+      <translation type="unfinished">Game resource</translation>
+    </message>
+    <message>
+      <source>Select the replacement to keep. Other files for the same resource will be disabled in this profile.</source>
+      <translation type="unfinished">Select the replacement to keep. Other files for the same resource will be disabled in this profile.</translation>
+    </message>
+    <message>
+      <source>Keep selected file</source>
+      <translation type="unfinished">Keep selected file</translation>
+    </message>
+    <message>
       <source>Mod(s) beaten</source>
       <translation>被覆盖的模组</translation>
     </message>
@@ -23607,6 +23810,14 @@ flatpak remote-add --user amethyst https://chrisdkn.github.io/Amethyst-Mod-Manag
     <message>
       <source>Could not compute conflicts - see the log.</source>
       <translation>无法计算冲突——详见日志。</translation>
+    </message>
+    <message>
+      <source>{0} ({1})</source>
+      <translation type="unfinished">{0} ({1})</translation>
+    </message>
+    <message>
+      <source>Updating conflict choices…</source>
+      <translation type="unfinished">Updating conflict choices…</translation>
     </message>
     <message>
       <source>{0}  ({1})</source>
@@ -26566,6 +26777,10 @@ Latest:  {1}</source>
       <translation>稍后</translation>
     </message>
     <message>
+      <source>Quit</source>
+      <translation type="unfinished">Quit</translation>
+    </message>
+    <message>
       <source>Retained: existing, shared, or uncertain origin</source>
       <translation>保留：已有、共享或来源不明</translation>
     </message>
@@ -29312,6 +29527,17 @@ Publishing makes this revision the one users install. It cannot be un-published,
     </message>
   </context>
   <context>
+    <name>self._list</name>
+    <message>
+      <source>Stop {0}</source>
+      <translation type="unfinished">Stop {0}</translation>
+    </message>
+    <message>
+      <source>Play {0}</source>
+      <translation type="unfinished">Play {0}</translation>
+    </message>
+  </context>
+  <context>
     <name>self._window</name>
     <message>
       <source>An archive operation is already running.</source>
@@ -29455,6 +29681,14 @@ Publishing makes this revision the one users install. It cannot be un-published,
     <message>
       <source>None</source>
       <translation>无来源</translation>
+    </message>
+    <message>
+      <source>Mods with TIGER resources</source>
+      <translation type="unfinished">Mods with TIGER resources</translation>
+    </message>
+    <message>
+      <source>Mods with patch files</source>
+      <translation type="unfinished">Mods with patch files</translation>
     </message>
     <message>
       <source>Mods with {0} archives</source>
