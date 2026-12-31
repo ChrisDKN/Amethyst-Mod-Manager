@@ -109,27 +109,37 @@ def write_order(game, mods_dir: Path, profile_dir: Path, log_fn, *, physical: bo
     log_fn(f"LML: wrote {path} in mod priority order (highest priority loads last).")
 
 
-def remove_generated_order(mods_dir: Path, profile_dir: Path, log_fn) -> None:
+def remove_generated_order(mods_dir: Path, profile_dir: Path, log_fn) -> bool:
+    """Return True if the backup is gone, so deployed files may still be in mods_dir."""
     state_path = profile_dir / STATE_FILE
     from Utils.deployment.missing_installation import archive_if_missing
 
     if archive_if_missing(mods_dir, state_path):
-        return
+        return False
     if not state_path.exists():
-        return
+        return False
     state = json.loads(state_path.read_text(encoding="utf-8"))
     target = Path(state["target"])
     current = _order_path(mods_dir)
     if (target.parent != mods_dir or target.name.casefold() != "mods.xml"
-            or (current.exists() and target != current) or mods_dir.is_symlink()):
+            or mods_dir.is_symlink()):
         raise RuntimeError("LML load-order recovery target does not match this game folder.")
     core = mods_dir.parent / (mods_dir.name + "_Core")
     if not core.is_dir():
+        # Clean Game Folder, a reinstall or the user can remove the backup.
+        # Refusing here would block every later restore and deploy.
         digest = hashlib.sha256(current.read_bytes()).hexdigest() if current.is_file() else None
-        if state.get("restoring") and digest == state["original_sha256"]:
-            state_path.unlink()
-            return
-        raise RuntimeError("LML load-order recovery is missing lml_Core; recovery state retained.")
+        finished = state.get("restoring") and digest == state["original_sha256"]
+        if not finished:
+            if state["original_sha256"] is not None:
+                log_fn(f"LML: the {core.name} backup is missing, so the original "
+                       f"{current.name} cannot be restored.")
+            if digest == state["generated_sha256"]:
+                current.unlink()
+        state_path.unlink()
+        return not finished
+    if current.exists() and target != current:
+        raise RuntimeError("LML load-order recovery target does not match this game folder.")
     state["restoring"] = True
     write_atomic_text(state_path, json.dumps(state))
     if target.is_file():
@@ -143,3 +153,4 @@ def remove_generated_order(mods_dir: Path, profile_dir: Path, log_fn) -> None:
             write_atomic(recovery, content)
             log_fn(f"LML: preserved changed load order at {recovery}.")
         target.unlink()
+    return False

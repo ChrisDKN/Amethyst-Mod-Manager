@@ -125,27 +125,38 @@ def write_order(game, mods_dir: Path, profile_dir: Path, log_fn, *, physical: bo
     log_fn(f"KCD: wrote {len(text.splitlines())} entries to {path} in mod priority order.")
 
 
-def remove_generated_order(mods_dir: Path, profile_dir: Path, log_fn) -> None:
+def remove_generated_order(mods_dir: Path, profile_dir: Path, log_fn) -> bool:
+    """Return True if the backup is gone, so deployed files may still be in mods_dir."""
     state_path = profile_dir / STATE_FILE
     from Utils.deployment.missing_installation import archive_if_missing
 
     if archive_if_missing(mods_dir, state_path):
-        return
+        return False
     if not state_path.exists():
-        return
+        return False
     state = json.loads(state_path.read_text(encoding="utf-8"))
     target = Path(state["target"])
     current = child_path(mods_dir, "mod_order.txt")
-    if (target.parent != mods_dir or target.name.casefold() != "mod_order.txt"
-            or (current.exists() and target != current)):
+    # Deleting the mods folder can change the casing of its path.
+    if (str(target.parent).casefold() != str(mods_dir).casefold()
+            or target.name.casefold() != "mod_order.txt"):
         raise RuntimeError("KCD load-order recovery target does not match this game folder.")
     core = child_path(mods_dir.parent, mods_dir.name + "_Core")
     if not core.is_dir():
-        digest = hashlib.sha256(target.read_bytes()).hexdigest() if target.is_file() else None
-        if state.get("restoring") and digest == state["original_sha256"]:
-            state_path.unlink()
-            return
-        raise RuntimeError("KCD load-order recovery is missing the Mods_Core backup; recovery state retained.")
+        # Clean Game Folder, a reinstall or the user can remove the backup.
+        # Refusing here would block every later restore and deploy.
+        digest = hashlib.sha256(current.read_bytes()).hexdigest() if current.is_file() else None
+        finished = state.get("restoring") and digest == state["original_sha256"]
+        if not finished:
+            if state["original_sha256"] is not None:
+                log_fn(f"KCD: the {core.name} backup is missing, so the original "
+                       f"{current.name} cannot be restored.")
+            if digest == state["generated_sha256"]:
+                current.unlink()
+        state_path.unlink()
+        return not finished
+    if current.exists() and target != current:
+        raise RuntimeError("KCD load-order recovery target does not match this game folder.")
     state["restoring"] = True
     write_atomic_text(state_path, json.dumps(state))
     if target.is_file():
@@ -159,3 +170,4 @@ def remove_generated_order(mods_dir: Path, profile_dir: Path, log_fn) -> None:
             write_atomic(recovery, content)
             log_fn(f"KCD: preserved changed load order at {recovery}.")
         target.unlink()
+    return False

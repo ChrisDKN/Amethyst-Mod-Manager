@@ -26,6 +26,7 @@ from Utils.deployment import (
     expand_separator_deploy_paths,
     cleanup_custom_deploy_dirs,
     move_to_core,
+    remove_deployed_files,
     restore_data_core,
 )
 from Utils.mods.modlist import read_modlist
@@ -204,6 +205,13 @@ class KingdomComeDeliverance2(ProfileVFSGameMixin, BaseGame):
         write_order(self, view_root / self.mods_dir,
                     self.get_profile_root() / "profiles" / profile, log_fn, physical=False)
 
+    def pre_clean_game_folder(self, log_fn=None) -> None:
+        # The generated order must go before the vanilla backup is put back.
+        profile_dir = (self._active_profile_dir
+                       or self.get_profile_root() / "profiles" / "default")
+        remove_generated_order(self.get_mod_data_path(), profile_dir,
+                               log_fn or (lambda _: None))
+
     def post_clean_game_folder(self, log_fn=None) -> None:
         profile_dir = (self._active_profile_dir
                        or self.get_profile_root() / "profiles" / "default")
@@ -315,7 +323,12 @@ class KingdomComeDeliverance2(ProfileVFSGameMixin, BaseGame):
             _log("Restore: a physical deployment also remains; restoring it now ...")
 
         _log(f"Restore: clearing {plugins_dir.name}/ and moving {core}/ back if present ...")
-        remove_generated_order(plugins_dir, _profile_dir, _log)
+        if remove_generated_order(plugins_dir, _profile_dir, _log):
+            remove_deployed_files(
+                plugins_dir, _log, core_dirs=(),
+                source_roots=(self.get_effective_mod_staging_path(),
+                              self.get_effective_overwrite_path(),
+                              self.get_effective_root_folder_path()))
         restored = restore_data_core(
             plugins_dir, core_dir=core_dir,
             overwrite_dir=self.get_effective_overwrite_path(), log_fn=_log,
