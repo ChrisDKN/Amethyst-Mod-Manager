@@ -11,6 +11,7 @@
 - Added quick launch play buttons to added games in the game dropdown menu
 ## Changes
 - Modals can now be dragged and moved within the application
+- Updated libloot to 0.29.9
 ## Bug Fixes
 - Fixed LOOT reporting conflicting locked plugin positions as application errors. These are now shown as warnings.
 - Fixed Windows dependency installation failures when Steam Flatpak could not access cached installers.
@@ -53,6 +54,14 @@
 - Fixed the interface freezing when switching profiles or themes, pressing Play, holding down a keyboard shortcut, or opening the Wizard menu or the list of Windows components.
 - Fixed the interface freezing at startup when the system keyring does not respond, and while logs are written to a busy disk.
 - Fixed an interrupted collection download leaving a broken file behind ("cached archive read failed"), and reopening a collection while it loads starting the download again.
+- Fixed Restore and Deploy failing with "Invalid argument" on filesystems such as an encrypted home folder.
+- Fixed some Kingdom Come: Deliverance collections failing to install because of how their load order is stored.
+- Fixed Mewgenics Restore always failing, and redeploying failing or leaving old mod files in the game, when using the repack option.
+- Fixed Amethyst sometimes crashing when a tab or window is closed while it is still working in the background.
+- Fixed Restore and Deploy always failing for Kingdom Come: Deliverance 1 and 2 and Red Dead Redemption 2 after using Clean Game Folder or reinstalling the game.
+- Fixed Restore failing for Rogue Trader and custom games that keep their mods in the Proton prefix when the prefix is missing or not set.
+- Fixed Visual C++, .NET and XACT installs being reported as failed when a newer version is already installed or the PC is slow, and not replacing missing files.
+- Fixed Pandora, PGPatcher, Creation Kit and other tools not finding their dependencies or settings when the game uses a Bottles or Lutris Wine prefix.
 
 ---
 
