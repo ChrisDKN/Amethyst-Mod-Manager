@@ -11783,27 +11783,27 @@ Ejecutar la actualización rápida en todos ellos ahora?</translation>
     </message>
     <message>
       <source>Close tool and quit</source>
-      <translation type="unfinished">Close tool and quit</translation>
+      <translation>Cerrar herramienta y salir</translation>
     </message>
     <message>
       <source>Wizard still working</source>
-      <translation type="unfinished">Wizard still working</translation>
+      <translation>Asistente todavía en funcionamiento</translation>
     </message>
     <message>
       <source>A wizard is still preparing or restoring files. Quitting now can leave the game partly deployed.</source>
-      <translation type="unfinished">A wizard is still preparing or restoring files. Quitting now can leave the game partly deployed.</translation>
+      <translation>Un asistente todavía está preparando o restaurando archivos. Saliendo ahora puede dejar el juego parcialmente desplegado.</translation>
     </message>
     <message>
       <source>Quit anyway</source>
-      <translation type="unfinished">Quit anyway</translation>
+      <translation>Salir de todos modos</translation>
     </message>
     <message>
       <source>Wait for mod removal to finish before closing Amethyst.</source>
-      <translation type="unfinished">Wait for mod removal to finish before closing Amethyst.</translation>
+      <translation>Espere a que la eliminación de mod termine antes de cerrar Ametist.</translation>
     </message>
     <message>
       <source>Wait for the profile group refresh to finish before closing Amethyst.</source>
-      <translation type="unfinished">Wait for the profile group refresh to finish before closing Amethyst.</translation>
+      <translation>Espere a que el grupo de perfil se actualice para terminar antes de cerrar Ametist.</translation>
     </message>
     <message>
       <source>Wait for the executable to start or stop before closing Amethyst.</source>
@@ -11811,7 +11811,7 @@ Ejecutar la actualización rápida en todos ellos ahora?</translation>
     </message>
     <message>
       <source>Wait for the deploy or restore to finish before closing Amethyst.</source>
-      <translation type="unfinished">Wait for the deploy or restore to finish before closing Amethyst.</translation>
+      <translation>Espere a que el despliegue o restaure termine antes de cerrar Amethyst.</translation>
     </message>
     <message>
       <source>Close the running executables before restoring.</source>
@@ -11835,15 +11835,15 @@ Ejecutar la actualización rápida en todos ellos ahora?</translation>
     </message>
     <message>
       <source>Deployment blocked: {0}</source>
-      <translation type="unfinished">Deployment blocked: {0}</translation>
+      <translation>Despliegue bloqueado: {0}</translation>
     </message>
     <message>
       <source>Deployment blocked</source>
-      <translation type="unfinished">Deployment blocked</translation>
+      <translation>Despliegue bloqueado</translation>
     </message>
     <message>
       <source>Another deploy is waiting - launch cancelled</source>
-      <translation type="unfinished">Another deploy is waiting - launch cancelled</translation>
+      <translation>Otro despliegue está esperando: se ha cancelado el lanzamiento</translation>
     </message>
     <message>
       <source>{0} is not configured for this game.</source>
@@ -11931,7 +11931,7 @@ Ejecutar la actualización rápida en todos ellos ahora?</translation>
     </message>
     <message>
       <source>Mod files are still loading; some tools may be missing</source>
-      <translation type="unfinished">Mod files are still loading; some tools may be missing</translation>
+      <translation>Los archivos de mod todavía están cargando; algunas herramientas pueden faltar</translation>
     </message>
     <message>
       <source>No wizard tools for this game</source>
@@ -13331,11 +13331,11 @@ Ejecute el mago de Downgrade para recortar el juego de nuevo a una versión comp
     </message>
     <message>
       <source>Profile group refresh</source>
-      <translation type="unfinished">Profile group refresh</translation>
+      <translation>Actualizar grupo de perfil</translation>
     </message>
     <message>
       <source>Refreshing profile group…</source>
-      <translation type="unfinished">Refreshing profile group…</translation>
+      <translation>Actualizando grupo de perfil…</translation>
     </message>
     <message>
       <source>Rolled back {0}</source>
@@ -13471,7 +13471,7 @@ Ejecute el mago de Downgrade para recortar el juego de nuevo a una versión comp
     </message>
     <message>
       <source>Mods with TIGER resources</source>
-      <translation type="unfinished">Mods with TIGER resources</translation>
+      <translation>Mods con recursos TIGER</translation>
     </message>
     <message>
       <source>Mods with BA2 archives</source>
@@ -13483,7 +13483,7 @@ Ejecute el mago de Downgrade para recortar el juego de nuevo a una versión comp
     </message>
     <message>
       <source>Mods with patch files</source>
-      <translation type="unfinished">Mods with patch files</translation>
+      <translation>Mods con archivos de parche</translation>
     </message>
     <message>
       <source>Mods with BSA archives</source>
@@ -13499,15 +13499,15 @@ Ejecute el mago de Downgrade para recortar el juego de nuevo a una versión comp
     </message>
     <message>
       <source>Mod removal</source>
-      <translation type="unfinished">Mod removal</translation>
+      <translation>Eliminación de mod</translation>
     </message>
     <message>
       <source>Removing mods…</source>
-      <translation type="unfinished">Removing mods…</translation>
+      <translation>Eliminando mods…</translation>
     </message>
     <message>
       <source>Mod removal failed.</source>
-      <translation type="unfinished">Mod removal failed.</translation>
+      <translation>Error al eliminar el mod.</translation>
     </message>
     <message>
       <source>Removed {0} stale plugin(s)</source>
@@ -13775,7 +13775,7 @@ Restore now?</source>
     </message>
     <message>
       <source>The mods folder is missing: {0}. Reconnect its drive or put the folder back, then press Refresh.</source>
-      <translation type="unfinished">The mods folder is missing: {0}. Reconnect its drive or put the folder back, then press Refresh.</translation>
+      <translation>Falta la carpeta de mods: {0}. Reconecta su unidad o vuelva a poner la carpeta, luego presione Actualizar.</translation>
     </message>
     <message>
       <source>Report Bug</source>
@@ -14981,11 +14981,11 @@ Esto no se puede deshacer.</translation>
     </message>
     <message>
       <source>Checking the selected mods…</source>
-      <translation type="unfinished">Checking the selected mods…</translation>
+      <translation>Comprobando los mods seleccionados…</translation>
     </message>
     <message>
       <source>Could not check the selected mods. See the log for details.</source>
-      <translation type="unfinished">Could not check the selected mods. See the log for details.</translation>
+      <translation>No se pudo comprobar los mods seleccionados. Vea el log para más detalles.</translation>
     </message>
     <message>
       <source>Link to source…</source>
@@ -15621,7 +15621,7 @@ Haga clic en Hecho para cerrar.</translation>
     </message>
     <message>
       <source>Different replacements for the same resource within this mod. Click to resolve.</source>
-      <translation type="unfinished">Different replacements for the same resource within this mod. Click to resolve.</translation>
+      <translation>Diferentes reemplazos para el mismo recurso dentro de este mod. Haga clic para resolver.</translation>
     </message>
     <message>
       <source>UUID Conflict</source>
@@ -17750,7 +17750,7 @@ Diarias: {1}</translation>
     </message>
     <message>
       <source>Suppress pop-up notifications</source>
-      <translation type="unfinished">Suppress pop-up notifications</translation>
+      <translation>Suprimir notificaciones emergentes</translation>
     </message>
     <message>
       <source>Clear all</source>
@@ -23144,11 +23144,11 @@ flatpak remote-add --user amethyst https://chrisdkn.github.io/Amethyst-Mod-Manag
     </message>
     <message>
       <source>Focus main window when a download is started</source>
-      <translation type="unfinished">Focus main window when a download is started</translation>
+      <translation>Enfocar ventana principal cuando se inicia una descarga</translation>
     </message>
     <message>
       <source>Bring Amethyst to the front when a download link is clicked in your browser (nxm, modl, ror2mm and gale links). When off, downloads start in the background. The window still comes forward if a link needs your attention, such as choosing a game or dependencies, or opens a collection.</source>
-      <translation type="unfinished">Bring Amethyst to the front when a download link is clicked in your browser (nxm, modl, ror2mm and gale links). When off, downloads start in the background. The window still comes forward if a link needs your attention, such as choosing a game or dependencies, or opens a collection.</translation>
+      <translation>Lleve a Amethyst al frente cuando se haga clic en un enlace de descarga en su navegador (nxm, modl, ror2mm y gale links). Cuando está apagado, las descargas comienzan en segundo plano. La ventana sigue apareciendo si un enlace necesita su atención, como elegir un juego o dependencias, o abrir una colección.</translation>
     </message>
     <message>
       <source>Run extractions at low CPU priority and, when supported, idle disk priority so they yield to other applications. Extraction speed is unaffected while the system is otherwise idle.</source>
@@ -23775,19 +23775,19 @@ flatpak remote-add --user amethyst https://chrisdkn.github.io/Amethyst-Mod-Manag
     </message>
     <message>
       <source>Conflicting replacements within this mod</source>
-      <translation type="unfinished">Conflicting replacements within this mod</translation>
+      <translation>Conflicto de reemplazos dentro de este mod</translation>
     </message>
     <message>
       <source>Game resource</source>
-      <translation type="unfinished">Game resource</translation>
+      <translation>Recursos del juego</translation>
     </message>
     <message>
       <source>Select the replacement to keep. Other files for the same resource will be disabled in this profile.</source>
-      <translation type="unfinished">Select the replacement to keep. Other files for the same resource will be disabled in this profile.</translation>
+      <translation>Seleccione el reemplazo para mantener. Otros archivos para el mismo recurso serán desactivados en este perfil.</translation>
     </message>
     <message>
       <source>Keep selected file</source>
-      <translation type="unfinished">Keep selected file</translation>
+      <translation>Mantener el archivo seleccionado</translation>
     </message>
     <message>
       <source>Mod(s) beaten</source>
@@ -23815,11 +23815,11 @@ flatpak remote-add --user amethyst https://chrisdkn.github.io/Amethyst-Mod-Manag
     </message>
     <message>
       <source>{0} ({1})</source>
-      <translation type="unfinished">{0} ({1})</translation>
+      <translation>{0} ({1})</translation>
     </message>
     <message>
       <source>Updating conflict choices…</source>
-      <translation type="unfinished">Updating conflict choices…</translation>
+      <translation>Actualizando opciones de conflicto…</translation>
     </message>
     <message>
       <source>{0}  ({1})</source>
@@ -26783,7 +26783,7 @@ Actual: {0}
     </message>
     <message>
       <source>Quit</source>
-      <translation type="unfinished">Quit</translation>
+      <translation>Salir</translation>
     </message>
     <message>
       <source>Retained: existing, shared, or uncertain origin</source>
@@ -29535,11 +29535,11 @@ Publishing hace que esta revisión se instale un usuario. No puede ser inédito,
     <name>self._list</name>
     <message>
       <source>Stop {0}</source>
-      <translation type="unfinished">Stop {0}</translation>
+      <translation>Detener {0}</translation>
     </message>
     <message>
       <source>Play {0}</source>
-      <translation type="unfinished">Play {0}</translation>
+      <translation>Reproducir {0}</translation>
     </message>
   </context>
   <context>
@@ -29689,11 +29689,11 @@ Publishing hace que esta revisión se instale un usuario. No puede ser inédito,
     </message>
     <message>
       <source>Mods with TIGER resources</source>
-      <translation type="unfinished">Mods with TIGER resources</translation>
+      <translation>Mods con recursos TIGER</translation>
     </message>
     <message>
       <source>Mods with patch files</source>
-      <translation type="unfinished">Mods with patch files</translation>
+      <translation>Mods con archivos de parche</translation>
     </message>
     <message>
       <source>Mods with {0} archives</source>

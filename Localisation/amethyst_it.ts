@@ -11835,15 +11835,15 @@ Eseguire Quick Update su tutti loro ora?</translation>
     </message>
     <message>
       <source>Deployment blocked: {0}</source>
-      <translation type="unfinished">Deployment blocked: {0}</translation>
+      <translation>Distribuzione bloccata: {0}</translation>
     </message>
     <message>
       <source>Deployment blocked</source>
-      <translation type="unfinished">Deployment blocked</translation>
+      <translation>Dispiegamento bloccato</translation>
     </message>
     <message>
       <source>Another deploy is waiting - launch cancelled</source>
-      <translation type="unfinished">Another deploy is waiting - launch cancelled</translation>
+      <translation>Un altro deploy è in attesa - lancio annullato</translation>
     </message>
     <message>
       <source>{0} is not configured for this game.</source>
@@ -11931,7 +11931,7 @@ Eseguire Quick Update su tutti loro ora?</translation>
     </message>
     <message>
       <source>Mod files are still loading; some tools may be missing</source>
-      <translation type="unfinished">Mod files are still loading; some tools may be missing</translation>
+      <translation>I file delle mod sono ancora in carico; alcuni strumenti potrebbero mancare</translation>
     </message>
     <message>
       <source>No wizard tools for this game</source>
@@ -13331,11 +13331,11 @@ Eseguire la procedura guidata di Downgrade per patchare il gioco di nuovo a una 
     </message>
     <message>
       <source>Profile group refresh</source>
-      <translation type="unfinished">Profile group refresh</translation>
+      <translation>Aggiornamento gruppo profilo</translation>
     </message>
     <message>
       <source>Refreshing profile group…</source>
-      <translation type="unfinished">Refreshing profile group…</translation>
+      <translation>Aggiornamento gruppo profilo…</translation>
     </message>
     <message>
       <source>Rolled back {0}</source>
@@ -13471,7 +13471,7 @@ Eseguire la procedura guidata di Downgrade per patchare il gioco di nuovo a una 
     </message>
     <message>
       <source>Mods with TIGER resources</source>
-      <translation type="unfinished">Mods with TIGER resources</translation>
+      <translation>Mods con risorse TIGER</translation>
     </message>
     <message>
       <source>Mods with BA2 archives</source>
@@ -13483,7 +13483,7 @@ Eseguire la procedura guidata di Downgrade per patchare il gioco di nuovo a una 
     </message>
     <message>
       <source>Mods with patch files</source>
-      <translation type="unfinished">Mods with patch files</translation>
+      <translation>Mods con file patch</translation>
     </message>
     <message>
       <source>Mods with BSA archives</source>
@@ -13499,15 +13499,15 @@ Eseguire la procedura guidata di Downgrade per patchare il gioco di nuovo a una 
     </message>
     <message>
       <source>Mod removal</source>
-      <translation type="unfinished">Mod removal</translation>
+      <translation>Rimozione mod</translation>
     </message>
     <message>
       <source>Removing mods…</source>
-      <translation type="unfinished">Removing mods…</translation>
+      <translation>Rimozione mod…</translation>
     </message>
     <message>
       <source>Mod removal failed.</source>
-      <translation type="unfinished">Mod removal failed.</translation>
+      <translation>Rimozione mod non riuscita.</translation>
     </message>
     <message>
       <source>Removed {0} stale plugin(s)</source>
@@ -13775,7 +13775,7 @@ Ripristinare ora?</translation>
     </message>
     <message>
       <source>The mods folder is missing: {0}. Reconnect its drive or put the folder back, then press Refresh.</source>
-      <translation type="unfinished">The mods folder is missing: {0}. Reconnect its drive or put the folder back, then press Refresh.</translation>
+      <translation>La cartella mod è mancante: {0}. Ricollegare il suo disco o rimettere la cartella, quindi premere Aggiorna.</translation>
     </message>
     <message>
       <source>Report Bug</source>
@@ -14981,11 +14981,11 @@ Questo non può essere annullato.</translation>
     </message>
     <message>
       <source>Checking the selected mods…</source>
-      <translation type="unfinished">Checking the selected mods…</translation>
+      <translation>Controllo delle mod selezionate…</translation>
     </message>
     <message>
       <source>Could not check the selected mods. See the log for details.</source>
-      <translation type="unfinished">Could not check the selected mods. See the log for details.</translation>
+      <translation>Impossibile controllare le modalità selezionate. Vedere il registro per i dettagli.</translation>
     </message>
     <message>
       <source>Link to source…</source>
@@ -15621,7 +15621,7 @@ Fare clic su Fatto per chiudere.</translation>
     </message>
     <message>
       <source>Different replacements for the same resource within this mod. Click to resolve.</source>
-      <translation type="unfinished">Different replacements for the same resource within this mod. Click to resolve.</translation>
+      <translation>Sostituzioni diverse per la stessa risorsa all'interno di questa modalità. Fare clic per risolvere.</translation>
     </message>
     <message>
       <source>UUID Conflict</source>
@@ -15973,9 +15973,9 @@ Your modlist was restored before downgrading - use Deploy to put it back.</sourc
       <source>{0} was closed before finishing.
 
 If it reported an unsupported version, it only works with the Steam version of {1} it was built for, usually the latest one. If you did not close it, see the log for details.</source>
-      <translation type="unfinished">{0} was closed before finishing.
+      <translation>{0} è stato chiuso prima di finire.
 
-If it reported an unsupported version, it only works with the Steam version of {1} it was built for, usually the latest one. If you did not close it, see the log for details.</translation>
+Se ha segnalato una versione non supportata, funziona solo con la versione Steam di {1} per cui è stato costruito, di solito l'ultima. Se non lo hai chiuso, consulta il registro per i dettagli.</translation>
     </message>
     <message>
       <source>{0} exited with code {1}. See the log for details.</source>
@@ -17750,7 +17750,7 @@ Giornaliere: {1}</translation>
     </message>
     <message>
       <source>Suppress pop-up notifications</source>
-      <translation type="unfinished">Suppress pop-up notifications</translation>
+      <translation>Sopprimi le notifiche pop-up</translation>
     </message>
     <message>
       <source>Clear all</source>
@@ -23146,11 +23146,11 @@ flatpak remote-add --user amethyst https://chrisdkn.github.io/Amethyst-Mod-Manag
     </message>
     <message>
       <source>Focus main window when a download is started</source>
-      <translation type="unfinished">Focus main window when a download is started</translation>
+      <translation>Attiva la finestra principale quando viene avviato un download</translation>
     </message>
     <message>
       <source>Bring Amethyst to the front when a download link is clicked in your browser (nxm, modl, ror2mm and gale links). When off, downloads start in the background. The window still comes forward if a link needs your attention, such as choosing a game or dependencies, or opens a collection.</source>
-      <translation type="unfinished">Bring Amethyst to the front when a download link is clicked in your browser (nxm, modl, ror2mm and gale links). When off, downloads start in the background. The window still comes forward if a link needs your attention, such as choosing a game or dependencies, or opens a collection.</translation>
+      <translation>Portate Amethyst sulla parte anteriore quando un link di download è cliccato nel vostro browser (nxm, modl, ror2mm e link di palla). Quando non è attivo, gli scaricamenti vengono avviati in background. La finestra viene ancora avanti se un link ha bisogno della vostra attenzione, come la scelta di un gioco o dipendenze, o apre una collezione.</translation>
     </message>
     <message>
       <source>Run extractions at low CPU priority and, when supported, idle disk priority so they yield to other applications. Extraction speed is unaffected while the system is otherwise idle.</source>
@@ -23777,19 +23777,19 @@ flatpak remote-add --user amethyst https://chrisdkn.github.io/Amethyst-Mod-Manag
     </message>
     <message>
       <source>Conflicting replacements within this mod</source>
-      <translation type="unfinished">Conflicting replacements within this mod</translation>
+      <translation>Sostituzioni in conflitto all'interno di questa mod</translation>
     </message>
     <message>
       <source>Game resource</source>
-      <translation type="unfinished">Game resource</translation>
+      <translation>Risorsa gioco</translation>
     </message>
     <message>
       <source>Select the replacement to keep. Other files for the same resource will be disabled in this profile.</source>
-      <translation type="unfinished">Select the replacement to keep. Other files for the same resource will be disabled in this profile.</translation>
+      <translation>Selezionare la sostituzione da mantenere. Altri file per la stessa risorsa saranno disabilitati in questo profilo.</translation>
     </message>
     <message>
       <source>Keep selected file</source>
-      <translation type="unfinished">Keep selected file</translation>
+      <translation>Mantieni il file selezionato</translation>
     </message>
     <message>
       <source>Mod(s) beaten</source>
@@ -23817,11 +23817,11 @@ flatpak remote-add --user amethyst https://chrisdkn.github.io/Amethyst-Mod-Manag
     </message>
     <message>
       <source>{0} ({1})</source>
-      <translation type="unfinished">{0} ({1})</translation>
+      <translation>{0} ({1})</translation>
     </message>
     <message>
       <source>Updating conflict choices…</source>
-      <translation type="unfinished">Updating conflict choices…</translation>
+      <translation>Aggiornamento delle scelte di conflitto…</translation>
     </message>
     <message>
       <source>{0}  ({1})</source>
@@ -26785,7 +26785,7 @@ Ultima versione:  {1}</translation>
     </message>
     <message>
       <source>Quit</source>
-      <translation type="unfinished">Quit</translation>
+      <translation>Esci</translation>
     </message>
     <message>
       <source>Retained: existing, shared, or uncertain origin</source>
@@ -29537,11 +29537,11 @@ Pubblicazione rende questa revisione che gli utenti installano. Non può essere 
     <name>self._list</name>
     <message>
       <source>Stop {0}</source>
-      <translation type="unfinished">Stop {0}</translation>
+      <translation>Ferma {0}</translation>
     </message>
     <message>
       <source>Play {0}</source>
-      <translation type="unfinished">Play {0}</translation>
+      <translation>Riproduci {0}</translation>
     </message>
   </context>
   <context>
@@ -29691,11 +29691,11 @@ Pubblicazione rende questa revisione che gli utenti installano. Non può essere 
     </message>
     <message>
       <source>Mods with TIGER resources</source>
-      <translation type="unfinished">Mods with TIGER resources</translation>
+      <translation>Mods con risorse TIGER</translation>
     </message>
     <message>
       <source>Mods with patch files</source>
-      <translation type="unfinished">Mods with patch files</translation>
+      <translation>Mods con file patch</translation>
     </message>
     <message>
       <source>Mods with {0} archives</source>
