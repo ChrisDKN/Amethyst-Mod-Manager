@@ -731,6 +731,26 @@ class StandardCustomGame(_CustomGameOptions, ProfileVFSGameMixin, BaseGame):
             raise RuntimeError(f"The mod data backup directory is a symbolic link: {data_dir}_Core")
         return data_dir
 
+    def _restore_data_directory(self) -> Path | None:
+        """Mod data folder to restore, or None when nothing deployed there is left."""
+        from Utils.deployment.missing_installation import (
+            archive_if_missing, current_recovery, path_is_missing)
+
+        recovery = current_recovery.get()
+        if recovery is not None and archive_if_missing(recovery.mod_data_path):
+            return None
+        if self.get_mod_data_path() is None:
+            if archive_if_missing(self.get_prefix_path()):
+                return None
+            targets = self.get_deployment_context().get("instance_write_targets")
+            if targets is not None:
+                recorded = dict(targets).get("mod data")
+                # No recorded folder: the deployment stopped before placing files.
+                if recorded is None or all(path_is_missing(Path(path)) for path in (
+                        recorded, recorded + "_Core")):
+                    return None
+        return self._deploy_data_directory()
+
     def deploy(self, log_fn=None, mode: LinkMode = LinkMode.HARDLINK,
                profile: str = "default", progress_fn=None) -> None:
         _log = log_fn or (lambda _: None)
@@ -818,7 +838,7 @@ class StandardCustomGame(_CustomGameOptions, ProfileVFSGameMixin, BaseGame):
         _log = log_fn or (lambda _: None)
         if self._game_path is None:
             raise RuntimeError("Game path is not configured.")
-        data_dir = self._deploy_data_directory()
+        data_dir = self._restore_data_directory()
         _profile_dir = self._active_profile_dir
         _entries = read_modlist(_profile_dir / "modlist.txt") if _profile_dir else []
         cleanup_custom_deploy_dirs(_profile_dir, _entries, log_fn=_log, game=self)
@@ -836,23 +856,26 @@ class StandardCustomGame(_CustomGameOptions, ProfileVFSGameMixin, BaseGame):
         from Utils.vfs import cleanup_deployment, has_deployment_state
         if has_deployment_state(self):
             cleanup_deployment(self, preserve_upper=True, log_fn=_log)
-            core_dir = data_dir.parent / (data_dir.name + "_Core")
-            if not core_dir.is_dir():
+            if (data_dir is None
+                    or not data_dir.with_name(data_dir.name + "_Core").is_dir()):
                 _log("Restore complete.")
                 return
             _log("Restore: a physical deployment also remains; restoring it now ...")
 
-        _log(f"Restore: clearing {data_dir.name}/ and moving {data_dir.name}_Core/ back ...")
-        _data_rel = self.mod_data_path.replace("\\", "/").strip("/")
-        _prefix = _data_rel.lower() + "/" if _data_rel else ""
-        restored = restore_data_core(
-            data_dir,
-            overwrite_dir=self.get_effective_overwrite_path(),
-            log_fn=_log,
-            restore_whitelist=self.restore_whitelist_matcher(rel_prefix=_prefix),
-            game=self, profile_dir=self._active_profile_dir,
-        )
-        _log(f"  Restored {restored} file(s). {data_dir.name}_Core/ removed.")
+        if data_dir is None:
+            _log("Restore: no deployed mod folder is left to restore.")
+        else:
+            _log(f"Restore: clearing {data_dir.name}/ and moving {data_dir.name}_Core/ back ...")
+            _data_rel = self.mod_data_path.replace("\\", "/").strip("/")
+            _prefix = _data_rel.lower() + "/" if _data_rel else ""
+            restored = restore_data_core(
+                data_dir,
+                overwrite_dir=self.get_effective_overwrite_path(),
+                log_fn=_log,
+                restore_whitelist=self.restore_whitelist_matcher(rel_prefix=_prefix),
+                game=self, profile_dir=self._active_profile_dir,
+            )
+            _log(f"  Restored {restored} file(s). {data_dir.name}_Core/ removed.")
 
         if self.runtime_snapshot_exclude_dirs():
             moved = self.capture_runtime_files_to_root_folder(log_fn=_log)
