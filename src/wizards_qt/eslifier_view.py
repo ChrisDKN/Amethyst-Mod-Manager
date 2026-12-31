@@ -16,6 +16,7 @@ from Utils.bethesda.eslifier import (
     find_browser_archive, find_eslifier_exe, github_release_archive,
     install_eslifier_archive, latest_main_file,
 )
+from Utils.wine.prefix import pfx_folder
 
 if TYPE_CHECKING:
     from Games.base_game import BaseGame
@@ -261,7 +262,7 @@ class ESLifierView(WizardViewBase):
                                 proton_name), RED)
                     return
                 proton_script, compat_data, env = result
-                pfx = compat_data / "pfx"
+                pfx = pfx_folder(compat_data)
 
                 try:
                     scan_mirror = write_settings(game, exe, pfx, profile,

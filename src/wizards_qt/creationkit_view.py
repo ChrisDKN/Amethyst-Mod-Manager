@@ -23,6 +23,7 @@ from wizards_qt._view_base import GREEN, RED, WizardViewBase
 from Utils.bethesda.creation_kit import (
     EXE_NAME, ckpe_mod_installed, creationkit_exe_path,
 )
+from Utils.wine.prefix import pfx_folder
 
 if TYPE_CHECKING:
     from Games.base_game import BaseGame
@@ -241,7 +242,7 @@ class CreationKitView(WizardViewBase):
                     safe_emit(self._run_status_sig,
                               self.tr("Game path not configured."), RED)
                     return
-                pfx = compat_data / "pfx"
+                pfx = pfx_folder(compat_data)
                 tool_game_path = effective_tool_game_root(game)
 
                 # CK reads the game's Installed Path from the registry - a

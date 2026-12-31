@@ -15,6 +15,7 @@ from Utils.bethesda.xtranslator import (
     APP_DIR, EXE_NAME, configure_paths, find_xtranslator_exe, staged_plugins,
     workspace_for_game,
 )
+from Utils.wine.prefix import pfx_folder
 from wizards_qt._view_base import WizardViewBase
 
 if TYPE_CHECKING:
@@ -356,9 +357,7 @@ class XTranslatorView(WizardViewBase):
                     raise RuntimeError(self.tr(
                         "Could not find Proton '{0}'.").format(proton_name))
                 proton_script, compat_data, env = result
-                prefix = compat_data / "pfx"
-                if not (prefix / "drive_c").is_dir():
-                    prefix = compat_data
+                prefix = pfx_folder(compat_data)
 
                 if prefix_mode != PREFIX_MODE_GAME:
                     try:

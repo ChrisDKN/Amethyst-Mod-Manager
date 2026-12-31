@@ -22,6 +22,7 @@ from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QPushButton, QWidget
 from gui_qt.runtime.safe_emit import safe_emit
 from wizards_qt._view_base import GREEN, RED, WizardViewBase
 from Utils.bethesda.xedit import tool_exe_path
+from Utils.wine.prefix import pfx_folder
 
 if TYPE_CHECKING:
     from Games.base_game import BaseGame
@@ -207,7 +208,7 @@ class PGPatcherView(WizardViewBase):
                     return
                 self._prefix_env = result
                 proton_script, compat_data, env = result
-                prefix_path = compat_data / "pfx"
+                prefix_path = pfx_folder(compat_data)
 
                 # --- d3dcompiler_47 ---
                 if is_dep_installed(prefix_path, D3D_DEP_KEY):
@@ -361,7 +362,7 @@ class PGPatcherView(WizardViewBase):
         # detection inspects the *game* prefix's AppData folders.
         tool_pfx = None
         if self._prefix_env is not None:
-            tool_pfx = self._prefix_env[1] / "pfx"
+            tool_pfx = pfx_folder(self._prefix_env[1])
         self._mo2_dummy_dir, self._mo2_game_type = build_mo2_dummy_instance(
             self._game, apps_dir, profile,
             prefix=tool_pfx or game_pfx,
@@ -433,7 +434,7 @@ class PGPatcherView(WizardViewBase):
                 maybe_register_for_game(
                     prefix_dir=compat_data, proton_script=proton_script,
                     env=env, game=game, log_fn=_wlog)
-                link_plugins_txt(game, compat_data / "pfx", _wlog)
+                link_plugins_txt(game, pfx_folder(compat_data), _wlog)
 
                 # Re-apply settings.json now that we know whether MO2 parity
                 # is on and where the dummy instance lives - the config step
@@ -451,7 +452,7 @@ class PGPatcherView(WizardViewBase):
                         staging,
                         log_fn=_wlog,
                         update=True,
-                        pfx=compat_data / "pfx",
+                        pfx=pfx_folder(compat_data),
                         mo2_instance_dir=mo2_dummy_dir,
                         game_type=game_type,
                         output_mod=output,

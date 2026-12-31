@@ -14,8 +14,8 @@ from Utils.wine import prefix as prefix_mod
 from Utils.wine import proton
 from Utils.wine import protontricks as tricks
 from Utils.wine.prefix import (
-    can_be_prefix, ensure_prefix_ready, normalize_prefix_path, prefix_needs_setup,
-    resolve_compat_data,
+    can_be_prefix, ensure_prefix_ready, normalize_prefix_path, pfx_folder,
+    prefix_needs_setup, resolve_compat_data,
 )
 
 
@@ -163,6 +163,68 @@ class PrefixPathTests(unittest.TestCase):
         self.assertTrue(can_be_prefix(self.folder("empty")))
         self.assertTrue(can_be_prefix(self.root / "missing"))
         self.assertFalse(can_be_prefix(self.root / "compatdata"))
+
+
+class PrefixWithoutPfxFolderTests(unittest.TestCase):
+    """Bottles and classic Lutris Wine keep drive_c in the prefix itself."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.bottle = self.build(self.root / "bottle")
+        (self.bottle / "bottle.yml").write_text("Name: Test\n")
+
+    @staticmethod
+    def build(prefix: Path) -> Path:
+        (prefix / "drive_c").mkdir(parents=True)
+        (prefix / "user.reg").write_text("reg")
+        return prefix
+
+    def test_each_layout_resolves_to_its_real_prefix(self) -> None:
+        steam = self.root / "steam"
+        heroic = self.build(self.root / "heroic")
+        (heroic / "pfx").symlink_to(".")
+        self.assertEqual(pfx_folder(steam), steam / "pfx")
+        self.build(steam / "pfx")
+        self.assertEqual(pfx_folder(steam), steam / "pfx")
+        self.assertEqual(pfx_folder(heroic).resolve(), heroic)
+        self.assertEqual(pfx_folder(self.bottle), self.bottle)
+
+    def test_stray_pfx_folder_is_ignored(self) -> None:
+        (self.bottle / "pfx/drive_c/java8").mkdir(parents=True)
+        self.assertEqual(pfx_folder(self.bottle), self.bottle)
+
+    def test_pandora_finds_dotnet_in_a_bottle(self) -> None:
+        from Utils.bethesda.pandora import install_net10, net10_installed
+        self.assertFalse(net10_installed(self.bottle))
+
+        def run(*_args, **_kwargs):
+            dotnet = self.bottle / "drive_c/Program Files/dotnet"
+            runtime = dotnet / "shared/Microsoft.WindowsDesktop.App/10.0.5"
+            runtime.mkdir(parents=True)
+            (runtime / "WindowsBase.dll").touch()
+            (dotnet / "dotnet.exe").touch()
+            return 0, ""
+
+        cache = self.root / "cache"
+        cache.mkdir()
+        (cache / proton.DOTNET_URLS["10"].rsplit("/", 1)[-1]).write_text("exe")
+        with (patch.object(tricks, "run_prefix_installer", run),
+              patch("Utils.config_paths.get_dotnet_cache_dir", return_value=cache)):
+            install_net10(self.root / "wine", self.bottle, {})
+        self.assertTrue(net10_installed(self.bottle))
+
+    def test_tool_files_go_into_the_bottle(self) -> None:
+        from Utils.executables.arguments import _bootstrap_pandora_settings
+        from Utils.wine.jre import java_exe_in_prefix
+        _bootstrap_pandora_settings(
+            "skyrim_se", self.root / "game", self.root / "mods", self.bottle, lambda _m: None)
+        self.assertTrue((self.bottle / "drive_c/users/steamuser/AppData/Local"
+                         "/Pandora Behaviour Engine/Settings.json").is_file())
+        self.assertEqual(java_exe_in_prefix(self.bottle),
+                         self.bottle / "drive_c/java8/bin/java.exe")
+        self.assertFalse((self.bottle / "pfx").exists())
 
 
 class WinetricksWrapperTests(unittest.TestCase):

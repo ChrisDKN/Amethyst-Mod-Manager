@@ -136,9 +136,12 @@ def read_prefix_proton(compat_data: Path) -> Path | None:
     return None
 
 
-def _prefix_root(compat_data: Path) -> Path:
+def pfx_folder(compat_data: Path) -> Path:
+    """The folder holding drive_c: ``pfx``, or *compat_data* itself for Bottles and Lutris Wine."""
+    compat_data = Path(compat_data)
     pfx = compat_data / "pfx"
-    if not pfx.exists() and (compat_data / "drive_c").is_dir():
+    # Older versions could leave a stray pfx with no registry inside a bottle.
+    if (compat_data / "drive_c").is_dir() and not (pfx / "user.reg").is_file():
         return compat_data
     return pfx
 
@@ -166,7 +169,7 @@ def _dll_available(path: Path, compat_data: Path) -> bool:
 
 def _core_dlls_available(compat_data: Path) -> bool:
     from Utils.wine.registry import prefix_architecture
-    pfx = _prefix_root(compat_data)
+    pfx = pfx_folder(compat_data)
     windows = pfx / "drive_c" / "windows"
     if not _dll_available(windows / "system32" / "kernel32.dll", compat_data):
         return False
@@ -177,7 +180,7 @@ def _core_dlls_available(compat_data: Path) -> bool:
 def prefix_needs_setup(compat_data: Path) -> bool:
     """True if Wine can't start here: never set up, half built, or its Proton is gone."""
     compat_data = Path(compat_data)
-    pfx = _prefix_root(compat_data)
+    pfx = pfx_folder(compat_data)
     return (not _core_dlls_available(compat_data)
             or not all((pfx / hive).is_file() for hive in _HIVES[:2]))
 
@@ -197,7 +200,7 @@ def _allow_full_setup(compat_data: Path) -> None:
             return                      # Proton is setting this prefix up now
         except OSError:
             pass
-        pfx = _prefix_root(compat_data)
+        pfx = pfx_folder(compat_data)
         if _core_dlls_available(compat_data):
             return
         if ((compat_data / "version").exists()

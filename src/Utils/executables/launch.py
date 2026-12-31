@@ -49,6 +49,7 @@ from Utils.executables import logs as launch_logs
 from Utils.wine.protontricks import strip_appimage_env
 from Utils.processes.sleep import inhibit_sleep
 from Utils.environment.xdg import spawn_watched
+from Utils.wine.prefix import pfx_folder
 from amethyst_plugins.launch import launch_hook
 
 _LAUNCH_MODE_FILE = "exe_launch_mode.json"
@@ -2816,8 +2817,7 @@ def shutdown_prefix_wineserver(proton_script: Path, compat_data: Path,
         if bin_dir is None:
             return
         env = strip_appimage_env(os.environ.copy())
-        pfx = Path(compat_data) / "pfx"
-        env["WINEPREFIX"] = str(pfx if pfx.exists() else Path(compat_data))
+        env["WINEPREFIX"] = str(pfx_folder(compat_data))
         from Utils.launchers.nixos import wrap_nixos_command
         commands = [
             wrap_nixos_command([str(bin_dir / "wineserver"), option],
@@ -3300,9 +3300,8 @@ WINEPREFIX + Proton's bin on PATH, ``wine start.exe <exe>``), with only two
         return 1
     bin_dir = wine_bin.parent
 
-    pfx = Path(compat_data) / "pfx"
     env = strip_appimage_env(os.environ.copy())
-    env["WINEPREFIX"] = str(pfx if pfx.is_dir() else Path(compat_data))
+    env["WINEPREFIX"] = str(pfx_folder(compat_data))
     # Same Xalia suppression as the Proton path - set before the saved/extra
     # overrides so a caller can still turn it back on.
     env["PROTON_DISABLE_XALIA"] = "1"
@@ -4478,7 +4477,7 @@ def launch_exe_via_proton(
                 game=game,
                 log_fn=log_fn,
             )
-        pfx = compat_data / "pfx"
+        pfx = pfx_folder(compat_data)
         link_plugins_txt(game, pfx, lambda m: log_fn(f"Run EXE: {m}"))
         link_mygames(game, pfx, lambda m: log_fn(f"Run EXE: {m}"))
 
@@ -4636,7 +4635,7 @@ def launch_exe_via_proton(
             from Utils.wine.prefix import ensure_prefix_ready
             ensure_prefix_ready(proton_script, env, log_fn=log_fn)
             verb = ("runinprefix"
-                    if (compat_data / "pfx" / "user.reg").is_file() else "run")
+                    if (pfx_folder(compat_data) / "user.reg").is_file() else "run")
         base_cmd = proton_run_command(
             proton_script, verb, str(exe_path), env=env,
             host_cwd=launch_cwd) + extra_args

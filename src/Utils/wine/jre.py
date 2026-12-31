@@ -17,6 +17,7 @@ from pathlib import Path
 from Utils.wine.diagnostics import (
     dependency_failure, dependency_stage, dependency_verification, report_dependency,
 )
+from Utils.wine.prefix import pfx_folder
 
 # Liberica Full 8 (Windows x64) - bundles JavaFX. Pinned to a known-good build;
 # BellSoft keeps old builds available indefinitely.
@@ -32,7 +33,7 @@ JAVA_EXE_WIN = r"C:\java8\bin\java.exe"
 
 def java_exe_in_prefix(compat_data: Path) -> Path:
     """The native path to java.exe inside a prefix (compat_data/pfx/...)."""
-    return compat_data / "pfx" / _JAVA_DIR_REL / "bin" / "java.exe"
+    return pfx_folder(compat_data) / _JAVA_DIR_REL / "bin" / "java.exe"
 
 
 def _flatten_single_top_dir(dest: Path) -> None:
@@ -69,7 +70,7 @@ def install_windows_jre(compat_data: Path, log_fn=lambda _m: None,
         return existing
 
     dependency_stage("prepare_prefix")
-    dest = compat_data / "pfx" / _JAVA_DIR_REL
+    dest = pfx_folder(compat_data) / _JAVA_DIR_REL
     dest.mkdir(parents=True, exist_ok=True)
 
     import tempfile

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 from gui_qt.runtime.safe_emit import safe_emit
 from wizards_qt._view_base import GREEN, RED, WizardViewBase
 from Utils.bethesda.xedit import tool_exe_path
+from Utils.wine.prefix import pfx_folder
 
 if TYPE_CHECKING:
     from Games.base_game import BaseGame
@@ -139,8 +140,8 @@ class BethiniView(WizardViewBase):
                         )
                     except Exception as exc:
                         _wlog(f"registry write skipped: {exc}")
-                    link_mygames(game, compat_data / "pfx", _wlog)
-                    link_plugins_txt(game, compat_data / "pfx", _wlog)
+                    link_mygames(game, pfx_folder(compat_data), _wlog)
+                    link_plugins_txt(game, pfx_folder(compat_data), _wlog)
 
                 _wlog(f"launching {exe} via Proton")
                 safe_emit(self._run_status_sig,

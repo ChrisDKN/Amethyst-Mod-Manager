@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt, Signal
 from gui_qt.runtime.safe_emit import safe_emit
 from Utils.bethesda.snowfixer import APP_DIR, EXE_NAME, GITHUB_API_URL, OUTPUT_NAME
 from Utils.bethesda.xedit import tool_exe_path
+from Utils.wine.prefix import pfx_folder
 from wizards_qt._view_base import GREEN, RED, WizardViewBase
 
 _INSTALL, _PROTON, _RUN = range(3)
@@ -126,7 +127,7 @@ class SnowFixerView(WizardViewBase):
                 if result is None:
                     raise RuntimeError(self.tr("Could not resolve the selected Proton prefix."))
                 proton_script, compat_data, env = result
-                prepare_snowfixer(game, exe, compat_data / "pfx", profile,
+                prepare_snowfixer(game, exe, pfx_folder(compat_data), profile,
                                   log_fn=log, ui_theme=ui_theme)
                 env.pop("wx_msw_dark_mode", None)
                 if ui_theme == "dark":
