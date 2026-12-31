@@ -7,6 +7,7 @@ Run from the source tree with::
 
 from __future__ import annotations
 
+import ctypes
 import errno
 import os
 import tempfile
@@ -17,6 +18,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from Utils.atomic_write import rename_new
 from Utils.deployment import (
     CustomRule,
     LinkMode,
@@ -794,6 +796,68 @@ class RootDeploymentPresenceTests(unittest.TestCase):
             self.assertEqual(restore_root_folder(root_folder, game_root), 1)
             self.assertFalse((game_root / "d3d11.dll").exists())
             self.assertFalse((profile / "root_folder_deployed.txt").exists())
+
+
+class NoReplaceRenameFallbackTests(unittest.TestCase):
+    """eCryptfs and some FUSE mounts reject RENAME_NOREPLACE with EINVAL."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+        def renameat2(*_args):
+            ctypes.set_errno(errno.EINVAL)
+            return -1
+
+        libc = patch("ctypes.CDLL", return_value=types.SimpleNamespace(renameat2=renameat2))
+        libc.start()
+        self.addCleanup(libc.stop)
+
+    def test_moves_files_links_and_folders(self) -> None:
+        (self.root / "file").write_text("data")
+        (self.root / "link").symlink_to("missing")
+        (self.root / "folder").mkdir()
+        (self.root / "folder" / "inner").write_text("inner")
+        for name in ("file", "link", "folder"):
+            rename_new(self.root / name, self.root / f"new-{name}")
+            self.assertFalse(os.path.lexists(self.root / name))
+        self.assertEqual((self.root / "new-file").read_text(), "data")
+        self.assertEqual(os.readlink(self.root / "new-link"), "missing")
+        self.assertEqual((self.root / "new-folder" / "inner").read_text(), "inner")
+
+    def test_never_replaces_an_existing_path(self) -> None:
+        for hardlinks in (True, False):
+            (self.root / "source").write_text("source")
+            (self.root / "target").write_text("target")
+            (self.root / "source-dir").mkdir(exist_ok=True)
+            (self.root / "target-dir").mkdir(exist_ok=True)
+            link = patch("os.link", side_effect=PermissionError(errno.EPERM, "no hard links"))
+            with (_NullContext() if hardlinks else link):
+                for name in ("", "-dir"):
+                    with self.assertRaises(FileExistsError):
+                        rename_new(self.root / f"source{name}", self.root / f"target{name}")
+            self.assertEqual((self.root / "source").read_text(), "source")
+            self.assertEqual((self.root / "target").read_text(), "target")
+
+    def test_moves_files_without_hard_links(self) -> None:
+        (self.root / "file").write_text("data")
+        with patch("os.link", side_effect=PermissionError(errno.EPERM, "no hard links")):
+            rename_new(self.root / "file", self.root / "moved")
+        self.assertEqual((self.root / "moved").read_text(), "data")
+        self.assertFalse((self.root / "file").exists())
+
+    def test_root_folder_restore_puts_the_original_back(self) -> None:
+        root_folder = self.root / "profile" / "Root_Folder"
+        game_root = self.root / "game"
+        root_folder.mkdir(parents=True)
+        game_root.mkdir()
+        (root_folder / "skse64.dll").write_text("mod")
+        (game_root / "skse64.dll").write_text("vanilla")
+        deploy_root_folder(root_folder, game_root, mode=LinkMode.HARDLINK)
+        self.assertEqual((game_root / "skse64.dll").read_text(), "mod")
+        restore_root_folder(root_folder, game_root)
+        self.assertEqual((game_root / "skse64.dll").read_text(), "vanilla")
 
 
 class _NullContext:
