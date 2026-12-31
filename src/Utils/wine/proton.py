@@ -20,6 +20,7 @@ from Utils.wine.diagnostics import (
     dependency_failure, dependency_process, dependency_stage,
     dependency_verification, report_dependency,
 )
+from Utils.wine.protontricks import INSTALLER_OK_CODES
 
 LogFn = Callable[[str], None]
 
@@ -57,13 +58,8 @@ class PrefixToolsTarget:
 
 
 # --- shared .NET desktop-runtime installer ---------------------------------
-# Exit codes from Microsoft's windowsdesktop-runtime bundle under proton/wine:
-#   0    = installed successfully
-#   102  = already installed / no-op
-#   1638 = another (newer) version already present
-#   3010 = installed, reboot required
-#   1    = ambiguous under Wine; accept only when the runtime is verified.
-DOTNET_OK_CODES: frozenset[int] = frozenset({0, 102, 1638, 3010, 1})
+# Exit code 1 is ambiguous under Wine; accept it only when the runtime is verified.
+DOTNET_OK_CODES: frozenset[int] = INSTALLER_OK_CODES | {1}
 
 
 @report_dependency(lambda args: f"dotnet{args['version']}")
@@ -95,8 +91,8 @@ def install_dotnet_runtime(
     from Utils.ca_bundle import download_file
     from Utils.config_paths import get_dotnet_cache_dir
     from Utils.wine.protontricks import (
-        PREFIX_INSTALLER_TIMEOUT_S, dotnet_dep_key, mark_dep_installed, prefix_downgrade_warning,
-        run_prefix_installer,
+        dotnet_dep_key, installer_exit_failure, mark_dep_installed, prefix_downgrade_warning,
+        run_silent_installer, wine_version_conflict,
     )
 
     _status = status_fn or (lambda _m: None)
@@ -132,22 +128,13 @@ def install_dotnet_runtime(
     _status(f"Installing .NET {version} (silent)…\n(this can take a minute or two)")
     log_fn(f"installing .NET {version} in prefix (silent) …")
     dependency_stage("install")
-    rc, output = run_prefix_installer(
-        # runinprefix: no steam.exe shim, so the silent install doesn't show
-        # the game as "Running" in Steam (the prefix already exists here).
-        proton_run_command(proton_script, "runinprefix",
-                           str(cache_path), "/quiet", "/norestart",
-                           env=env, readable_files=(cache_path,)),
-        env, cache_path.parent,
-        label=f".NET {version}", log_fn=log_fn,
-        proton_script=proton_script, compat_data=compat_data,
-    )
-    dependency_process(rc, output, PREFIX_INSTALLER_TIMEOUT_S)
+    rc, output = run_silent_installer(
+        proton_script, env, cache_path, label=f".NET {version}", log_fn=log_fn)
     if rc is None:
         _status(f".NET {version} install timed out - see log.")
         return False                    # run_prefix_installer logged the abort
-    if rc not in DOTNET_OK_CODES:
-        dependency_failure("installer_exit")
+    if rc not in DOTNET_OK_CODES or wine_version_conflict(output):
+        installer_exit_failure(f".NET {version}", output, log_fn)
         log_fn(f".NET {version} installer exited with code {rc}.")
         if output:
             log_fn(f".NET {version} output:\n{output}")
@@ -157,6 +144,18 @@ def install_dotnet_runtime(
     from Utils.wine.health import detect_component
     try:
         verified = detect_component(f"dotnet{version}", Path(prefix_path)) if prefix_path else None
+        if verified is False:
+            # The installer does nothing when .NET is registered but its files are gone.
+            log_fn(f".NET {version} files are still missing after the install - repairing …")
+            dependency_stage("repair")
+            rc, output = run_silent_installer(
+                proton_script, env, cache_path, "/repair",
+                label=f".NET {version} repair", log_fn=log_fn)
+            if rc is None:
+                _status(f".NET {version} repair timed out - see log.")
+                return False
+            dependency_stage("verify")
+            verified = detect_component(f"dotnet{version}", Path(prefix_path))
     except (OSError, ValueError) as exc:
         dependency_verification(None)
         dependency_failure("verification_failed", exc)
@@ -536,11 +535,9 @@ def install_lavfilters(game, log_fn: LogFn = _noop, *, strict_prefix: bool = Fal
 
     Registers real DirectShow decoders so games that stream their radio/music
     through DirectShow (Fallout 3 / New Vegas) play it instead of running
-    silent. Unattended and skip-if-recorded, so re-running is instant.
-    The verb runs a Windows installer under Wine - allow it longer than the
-    300 s default the DLL-drop verbs get."""
+    silent. Unattended and skip-if-recorded, so re-running is instant."""
     from Utils.wine.protontricks import install_winetricks_verb
-    return install_winetricks_verb(game, "lavfilters", log_fn=log_fn, timeout=600,
+    return install_winetricks_verb(game, "lavfilters", log_fn=log_fn,
                                   strict_prefix=strict_prefix, source=source)
 
 

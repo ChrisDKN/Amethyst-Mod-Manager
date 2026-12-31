@@ -371,7 +371,7 @@ def _install_via_winetricks(
     prefix_path: Path,
     component: str,
     log_fn: Callable[[str], None],
-    timeout: int = 300,
+    timeout: int | None = None,
     *,
     game=None,
     wizard=None,
@@ -385,30 +385,33 @@ def _install_via_winetricks(
     if cmd is None:
         return False
 
-    log_fn(f"Installing {component} via winetricks (this may take a minute) …")
+    log_fn(f"Installing {component} via winetricks (this may take a few minutes) …")
+    dependency_stage("winetricks_install")
+    # -q = unattended: suppresses the per-DLL regsvr32 success dialogs
+    # (xact alone pops ~a dozen) and makes verb installers run silent.
+    return _run_component_installer(cmd, env, component, prefix_path, log_fn, timeout)
+
+
+def _run_component_installer(cmd, env, component, prefix_path, log_fn, timeout) -> bool:
+    timeout = timeout or WINETRICKS_TIMEOUT_S
     try:
-        dependency_stage("winetricks_install")
-        # -q = unattended: suppresses the per-DLL regsvr32 success dialogs
-        # (xact alone pops ~a dozen) and makes verb installers run silent.
-        result = subprocess.run(
-            cmd,
-            capture_output=True, text=True, encoding="utf-8",
-            errors="replace", timeout=timeout, env=env,
-        )
-        dependency_process(result.returncode, (result.stdout or "") + "\n" + (result.stderr or ""), timeout)
-        if result.returncode == 0:
+        rc, output = run_prefix_installer(
+            cmd, env, Path.home(), label=component, log_fn=log_fn, timeout=timeout)
+        dependency_process(rc, output, timeout)
+        if rc is None:
+            # Wine processes outlive winetricks and would hold up the next attempt.
+            if env.get("WINESERVER"):
+                subprocess.run([env["WINESERVER"], "-k"], env=env, timeout=15,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return False                # run_prefix_installer logged the abort
+        if rc == 0:
             dependency_stage("verify")
             if not _verify_installed_component(component, prefix_path, log_fn):
                 return False
             log_fn(f"{component} installed successfully.")
             return True
-        else:
-            dependency_failure("installer_exit")
-            log_fn(f"{component} install failed: {result.stderr or result.stdout or 'unknown error'}")
-            return False
-    except subprocess.TimeoutExpired as exc:
-        dependency_process(None, exc.stderr or exc.stdout or "", timeout)
-        log_fn(f"{component} install timed out after {timeout // 60} minutes.")
+        installer_exit_failure(component, output, log_fn)
+        log_fn(f"{component} install failed: {output or 'unknown error'}")
         return False
     except Exception as exc:
         dependency_failure("installer_error", exc)
@@ -421,7 +424,7 @@ def _install_via_protontricks(
     steam_id: str,
     component: str,
     log_fn: Callable[[str], None],
-    timeout: int = 300,
+    timeout: int | None = None,
     *,
     prefix_path: Path | None = None,
 ) -> bool:
@@ -435,29 +438,10 @@ def _install_via_protontricks(
     # -q = unattended (forwarded to winetricks inside the prefix) - no
     # regsvr32 popups, silent verb installers.
     cmd = cmd + ["-q", component]
-    log_fn(f"Installing {component} via protontricks (this may take a minute) …")
-    try:
-        dependency_stage("protontricks_install")
-        result = subprocess.run(cmd, capture_output=True, text=True,
-                                encoding="utf-8", errors="replace", timeout=timeout)
-        dependency_process(result.returncode, (result.stdout or "") + "\n" + (result.stderr or ""), timeout)
-        if result.returncode == 0:
-            dependency_stage("verify")
-            if not _verify_installed_component(component, prefix_path, log_fn):
-                return False
-            log_fn(f"{component} installed successfully.")
-            return True
-        dependency_failure("installer_exit")
-        log_fn(f"{component} install failed: {result.stderr or result.stdout or 'unknown error'}")
-        return False
-    except subprocess.TimeoutExpired as exc:
-        dependency_process(None, exc.stderr or exc.stdout or "", timeout)
-        log_fn(f"{component} install timed out after {timeout // 60} minutes.")
-        return False
-    except Exception as exc:
-        dependency_failure("installer_error", exc)
-        log_fn(f"{component} error: {exc}")
-        return False
+    log_fn(f"Installing {component} via protontricks (this may take a few minutes) …")
+    dependency_stage("protontricks_install")
+    return _run_component_installer(
+        cmd, os.environ.copy(), component, prefix_path, log_fn, timeout)
 
 
 def _verify_installed_component(component, prefix_path, log_fn):
@@ -482,7 +466,7 @@ def install_winetricks_verb(
     verb: str,
     log_fn: Callable[[str], None] | None = None,
     *,
-    timeout: int = 300,
+    timeout: int | None = None,
     strict_prefix: bool = False,
     source: str = "",
 ) -> bool:
@@ -674,7 +658,31 @@ def install_d3dcompiler_47(
 # (GH#333). Cap them: on a healthy prefix these finish in seconds, so two
 # minutes is already generous.
 PREFIX_INSTALLER_TIMEOUT_S = 120
+# Winetricks starts Wine afresh for every DLL it registers, at several seconds
+# each. xact registers about 30.
+WINETRICKS_TIMEOUT_S = 900
 _HEARTBEAT_S = 20
+
+
+# 0 = success, 1638 = a newer version is installed, 1641/3010 = reboot needed.
+# Proton only passes on the low byte, so 1638 arrives as 102.
+INSTALLER_OK_CODES = frozenset(
+    code for full in (0, 1638, 1641, 3010) for code in (full, full & 0xFF))
+
+
+def wine_version_conflict(output: str) -> bool:
+    """True when Wine refused to start because another version is using the prefix."""
+    return "wine client error" in output and "version mismatch" in output
+
+
+def installer_exit_failure(label: str, output: str, log_fn: Callable[[str], None]) -> None:
+    """Record why an installer failed, explaining the cause the user can fix."""
+    if wine_version_conflict(output):
+        dependency_failure("prefix_in_use")
+        log_fn(f"{label}: a different Wine or Proton version is still running in this "
+               "prefix. Close the game and any tools using it, then try again.")
+    else:
+        dependency_failure("installer_exit")
 
 
 def _kill_installer(proc: "subprocess.Popen") -> None:
@@ -763,6 +771,23 @@ def run_prefix_installer(
     if isinstance(output, bytes):
         output = output.decode("utf-8", errors="replace")
     return rc, output[-4000:].strip()
+
+
+def run_silent_installer(
+    proton_script: "Path | str", env: dict, installer: Path, *args: str,
+    label: str, log_fn: Callable[[str], None],
+) -> "tuple[int | None, str]":
+    """Run a Microsoft installer unattended in the prefix *env* points at."""
+    from Utils.launchers.steam import proton_run_command
+    # runinprefix skips the steam.exe shim, so Steam doesn't show the game as running.
+    rc, output = run_prefix_installer(
+        proton_run_command(proton_script, "runinprefix", str(installer), *args,
+                           "/quiet", "/norestart", env=env, readable_files=(installer,)),
+        env, installer.parent, label=label, log_fn=log_fn,
+        proton_script=proton_script, compat_data=env.get("STEAM_COMPAT_DATA_PATH"),
+    )
+    dependency_process(rc, output, PREFIX_INSTALLER_TIMEOUT_S)
+    return rc, output
 
 
 # --- prefix / Proton version mismatch preflight ----------------------------
@@ -1034,25 +1059,33 @@ def install_vcredist(
             _log("Using cached VC++ Redistributable installer.")
         _log("Installing VC++ Redistributable in game prefix (silent) - please wait …")
         dependency_stage("install")
-        from Utils.launchers.steam import proton_run_command
-        rc, output = run_prefix_installer(
-            proton_run_command(proton_script, "runinprefix",
-             str(cache_path), "/install", "/quiet", "/norestart",
-             env=env, readable_files=(cache_path,)),
-            env, cache_path.parent,
-            label="VC++ Redistributable", log_fn=_log,
-            proton_script=proton_script, compat_data=compat_data,
-        )
-        dependency_process(rc, output, PREFIX_INSTALLER_TIMEOUT_S)
+        rc, output = run_silent_installer(
+            proton_script, env, cache_path, "/install",
+            label="VC++ Redistributable", log_fn=_log)
         if rc is None:
             return False                # run_prefix_installer logged the abort
-        # 0 = success, 1638 = already installed, 3010 = reboot required, 1641 = reboot initiated
-        if rc in {0, 1638, 3010, 1641}:
+        if rc in INSTALLER_OK_CODES:
             dependency_stage("verify")
             dependency_verification(None)
             if prefix_path and Path(prefix_path).is_dir():
-                from Utils.wine.health import detect_vcredist, vcredist_x64_version
+                from Utils.wine.health import (
+                    detect_vcredist, registered_vcredist_installer, vcredist_x64_version)
                 detected = detect_vcredist(Path(prefix_path))
+                if detected is False:
+                    # Proton can put its own DLLs back over the installed ones.
+                    # /install then sees nothing to do; only /repair restores them,
+                    # and only when run from the version that is registered.
+                    _log("VC++ Redistributable files are still missing after "
+                         "the install - repairing …")
+                    dependency_stage("repair")
+                    rc, output = run_silent_installer(
+                        proton_script, env,
+                        registered_vcredist_installer(Path(prefix_path)) or cache_path,
+                        "/repair", label="VC++ Redistributable repair", log_fn=_log)
+                    if rc is None:
+                        return False
+                    dependency_stage("verify")
+                    detected = detect_vcredist(Path(prefix_path))
                 dependency_verification(detected)
                 if detected is not True:
                     dependency_failure("verification_failed")
@@ -1065,7 +1098,7 @@ def install_vcredist(
             _log(f"VC++ Redistributable installed (exit {rc}).")
             return True
         _log(f"VC++ Redistributable installer exited with code {rc}.")
-        dependency_failure("installer_exit")
+        installer_exit_failure("VC++ Redistributable", output, _log)
         if output:
             _log(f"VC++ Redistributable output:\n{output}")
         return False

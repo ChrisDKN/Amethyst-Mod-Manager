@@ -65,6 +65,12 @@ _VCREDIST_BUNDLE_RE = (
     + r"\\\\VC,redist\.(?:x64|x86),[^,]+,[^,]+,bundle"
 )
 
+_UNINSTALL_BUNDLE_RE = (
+    r"Software\\\\(?:Wow6432Node\\\\)?"
+    + re.escape(wine_reg.escape_key(r"Microsoft\Windows\CurrentVersion\Uninstall"))
+    + r"\\\\\{[^}]+\}"
+)
+
 _LAV_DIR = ("drive_c", "Program Files (x86)", "LAV Filters")
 _LAV_AX = ("LAVSplitter.ax", "LAVAudio.ax", "LAVVideo.ax")
 
@@ -167,6 +173,21 @@ def vcredist_x64_version(prefix_path: Path) -> "tuple[int, int, int, int] | None
     versions = [version for is_x64, _name, version in _vcredist_bundle_details(pfx)
                 if is_x64 and version is not None]
     return max(versions, default=None) or _vcredist_dll_version(pfx)
+
+
+def registered_vcredist_installer(prefix_path: Path) -> Path | None:
+    """The newest registered x64 VC++ installer, from the prefix's Package Cache."""
+    pfx = wine_reg.normalize_pfx(Path(prefix_path))
+    found = []
+    for _key, values in wine_reg.find_sections(pfx, _UNINSTALL_BUNDLE_RE):
+        if not values.get("bundleproviderkey", "").lower().startswith("vc,redist.x64,"):
+            continue
+        parts = values.get("bundlecachepath", "").replace("\\", "/").split("/")
+        installer = pfx.joinpath("drive_c", "ProgramData", "Package Cache", *parts[-2:])
+        version = parse_vcredist_version(values.get("bundleversion", ""))
+        if version is not None and installer.is_file():
+            found.append((version, installer))
+    return max(found, default=(None, None))[1]
 
 
 def _vcredist_dll_version(pfx: Path) -> "tuple[int, int, int, int] | None":

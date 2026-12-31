@@ -11,6 +11,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from Utils.wine import prefix as prefix_mod
+from Utils.wine import proton
+from Utils.wine import protontricks as tricks
 from Utils.wine.prefix import (
     can_be_prefix, ensure_prefix_ready, normalize_prefix_path, prefix_needs_setup,
     resolve_compat_data,
@@ -196,6 +198,131 @@ class WinetricksWrapperTests(unittest.TestCase):
             result = subprocess.run([env["WINE"], "setup file.exe", "/q"], cwd=cache, env=env,
                                     capture_output=True, text=True, check=True)
         self.assertEqual(result.stdout, f"{cache}|setup file.exe|/q|")
+
+
+class DependencyInstallTests(unittest.TestCase):
+    CONFLICT = "wine client error:0: version mismatch 932/931.\n"
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.pfx = self.root / "compat" / "pfx"
+        self.pfx.mkdir(parents=True)
+        self.installer = self.root / "installer.exe"
+        self.installer.write_text("exe")
+        self.env = {"STEAM_COMPAT_DATA_PATH": str(self.pfx.parent)}
+        self.commands: list[list[str]] = []
+        self.failures: list[str] = []
+        self.log: list[str] = []
+
+    def install(self, name: str, results, detected):
+        """Install *name* with scripted installer results and detection answers."""
+        results, detected = iter(results), iter(detected)
+
+        def run(cmd, *_args, **_kwargs):
+            self.commands.append(cmd)
+            return next(results)
+
+        def failure(reason, *_args):
+            self.failures.append(reason)
+
+        def detect(*_args):
+            return next(detected)
+
+        with (patch.object(tricks, "run_prefix_installer", run),
+              patch.object(tricks, "dependency_failure", failure),
+              patch.object(proton, "dependency_failure", failure),
+              patch.object(tricks, "prefix_downgrade_warning", return_value=None),
+              patch.object(tricks, "_vcredist_cache_needs_refresh", return_value=False),
+              patch.object(tricks, "mark_dep_installed"),
+              patch("Utils.flatpak.i386.preflight_i386_error", return_value=None),
+              patch("Utils.launchers.steam.proton_run_command",
+                    lambda _proton, *args, **_kw: list(args)),
+              patch.object(proton, "proton_run_command",
+                           lambda _proton, *args, **_kw: list(args)),
+              patch("Utils.config_paths.get_vcredist_cache_path", return_value=self.installer),
+              patch("Utils.config_paths.get_dotnet_cache_dir", return_value=self.root),
+              patch("Utils.wine.health.detect_vcredist", detect),
+              patch("Utils.wine.health.detect_component", detect)):
+            if name == "vcredist":
+                return tricks.install_vcredist(
+                    Path("/proton"), self.env, self.log.append, self.pfx)
+            url = proton.DOTNET_URLS["10"]
+            (self.root / url.rsplit("/", 1)[-1]).write_text("exe")
+            return proton.install_dotnet_runtime(
+                "10", Path("/proton"), self.env, self.pfx, log_fn=self.log.append)
+
+    def register_vcredist(self, guid: str, version: str, arch="x64") -> Path:
+        installer = (self.pfx / "drive_c/ProgramData/Package Cache" / guid
+                     / f"VC_redist.{arch}.exe")
+        installer.parent.mkdir(parents=True)
+        installer.write_text("exe")
+        key = rf"Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Uninstall\{guid}"
+        cache = rf"C:\ProgramData\Package Cache\{guid}\{installer.name}"
+        with (self.pfx / "system.reg").open("a") as reg:
+            reg.write("[{}] 1\n\"BundleCachePath\"=\"{}\"\n".format(
+                key.replace("\\", "\\\\"), cache.replace("\\", "\\\\")))
+            reg.write(f'"BundleProviderKey"="VC,redist.{arch},amd64,14.0,bundle"\n'
+                      f'"BundleVersion"="{version}"\n\n')
+        return installer
+
+    def test_shortened_exit_codes_count_as_installed(self) -> None:
+        for name in ("vcredist", "dotnet"):
+            for code in (0, 102, 105, 194, 1638, 1641, 3010):
+                with self.subTest(name=name, code=code):
+                    self.assertTrue(self.install(name, [(code, "")], [True]))
+        self.assertEqual(self.failures, [])
+
+    def test_missing_files_are_repaired(self) -> None:
+        for name in ("vcredist", "dotnet"):
+            with self.subTest(name=name):
+                self.commands.clear()
+                self.assertTrue(self.install(name, [(0, ""), (0, "")], [False, True]))
+                self.assertEqual(["/repair" in cmd for cmd in self.commands], [False, True])
+        self.assertEqual(self.failures, [])
+
+    def test_failed_repair_is_reported(self) -> None:
+        for name in ("vcredist", "dotnet"):
+            with self.subTest(name=name):
+                self.failures.clear()
+                self.assertFalse(self.install(name, [(0, ""), (0, "")], [False, False]))
+                self.assertEqual(self.failures, ["verification_failed"])
+
+    def test_repair_uses_the_newest_registered_vcredist(self) -> None:
+        self.register_vcredist("{a}", "14.44.35211.0")
+        newest = self.register_vcredist("{b}", "14.52.37025.0")
+        self.register_vcredist("{c}", "14.60.0.0", arch="x86")
+        self.register_vcredist("{d}", "14.70.0.0").unlink()
+        self.assertTrue(self.install("vcredist", [(102, ""), (0, "")], [False, True]))
+        self.assertEqual(self.commands[1][1:3], [str(newest), "/repair"])
+
+    def test_other_wine_version_in_use_is_explained(self) -> None:
+        for name in ("vcredist", "dotnet"):
+            with self.subTest(name=name):
+                self.failures.clear()
+                self.log.clear()
+                self.assertFalse(self.install(name, [(1, self.CONFLICT)], []))
+                self.assertEqual(self.failures, ["prefix_in_use"])
+                self.assertTrue(any("Close the game" in line for line in self.log))
+
+    def test_unknown_exit_code_is_a_failure(self) -> None:
+        self.assertFalse(self.install("vcredist", [(5, "broken")], []))
+        self.assertEqual(self.failures, ["installer_exit"])
+
+    def test_winetricks_timeout_stops_everything_it_started(self) -> None:
+        pid_file, stopped = self.root / "pid", self.root / "stopped"
+        server = self.root / "wineserver"
+        server.write_text(f'#!/bin/sh\necho "$1" > "{stopped}"\n')
+        server.chmod(0o755)
+        command = ["sh", "-c", f'sleep 60 & echo $! > "{pid_file}"; wait']
+        env = {**os.environ, "WINESERVER": str(server)}
+        with patch("Utils.wine.winetricks.build_winetricks_command", return_value=(command, env)):
+            self.assertFalse(tricks._install_via_winetricks(
+                self.pfx, "xact", self.log.append, 1))
+        self.assertEqual(stopped.read_text().strip(), "-k")
+        stat = Path("/proc", pid_file.read_text().strip(), "stat")
+        self.assertTrue(not stat.exists() or stat.read_text().split()[2] == "Z")
 
 
 if __name__ == "__main__":
