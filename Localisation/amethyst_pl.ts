@@ -3781,15 +3781,15 @@ Nie ma to wpływu na ustawienia profilu domyślnego.</translation>
     </message>
     <message>
       <source>Flatpak only gave a temporary alias for this folder, which Proton can't open. Type the real folder path instead.</source>
-      <translation type="unfinished">Flatpak only gave a temporary alias for this folder, which Proton can't open. Type the real folder path instead.</translation>
+      <translation>Flatpak dał tylko tymczasowy alias dla tego folderu, którego Proton nie może otworzyć. Zamiast tego wpisz prawdziwą ścieżkę folderu.</translation>
     </message>
     <message>
       <source>Flatpak can't access this folder yet. Save to grant access.</source>
-      <translation type="unfinished">Flatpak can't access this folder yet. Save to grant access.</translation>
+      <translation>Flatpak nie ma dostępu do tego folderu. Zapisz aby udzielić dostępu.</translation>
     </message>
     <message>
       <source>This folder is not a Proton prefix. Select the game's pfx folder, or leave this empty.</source>
-      <translation type="unfinished">This folder is not a Proton prefix. Select the game's pfx folder, or leave this empty.</translation>
+      <translation>Ten folder nie jest prefiksem Proton. Wybierz folder pfx gry lub zostaw to puste.</translation>
     </message>
     <message>
       <source>Game executable not found on any drive.</source>
@@ -3921,15 +3921,15 @@ Flatpak stosuje nowy dostęp do systemu plików przy następnym uruchomieniu. Ur
     </message>
     <message>
       <source>Preparing game tools…</source>
-      <translation type="unfinished">Preparing game tools…</translation>
+      <translation>Przygotowywanie narzędzi do gry…</translation>
     </message>
     <message>
       <source>{0} ({1}%)</source>
-      <translation type="unfinished">{0} ({1}%)</translation>
+      <translation>{0} ({1}%)</translation>
     </message>
     <message>
       <source>Game tool setup failed</source>
-      <translation type="unfinished">Game tool setup failed</translation>
+      <translation>Konfiguracja narzędzia gry nie powiodła się</translation>
     </message>
     <message>
       <source>Checking existing staging files…</source>
@@ -4013,7 +4013,7 @@ Tej operacji nie można cofnąć.</translation>
     </message>
     <message>
       <source>Amethyst could not find the locations below from the previous deployment, so files there cannot be restored. If the drive is disconnected, reconnect it before removing.</source>
-      <translation type="unfinished">Amethyst could not find the locations below from the previous deployment, so files there cannot be restored. If the drive is disconnected, reconnect it before removing.</translation>
+      <translation>Amethyst nie mógł znaleźć poniższych lokalizacji z poprzedniego wdrożenia, więc pliki nie mogą zostać przywrócone. Jeśli napęd jest rozłączony, podłącz go ponownie przed usunięciem.</translation>
     </message>
     <message>
       <source>Also delete mods and instance data</source>
@@ -7985,19 +7985,19 @@ Kliknij Gotowe, aby wyczyścić pobrane pliki i zamknąć.</translation>
     <name>FileSelectionOverlay</name>
     <message>
       <source>Select all</source>
-      <translation type="unfinished">Select all</translation>
+      <translation>Zaznacz wszystkie</translation>
     </message>
     <message>
       <source>Select none</source>
-      <translation type="unfinished">Select none</translation>
+      <translation>Nie zaznacz</translation>
     </message>
     <message>
       <source>Cancel</source>
-      <translation type="unfinished">Cancel</translation>
+      <translation>Anuluj</translation>
     </message>
     <message>
       <source>Install</source>
-      <translation type="unfinished">Install</translation>
+      <translation>Zainstaluj</translation>
     </message>
     <message>
       <source>{0} of {1} selected</source>
@@ -11659,15 +11659,15 @@ Uruchomić szybkie aktualizacje na wszystkich z nich teraz?</translation>
     </message>
     <message>
       <source>Conflict data is still building. Try again when it is ready.</source>
-      <translation type="unfinished">Conflict data is still building. Try again when it is ready.</translation>
+      <translation>Konflikt danych jest nadal budowany. Spróbuj ponownie, gdy będzie gotowy.</translation>
     </message>
     <message>
       <source>These replacement paths differ only in case. Rename or disable the conflicting files in Mod Files.</source>
-      <translation type="unfinished">These replacement paths differ only in case. Rename or disable the conflicting files in Mod Files.</translation>
+      <translation>Te ścieżki wymiany różnią się tylko w wypadku. Zmień nazwę lub wyłącz sprzeczne pliki w plikach modyfikacji.</translation>
     </message>
     <message>
       <source>The file choices have changed. Refresh the conflicts and try again.</source>
-      <translation type="unfinished">The file choices have changed. Refresh the conflicts and try again.</translation>
+      <translation>Wybór pliku uległ zmianie. Odśwież konflikty i spróbuj ponownie.</translation>
     </message>
     <message>
       <source>Remove game</source>
@@ -11711,11 +11711,11 @@ Uruchomić szybkie aktualizacje na wszystkich z nich teraz?</translation>
     </message>
     <message>
       <source>Profile creation</source>
-      <translation type="unfinished">Profile creation</translation>
+      <translation>Tworzenie profilu</translation>
     </message>
     <message>
       <source>Creating profile '{0}'…</source>
-      <translation type="unfinished">Creating profile '{0}'…</translation>
+      <translation>Tworzenie profilu '{0}'…</translation>
     </message>
     <message>
       <source>Starting…</source>
@@ -11775,35 +11775,35 @@ Uruchomić szybkie aktualizacje na wszystkich z nich teraz?</translation>
     </message>
     <message>
       <source>Amethyst will close once the tool has finished.</source>
-      <translation type="unfinished">Amethyst will close once the tool has finished.</translation>
+      <translation>Ametyst zamknie się po zakończeniu narzędzia.</translation>
     </message>
     <message>
       <source>Close the tool and quit? Unsaved changes in the tool are lost. Amethyst closes after it has restored your files.</source>
-      <translation type="unfinished">Close the tool and quit? Unsaved changes in the tool are lost. Amethyst closes after it has restored your files.</translation>
+      <translation>Zamknąć narzędzie i wyjść? Niezapisane zmiany w narzędziu zostaną utracone. Ametyst zamyka po przywróceniu plików.</translation>
     </message>
     <message>
       <source>Close tool and quit</source>
-      <translation type="unfinished">Close tool and quit</translation>
+      <translation>Zamknij narzędzie i wyjdź</translation>
     </message>
     <message>
       <source>Wizard still working</source>
-      <translation type="unfinished">Wizard still working</translation>
+      <translation>Kreator nadal pracuje</translation>
     </message>
     <message>
       <source>A wizard is still preparing or restoring files. Quitting now can leave the game partly deployed.</source>
-      <translation type="unfinished">A wizard is still preparing or restoring files. Quitting now can leave the game partly deployed.</translation>
+      <translation>Kreator nadal przygotowuje lub przywraca pliki. Opuszczanie teraz może zostawić grę częściowo wdrożoną.</translation>
     </message>
     <message>
       <source>Quit anyway</source>
-      <translation type="unfinished">Quit anyway</translation>
+      <translation>Zamknij mimo to</translation>
     </message>
     <message>
       <source>Wait for mod removal to finish before closing Amethyst.</source>
-      <translation type="unfinished">Wait for mod removal to finish before closing Amethyst.</translation>
+      <translation>Przed zamknięciem Ametystu należy poczekać na usunięcie modyfikacji.</translation>
     </message>
     <message>
       <source>Wait for the profile group refresh to finish before closing Amethyst.</source>
-      <translation type="unfinished">Wait for the profile group refresh to finish before closing Amethyst.</translation>
+      <translation>Poczekaj, aż grupa profili odświeży zakończy się przed zamknięciem Ametysta.</translation>
     </message>
     <message>
       <source>Wait for the executable to start or stop before closing Amethyst.</source>
@@ -11811,7 +11811,7 @@ Uruchomić szybkie aktualizacje na wszystkich z nich teraz?</translation>
     </message>
     <message>
       <source>Wait for the deploy or restore to finish before closing Amethyst.</source>
-      <translation type="unfinished">Wait for the deploy or restore to finish before closing Amethyst.</translation>
+      <translation>Poczekaj na wdrożenie lub przywróć do końca przed zamknięciem Ametysta.</translation>
     </message>
     <message>
       <source>Close the running executables before restoring.</source>
@@ -11835,15 +11835,15 @@ Uruchomić szybkie aktualizacje na wszystkich z nich teraz?</translation>
     </message>
     <message>
       <source>Deployment blocked: {0}</source>
-      <translation type="unfinished">Deployment blocked: {0}</translation>
+      <translation>Wdrożenie zablokowane: {0}</translation>
     </message>
     <message>
       <source>Deployment blocked</source>
-      <translation type="unfinished">Deployment blocked</translation>
+      <translation>Wdrożenie zablokowane</translation>
     </message>
     <message>
       <source>Another deploy is waiting - launch cancelled</source>
-      <translation type="unfinished">Another deploy is waiting - launch cancelled</translation>
+      <translation>Kolejne wdrożenie czeka - uruchomienie anulowane</translation>
     </message>
     <message>
       <source>{0} is not configured for this game.</source>
@@ -11931,7 +11931,7 @@ Uruchomić szybkie aktualizacje na wszystkich z nich teraz?</translation>
     </message>
     <message>
       <source>Mod files are still loading; some tools may be missing</source>
-      <translation type="unfinished">Mod files are still loading; some tools may be missing</translation>
+      <translation>Pliki modyfikacji są nadal ładowane; niektóre narzędzia mogą brakować</translation>
     </message>
     <message>
       <source>No wizard tools for this game</source>
@@ -13331,11 +13331,11 @@ Uruchom kreator Downgrade, aby przywrócić wersję gry obsługiwaną przez FOSE
     </message>
     <message>
       <source>Profile group refresh</source>
-      <translation type="unfinished">Profile group refresh</translation>
+      <translation>Odśwież grupę profili</translation>
     </message>
     <message>
       <source>Refreshing profile group…</source>
-      <translation type="unfinished">Refreshing profile group…</translation>
+      <translation>Odświeżanie profilu grupy…</translation>
     </message>
     <message>
       <source>Rolled back {0}</source>
@@ -13471,7 +13471,7 @@ Uruchom kreator Downgrade, aby przywrócić wersję gry obsługiwaną przez FOSE
     </message>
     <message>
       <source>Mods with TIGER resources</source>
-      <translation type="unfinished">Mods with TIGER resources</translation>
+      <translation>Modyfikacje z zasobami TIGER</translation>
     </message>
     <message>
       <source>Mods with BA2 archives</source>
@@ -13483,7 +13483,7 @@ Uruchom kreator Downgrade, aby przywrócić wersję gry obsługiwaną przez FOSE
     </message>
     <message>
       <source>Mods with patch files</source>
-      <translation type="unfinished">Mods with patch files</translation>
+      <translation>Modyfikacje z plikami łatki</translation>
     </message>
     <message>
       <source>Mods with BSA archives</source>
@@ -13499,15 +13499,15 @@ Uruchom kreator Downgrade, aby przywrócić wersję gry obsługiwaną przez FOSE
     </message>
     <message>
       <source>Mod removal</source>
-      <translation type="unfinished">Mod removal</translation>
+      <translation>Usuwanie modyfikacji</translation>
     </message>
     <message>
       <source>Removing mods…</source>
-      <translation type="unfinished">Removing mods…</translation>
+      <translation>Usuwanie modyfikacji…</translation>
     </message>
     <message>
       <source>Mod removal failed.</source>
-      <translation type="unfinished">Mod removal failed.</translation>
+      <translation>Usunięcie modyfikacji nie powiodło się.</translation>
     </message>
     <message>
       <source>Removed {0} stale plugin(s)</source>
@@ -13775,7 +13775,7 @@ Przywrócić teraz?</translation>
     </message>
     <message>
       <source>The mods folder is missing: {0}. Reconnect its drive or put the folder back, then press Refresh.</source>
-      <translation type="unfinished">The mods folder is missing: {0}. Reconnect its drive or put the folder back, then press Refresh.</translation>
+      <translation>Brakuje folderu modów: {0}. Podłącz go ponownie lub odłącz folder, a następnie naciśnij Odśwież.</translation>
     </message>
     <message>
       <source>Report Bug</source>
@@ -14980,11 +14980,11 @@ Tej operacji nie można cofnąć.</translation>
     </message>
     <message>
       <source>Checking the selected mods…</source>
-      <translation type="unfinished">Checking the selected mods…</translation>
+      <translation>Sprawdzanie wybranych modyfikacji…</translation>
     </message>
     <message>
       <source>Could not check the selected mods. See the log for details.</source>
-      <translation type="unfinished">Could not check the selected mods. See the log for details.</translation>
+      <translation>Nie można sprawdzić zaznaczonych modyfikacji. Zobacz log, aby poznać szczegóły.</translation>
     </message>
     <message>
       <source>Link to source…</source>
@@ -15618,7 +15618,7 @@ Kliknij przycisk Gotowe by zamknąć.</translation>
     </message>
     <message>
       <source>Different replacements for the same resource within this mod. Click to resolve.</source>
-      <translation type="unfinished">Different replacements for the same resource within this mod. Click to resolve.</translation>
+      <translation>Różne zamienniki dla tego samego zasobu w tym modze. Kliknij, aby rozwiązać.</translation>
     </message>
     <message>
       <source>UUID Conflict</source>
@@ -15971,9 +15971,9 @@ Twoja lista modów została przywrócona przed procesem downgrade'u - użyj opcj
       <source>{0} was closed before finishing.
 
 If it reported an unsupported version, it only works with the Steam version of {1} it was built for, usually the latest one. If you did not close it, see the log for details.</source>
-      <translation type="unfinished">{0} was closed before finishing.
+      <translation>{0} został zamknięty przed zakończeniem.
 
-If it reported an unsupported version, it only works with the Steam version of {1} it was built for, usually the latest one. If you did not close it, see the log for details.</translation>
+Jeśli zgłosił nieobsługiwaną wersję, działa tylko z wersją Steam {1} , dla której została zbudowana, zazwyczaj z najnowszej. Jeśli go nie zamknąłeś, zobacz log, aby uzyskać szczegółowe informacje.</translation>
     </message>
     <message>
       <source>{0} exited with code {1}. See the log for details.</source>
@@ -17748,7 +17748,7 @@ Codziennie: {1}</translation>
     </message>
     <message>
       <source>Suppress pop-up notifications</source>
-      <translation type="unfinished">Suppress pop-up notifications</translation>
+      <translation>Wyłącz wyskakujące powiadomienia</translation>
     </message>
     <message>
       <source>Clear all</source>
@@ -23144,11 +23144,11 @@ flatpak remote- add -- user amethyst https: / / christdkn.github.io / Amethyst- 
     </message>
     <message>
       <source>Focus main window when a download is started</source>
-      <translation type="unfinished">Focus main window when a download is started</translation>
+      <translation>Przejdź do głównego okna po rozpoczęciu pobierania</translation>
     </message>
     <message>
       <source>Bring Amethyst to the front when a download link is clicked in your browser (nxm, modl, ror2mm and gale links). When off, downloads start in the background. The window still comes forward if a link needs your attention, such as choosing a game or dependencies, or opens a collection.</source>
-      <translation type="unfinished">Bring Amethyst to the front when a download link is clicked in your browser (nxm, modl, ror2mm and gale links). When off, downloads start in the background. The window still comes forward if a link needs your attention, such as choosing a game or dependencies, or opens a collection.</translation>
+      <translation>Przynieś Ametyst do przodu po kliknięciu na link do pobierania w przeglądarce (nxm, modl, ror2mm i linki do galerii). Po wyłączeniu pobieranie rozpocznie się w tle. Okno nadal pojawia się, jeśli link wymaga Twojej uwagi, np. wybieranie gry lub zależności lub otwiera kolekcję.</translation>
     </message>
     <message>
       <source>Run extractions at low CPU priority and, when supported, idle disk priority so they yield to other applications. Extraction speed is unaffected while the system is otherwise idle.</source>
@@ -23775,19 +23775,19 @@ flatpak remote- add -- user amethyst https: / / christdkn.github.io / Amethyst- 
     </message>
     <message>
       <source>Conflicting replacements within this mod</source>
-      <translation type="unfinished">Conflicting replacements within this mod</translation>
+      <translation>Konflikt zamienników w tym modze</translation>
     </message>
     <message>
       <source>Game resource</source>
-      <translation type="unfinished">Game resource</translation>
+      <translation>Zasób gry</translation>
     </message>
     <message>
       <source>Select the replacement to keep. Other files for the same resource will be disabled in this profile.</source>
-      <translation type="unfinished">Select the replacement to keep. Other files for the same resource will be disabled in this profile.</translation>
+      <translation>Wybierz zamiennik do przechowywania. Inne pliki dla tego samego zasobu zostaną wyłączone w tym profilu.</translation>
     </message>
     <message>
       <source>Keep selected file</source>
-      <translation type="unfinished">Keep selected file</translation>
+      <translation>Zachowaj wybrany plik</translation>
     </message>
     <message>
       <source>Mod(s) beaten</source>
@@ -23815,11 +23815,11 @@ flatpak remote- add -- user amethyst https: / / christdkn.github.io / Amethyst- 
     </message>
     <message>
       <source>{0} ({1})</source>
-      <translation type="unfinished">{0} ({1})</translation>
+      <translation>{0} ({1})</translation>
     </message>
     <message>
       <source>Updating conflict choices…</source>
-      <translation type="unfinished">Updating conflict choices…</translation>
+      <translation>Aktualizowanie wyborów konfliktów…</translation>
     </message>
     <message>
       <source>{0}  ({1})</source>
@@ -26783,7 +26783,7 @@ Najnowsza wersja:  {1}</translation>
     </message>
     <message>
       <source>Quit</source>
-      <translation type="unfinished">Quit</translation>
+      <translation>Wyjdź</translation>
     </message>
     <message>
       <source>Retained: existing, shared, or uncertain origin</source>
@@ -29534,7 +29534,7 @@ Publikowanie sprawia, że ta wersja jest zainstalowana przez jednego użytkownik
     <name>self._list</name>
     <message>
       <source>Stop {0}</source>
-      <translation type="unfinished">Stop {0}</translation>
+      <translation>Zatrzymaj {0}</translation>
     </message>
     <message>
       <source>Play {0}</source>
@@ -29688,11 +29688,11 @@ Publikowanie sprawia, że ta wersja jest zainstalowana przez jednego użytkownik
     </message>
     <message>
       <source>Mods with TIGER resources</source>
-      <translation type="unfinished">Mods with TIGER resources</translation>
+      <translation>Modyfikacje z zasobami TIGER</translation>
     </message>
     <message>
       <source>Mods with patch files</source>
-      <translation type="unfinished">Mods with patch files</translation>
+      <translation>Modyfikacje z plikami łatki</translation>
     </message>
     <message>
       <source>Mods with {0} archives</source>
