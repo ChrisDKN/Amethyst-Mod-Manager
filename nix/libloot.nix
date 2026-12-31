@@ -7,19 +7,19 @@
 
 buildPythonPackage (finalAttrs: {
   pname = "libloot";
-  version = "0.29.6";
+  version = "0.29.9";
   pyproject = true;
 
   src = fetchFromGitHub {
     owner = "loot";
     repo = "libloot";
-    rev = "136f3983c3eec7d377f83a7e7e0b0129aa5c8fe1";
-    hash = "sha256-Pz13z0uQfTeo47NJORfZ8n8ucqZdoLVGNIsrf2+OOGA=";
+    rev = "351331a61f648c8b145c36ab6ddd62152dbae432";
+    hash = "sha256-Cq8Ec2DRX4Mv64iPQ65U13e3MDW+W6zrbuW0Lakx1yQ=";
   };
 
   cargoDeps = rustPlatform.fetchCargoVendor {
     inherit (finalAttrs) src;
-    hash = "sha256-IQowGdrol/JFoh+hGfhwoJ2FumkvbuZsp8Xx/V2hFdw=";
+    hash = "sha256-uVkS8fkFke4BdZuypV1iqlBpVbm4Ks9SIzkJbKK6CIM=";
   };
 
   nativeBuildInputs = [

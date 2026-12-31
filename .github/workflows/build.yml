@@ -141,7 +141,7 @@ jobs:
     name: libloot (Arch / cp314)
     if: ${{ inputs.build_appimage }}
     env:
-      LIBLOOT_TAG: "0.29.8"
+      LIBLOOT_TAG: "0.29.9"
     strategy:
       fail-fast: false
       matrix:

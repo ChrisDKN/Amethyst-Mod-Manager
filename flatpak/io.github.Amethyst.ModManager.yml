@@ -161,8 +161,8 @@ modules:
     sources:
       - type: git
         url: https://github.com/loot/libloot.git
-        tag: 0.29.8
-        commit: d0cda3f8eea61899e86aadc8be8627c6c8e2a69d
+        tag: 0.29.9
+        commit: 351331a61f648c8b145c36ab6ddd62152dbae432
       - cargo-sources.json
 
   - name: amethyst-mod-manager

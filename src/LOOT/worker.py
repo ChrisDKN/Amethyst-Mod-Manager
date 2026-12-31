@@ -156,6 +156,22 @@ def _cleanup():
         worker.close()
 
 
+def _load_masterlist(db, masterlist: str, prelude: str | None, log_fn):
+    """Load the masterlist, using its built-in prelude if the separate one is too large."""
+    if prelude:
+        try:
+            db.load_masterlist_with_prelude(masterlist, prelude)
+            return
+        except ValueError as exc:
+            # libloot 0.29.9+ caps YAML alias expansion at 100,000 nodes. The
+            # separate prelude has every translation, which exceeds that for
+            # large masterlists; the built-in one is English only and fits.
+            if "alias expansion exceeded" not in str(exc):
+                raise
+            log_fn("Using the masterlist's built-in prelude (LOOT's separate one is too large).")
+    db.load_masterlist(masterlist)
+
+
 def _serve(root: Path, parent_pid: int, *, report_progress: bool = False):
     import ctypes
     import logging
@@ -198,10 +214,8 @@ def _serve(root: Path, parent_pid: int, *, report_progress: bool = False):
                                  request["game_root"], request["local"])
                 db = game.database()
                 if request.get("masterlist"):
-                    if request.get("prelude"):
-                        db.load_masterlist_with_prelude(request["masterlist"], request["prelude"])
-                    else:
-                        db.load_masterlist(request["masterlist"])
+                    _load_masterlist(db, request["masterlist"], request.get("prelude"),
+                                     log_fn=lambda m: send({"log": m}))
                 if request.get("userlist"):
                     from Utils.plugins.userlist import prepare_loot_userlist
                     userlist = prepare_loot_userlist(
