@@ -1,3 +1,4 @@
+import json
 import re
 import shutil
 from pathlib import Path
@@ -12,6 +13,13 @@ from Utils.mods.modlist import read_modlist
 
 _DEPLOYED_PROFILE = "Amethyst"
 _SHIMLOADERS = {"Thunderstore-unreal_shimloader", "0xFFF7-votv_shimloader"}
+# Manual installs keep the archive/display folder name and may carry no
+# Thunderstore meta.ini; route the known package under its repository ID.
+_PACKAGE_ID_ALIASES = {
+    "fusion": "NynrahGhost-Fusion",
+    "unreal_shimloader": "Thunderstore-unreal_shimloader",
+    "votv_shimloader": "0xFFF7-votv_shimloader",
+}
 
 
 _DEFINITION = {
@@ -81,7 +89,9 @@ class VoicesOfTheVoid(Ue5CustomGame):
 
     def _package_id(self, mod_name: str) -> str:
         meta = read_meta(self.get_effective_mod_staging_path() / mod_name / "meta.ini")
-        package_id = meta.package_id or mod_name
+        package_id = (meta.package_id
+                      or _PACKAGE_ID_ALIASES.get(mod_name.casefold(), "")
+                      or mod_name)
         if (package_id in {"", ".", ".."}
                 or any(c in package_id for c in "/\\\x00\r\n")):
             raise ValueError(f"Invalid mod folder name: {package_id!r}")
@@ -94,9 +104,10 @@ class VoicesOfTheVoid(Ue5CustomGame):
             return {}
         # Include package identity in Filegraph's per-mod variant key.
         return {
-            name: (root, (meta.package_id,), (), False)
+            name: (root, (self._package_id(name),), (), False)
             for name in mod_names
-            if (meta := read_meta(staging / name / "meta.ini")).package_id
+            if (read_meta(staging / name / "meta.ini").package_id
+                or name.casefold() in _PACKAGE_ID_ALIASES)
         }
 
     @property
@@ -139,7 +150,8 @@ class VoicesOfTheVoid(Ue5CustomGame):
                     if name != "[Overwrite]"}
         repository_mods = {name for name in packages
                            if read_meta(self.get_effective_mod_staging_path()
-                                        / name / "meta.ini").package_id}
+                                        / name / "meta.ini").package_id
+                           or name.casefold() in _PACKAGE_ID_ALIASES}
         for staged_rel, mod_name, dest, final in resolved:
             if dest == self._PREFIX_SKIP_DEST:
                 routed.append((staged_rel, mod_name, dest, final))
@@ -220,6 +232,17 @@ class VoicesOfTheVoid(Ue5CustomGame):
             (target.parent / "shimloader" / kind).mkdir(parents=True, exist_ok=True)
         log_fn(f"Wrote VotV shimloader profile ({len(packages)} packages).")
 
+    def _write_shimloader_log(self, root: Path) -> None:
+        """Record the exact argv the game is launched with.
+
+        The shimloader log makes it obvious that the loader flags are separate
+        arguments rather than one quoted shell string.
+        """
+        exe_rel = Path(getattr(self, "exe_name", ""))
+        target = root / exe_rel.parent / "shimloader-log.txt"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        write_atomic_text(target, json.dumps([exe_rel.name, *self.default_launch_args]))
+
     def _vfs_populate_ue5_layer_files(self, destination: Path, profile: str, log_fn) -> None:
         self._write_shimloader_profile(destination, profile, log_fn)
 
@@ -228,7 +251,9 @@ class VoicesOfTheVoid(Ue5CustomGame):
         super().deploy(log_fn=log_fn, mode=mode, profile=profile, progress_fn=progress_fn)
         if self.vfs_launch_enabled:
             return
-        self._write_shimloader_profile(self.get_game_path(), profile, log_fn or (lambda _: None))
+        root = self.get_game_path()
+        self._write_shimloader_profile(root, profile, log_fn or (lambda _: None))
+        self._write_shimloader_log(root)
         from Utils.deployment import _write_deploy_snapshot
         _write_deploy_snapshot(self.get_game_path(), self._ue5_runtime_snapshot_path(), log_fn=log_fn)
 
