@@ -18,10 +18,15 @@ failure, the partial temp file is removed so retries see a clean slate.
 
 from __future__ import annotations
 
+import errno
 import os
+import stat
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
+
+_NO_REPLACE_UNSUPPORTED = {errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP}
+_HARDLINK_UNSUPPORTED = {errno.EPERM, errno.ENOSYS, errno.EOPNOTSUPP, errno.EINVAL, errno.EMLINK}
 
 
 def filename_limit(directory: Path) -> int:
@@ -52,7 +57,30 @@ def rename_new(source: Path, destination: Path) -> None:
     rename.restype = ctypes.c_int
     if rename(-100, os.fsencode(source), -100, os.fsencode(destination), 1):
         error = ctypes.get_errno()
+        if error in _NO_REPLACE_UNSUPPORTED:
+            _rename_new_fallback(source, destination)
+            return
         raise OSError(error, os.strerror(error), str(destination))
+
+
+def _rename_new_fallback(source: Path, destination: Path) -> None:
+    """rename_new for filesystems without RENAME_NOREPLACE, such as eCryptfs and some FUSE mounts."""
+    if not stat.S_ISDIR(os.lstat(source).st_mode):
+        try:
+            os.link(source, destination, follow_symlinks=False)
+        except OSError as exc:
+            if exc.errno not in _HARDLINK_UNSUPPORTED:
+                raise
+        else:
+            try:
+                os.unlink(source)
+            except OSError:
+                os.unlink(destination)
+                raise
+            return
+    if os.path.lexists(destination):
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(destination))
+    os.rename(source, destination)
 
 
 def write_atomic(path: Path, data: bytes, *, suffix: str = ".tmp") -> None:

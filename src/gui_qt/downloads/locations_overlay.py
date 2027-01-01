@@ -107,9 +107,10 @@ class DownloadLocationsOverlay(OverlayBase):
             self._list.addItem(p)
 
     def _add(self):
+        from gui_qt.runtime.safe_emit import safe_emit
         from Utils.ui.portal import pick_folder
         pick_folder(self.tr("Add download folder"),
-                    lambda path: self._folder_picked.emit(path))
+                    lambda path: safe_emit(self._folder_picked, path))
 
     def _on_folder_picked(self, path):
         if not path or self._done:

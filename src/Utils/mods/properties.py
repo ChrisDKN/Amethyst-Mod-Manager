@@ -6,6 +6,7 @@ from io import StringIO
 from pathlib import Path
 
 from Utils.mods.metadata import meta_file_lock
+from Utils.mods.saved_metadata import PercentEscapes
 from Utils.mods.state import ModStateError
 
 
@@ -35,7 +36,8 @@ def _load(path):
     if path.is_symlink():
         raise ModStateError("unsafe_mod_path", "The mod metadata is a symbolic link.")
     raw = path.read_bytes() if path.exists() else None
-    cp = configparser.ConfigParser(allow_no_value=True, strict=False)
+    cp = configparser.ConfigParser(
+        allow_no_value=True, strict=False, interpolation=PercentEscapes())
     if raw is not None:
         try:
             cp.read_string(raw.decode("utf-8"))

@@ -409,17 +409,19 @@ def _parse_install_step(step_el: ET.Element) -> InstallStep:
     #   1. <visible><dependencies operator="And">…</dependencies></visible>
     #   2. <visible operator="And"><flagDependency …/></visible>
     #      (the <visible> element IS the composite dependency)
+    # Form 2 may also nest <dependencies> beside its other children, so only
+    # unwrap when <dependencies> is the sole child - otherwise the siblings'
+    # conditions would be dropped.
     visible_el = _find(step_el, "visible")
     if visible_el is not None:
-        deps_el = _find(visible_el, "dependencies")
-        if deps_el is not None:
-            step.visible_condition = _parse_dependency(deps_el)
+        sub_deps = [_parse_dependency(child) for child in visible_el]
+        if len(sub_deps) == 1 and sub_deps[0].dep_type == "composite":
+            step.visible_condition = sub_deps[0]
         else:
-            # <visible> itself is the composite dependency node
-            operator = visible_el.get("operator", "And")
-            sub_deps = [_parse_dependency(child) for child in visible_el]
             step.visible_condition = Dependency(
-                dep_type="composite", operator=operator, sub_deps=sub_deps
+                dep_type="composite",
+                operator=visible_el.get("operator", "And"),
+                sub_deps=sub_deps,
             )
 
     # Groups

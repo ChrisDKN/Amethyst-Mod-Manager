@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from gui_qt.appearance.theme import active_palette, _c, _tinted_icon_url, contrast_text
+from gui_qt.dialogs.base import CardMover
 
 
 def _fmt_size_bytes(b: int) -> str:
@@ -109,6 +110,7 @@ class NexusFileChooser(QWidget):
 
         # Centered card.
         self._card = QFrame(self)
+        self._mover = CardMover(self._card)
         self._card.setObjectName("_FileChooserCard")
         self._card.setStyleSheet(
             f"#_FileChooserCard {{ background:{_c(p,'BG_PANEL')};"
@@ -263,8 +265,7 @@ class NexusFileChooser(QWidget):
         w = min(self.CARD_W, self._host.width() - 40)
         h = min(self.CARD_H, self._host.height() - 40)
         self._card.setFixedSize(max(320, w), max(240, h))
-        self._card.move((self.width() - self._card.width()) // 2,
-                        (self.height() - self._card.height()) // 2)
+        self._mover.place()
 
     def _pick(self):
         files = [self._list.item(i).data(Qt.UserRole)

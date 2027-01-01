@@ -147,7 +147,8 @@ def probe_audio(log=None):
     if not exe:
         raise WabbajackError("Install FFmpeg with Vorbis decoding and PCM WAV encoding for the required BSA audio fixes")
     for flag, codec in (("-decoders", "vorbis"), ("-encoders", "pcm_s16le")):
-        result = subprocess.run([exe, "-hide_banner", flag], capture_output=True, text=True, timeout=15)
+        result = subprocess.run([exe, "-hide_banner", flag], capture_output=True,
+                                text=True, encoding="utf-8", errors="replace", timeout=15)
         emit(log, "bsa.ffmpeg.probe", executable=exe, flag=flag, codec=codec,
              exit_code=result.returncode, found=any(codec == word for word in result.stdout.split()),
              stderr=result.stderr[-1000:])

@@ -577,7 +577,7 @@ def _stored_exe_matches(stored_exe: str, rel_parts: list[str]) -> bool:
     return stored_parts[-1] == rel_parts[0]
 
 
-def find_heroic_game_info_by_exe(exe_name: str, *, accept_install=None) -> "tuple[Path, Path | None, str] | None":
+def find_heroic_game_info_by_exe(exe_name: str, *, accept_install=None, memo=None) -> "tuple[Path, Path | None, str] | None":
     """
     Full Heroic detection workflow keyed by executable name from the handler:
 
@@ -593,17 +593,25 @@ def find_heroic_game_info_by_exe(exe_name: str, *, accept_install=None) -> "tupl
 
     Used for games like Subnautica Below Zero where the handler provides
     SubnauticaZero.exe; we resolve appname (Foxglove), install path, and prefix.
+
+    Pass one *memo* dict to a run of calls to read each source only once.
     """
     rel = exe_name.replace("\\", "/").strip("/")
     rel_parts = [p.lower() for p in rel.split("/") if p]
     if not rel_parts:
         return None
     exe_lower = rel_parts[-1]
+    memo = {} if memo is None else memo
+    if "roots" not in memo:
+        memo["roots"] = [
+            (root, _load_epic_installed(root), _load_gog_installed(root),
+             _load_sideload_installed(root))
+            for root in _find_heroic_config_roots()]
+    walks = memo.setdefault("walks", {})
 
-    for heroic_root in _find_heroic_config_roots():
+    for heroic_root, epic_installed, gog_installed, sideloaded in memo["roots"]:
         # 1. Epic (Legendary) installed.json
-        installed = _load_epic_installed(heroic_root)
-        for app_name, entry in installed.items():
+        for app_name, entry in epic_installed.items():
             if not isinstance(entry, dict):
                 continue
             stored_exe = entry.get("executable", "")
@@ -626,7 +634,7 @@ def find_heroic_game_info_by_exe(exe_name: str, *, accept_install=None) -> "tupl
         # 3. GOG: check gog_store/installed.json for executable match.
         #    Heroic's GOG entries often have an empty "executable" field, so
         #    fall back to probing install_path for the exe filename.
-        for entry in _load_gog_installed(heroic_root):
+        for entry in gog_installed:
             if not isinstance(entry, dict):
                 continue
             app_id = str(entry.get("appName") or entry.get("app_name") or "")
@@ -644,16 +652,11 @@ def find_heroic_game_info_by_exe(exe_name: str, *, accept_install=None) -> "tupl
                 matched = _stored_exe_matches(stored_exe, rel_parts)
             else:
                 # Scan install_path for the exe (case-insensitive, recursive).
-                try:
-                    for candidate in install_path.rglob("*"):
-                        if not candidate.is_file() or candidate.name.lower() != exe_lower:
-                            continue
-                        cand_parts = [p.lower() for p in candidate.parts]
-                        if len(rel_parts) == 1 or cand_parts[-len(rel_parts):] == rel_parts:
-                            matched = True
-                            break
-                except OSError:
-                    pass
+                from Utils.launchers.lutris import _game_file_index
+                matched = any(
+                    _stored_exe_matches(candidate, rel_parts)
+                    and os.path.isfile(candidate)
+                    for candidate in _game_file_index(install_path, walks).get(exe_lower, ()))
 
             if not matched:
                 continue
@@ -665,7 +668,7 @@ def find_heroic_game_info_by_exe(exe_name: str, *, accept_install=None) -> "tupl
 
         # 4. Sideloaded apps: match the stored executable filename.
         #    No install_path is stored, so derive the game root from the exe.
-        for entry in _load_sideload_installed(heroic_root):
+        for entry in sideloaded:
             if not isinstance(entry, dict):
                 continue
             install = entry.get("install") or {}

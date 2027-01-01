@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import subprocess
 from Utils.launchers.steam import proton_run_command
+from Utils.wine.prefix import pfx_folder
 from pathlib import Path
 from typing import Callable
 
@@ -114,7 +115,7 @@ def register_bethesda_game_path(
     # calls us right after mkdir on a brand-new prefix. There, fall back to
     # "run" (its env carries no SteamAppId, so nothing shows in Steam anyway).
     verb = ("runinprefix"
-            if (Path(prefix_dir) / "pfx" / "user.reg").is_file() else "run")
+            if (pfx_folder(prefix_dir) / "user.reg").is_file() else "run")
     all_ok = True
     run_command = run_command or subprocess.run
     from Utils.wine.registry import prefix_architecture
@@ -134,7 +135,8 @@ def register_bethesda_game_path(
         try:
             result = run_command(
                 cmd, env=env,
-                capture_output=True, text=True, timeout=60,
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=60,
             )
         except RegistryRegistrationError:
             raise

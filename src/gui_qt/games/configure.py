@@ -149,6 +149,8 @@ class _ScanSignals(QObject):
     #    launcher the game was detected on, in detection-priority order -
     #    and auto_apply: False for the candidates-only rescan that fills the
     #    launcher picker of an already-configured game)
+    plugin_installs_found = Signal(object, bool)
+    # ^ plugin candidates that arrived after game_found, and auto_apply
     drive_scan_found = Signal(object)       # (path|None) - full-drive Scan button
     prefix_found = Signal(object, object, object, object, object, object)
     # ^ (path|None, source|None, lutris_slug|None, faugus_gameid|None, bottles_program|None, scan gen)
@@ -176,6 +178,8 @@ class _ScanSignals(QObject):
     # Game-version probe → GUI thread. Parsing the exe's version resource reads
     # the whole binary, so it runs off the GUI thread.
     version_found = Signal(object, object)                    # (path, version|"")
+    game_tools_progress = Signal(int, int, str)
+    game_tools_done = Signal(str)
 
 
 class ConfigureGameView(QWidget):
@@ -230,6 +234,7 @@ class ConfigureGameView(QWidget):
         self._sig = _ScanSignals()
         g = self._guard
         self._sig.game_found.connect(g(self._on_game_found))
+        self._sig.plugin_installs_found.connect(g(self._on_plugin_installs_found))
         self._sig.drive_scan_found.connect(g(self._on_drive_scan_found))
         self._sig.prefix_found.connect(g(self._on_prefix_found))
         self._sig.game_picked.connect(g(self._on_game_picked))
@@ -248,6 +253,8 @@ class ConfigureGameView(QWidget):
         self._sig.staging_move_done.connect(g(self._on_staging_move_done))
         self._sig.flatpak_grant_done.connect(g(self._on_flatpak_grant_done))
         self._sig.version_found.connect(g(self._on_version_found))
+        self._sig.game_tools_progress.connect(g(self._on_game_tools_progress))
+        self._sig.game_tools_done.connect(g(self._on_game_tools_done))
         # Action-button tails of the location rows, equalised once built.
         self._action_tails: list[QWidget] = []
         # Built by _build_options_panel, which runs after _build_image_panel.
@@ -571,12 +578,15 @@ class ConfigureGameView(QWidget):
             self._duplicate_btn.setToolTip(self.tr("Create a fresh instance with independent locations, mods and profiles.") if supported
                                           else self.tr("This handler must declare independent instance support and its write targets."))
             bb.addWidget(self._duplicate_btn)
-        if configured:
+        # An unavailable game (moved, deleted, drive unplugged) can still be removed.
+        if configured or (has_locations
+                          and not getattr(self._game, "_instance_draft", False)):
             self._remove_btn = QPushButton(self.tr("Remove Instance"))
             self._remove_btn.setObjectName("DangerButton")
             self._remove_btn.setCursor(Qt.PointingHandCursor)
             self._remove_btn.clicked.connect(self._on_remove)
             bb.addWidget(self._remove_btn)
+        if configured:
             self._clean_btn = QPushButton(self.tr("Clean Game Folder"))
             self._clean_btn.setObjectName("DangerButton")
             self._clean_btn.setCursor(Qt.PointingHandCursor)
@@ -904,12 +914,12 @@ class ConfigureGameView(QWidget):
         for rb in (self._rb_symlink, self._rb_hardlink, self._rb_vfs):
             if rb is not None:
                 rb.toggled.connect(lambda *_: self._refresh_identity_chips())
-        ov.addWidget(self._divider())
 
         self._runtime_group = None
         self._runtime_buttons = {}
         if (hasattr(self._game, "get_runtime_mode")
                 and hasattr(self._game, "set_runtime_mode")):
+            ov.addWidget(self._divider())
             ov.addWidget(self._sub_header(self.tr("Game Runtime")))
             self._runtime_group = QButtonGroup(self)
             rrow = QHBoxLayout()
@@ -928,10 +938,12 @@ class ConfigureGameView(QWidget):
             current_runtime = self._game.get_runtime_mode()
             if current_runtime in self._runtime_buttons:
                 self._runtime_buttons[current_runtime].setChecked(True)
-            ov.addWidget(self._divider())
 
         # hasattr-gated option checkboxes (mirrors the Tk panel).
-        ov.addWidget(self._sub_header(self.tr("Behaviour")))
+        behaviour_divider = self._divider()
+        behaviour_header = self._sub_header(self.tr("Behaviour"))
+        ov.addWidget(behaviour_divider)
+        ov.addWidget(behaviour_header)
         ov.addLayout(self._opt_grid)
         self._opt_checks: dict[str, QCheckBox] = {}
 
@@ -976,7 +988,7 @@ class ConfigureGameView(QWidget):
                   hasattr(self._game, "set_auto_4gb_patch"), full=True)
         add_check("auto_deploy",
                   self.tr("Auto deploy (deploy automatically on enable/disable/reorder)"),
-                  True, full=True)
+                  getattr(self._game, "supports_auto_deploy", True), full=True)
         add_check("prefer_appimage", self.tr("Prefer AppImage"),
                   hasattr(self._game, "set_prefer_appimage"))
         add_check("archive_invalidation",
@@ -1045,6 +1057,9 @@ class ConfigureGameView(QWidget):
         add_check("me3_mem_patch",
                   self.tr("Raise the game's memory limits (me3)"),
                   hasattr(self._game, "set_me3_mem_patch"))
+        if not self._opt_checks:
+            behaviour_divider.hide()
+            behaviour_header.hide()
 
         # BG3 patch-version radios.
         self._patch_group = None
@@ -1681,22 +1696,53 @@ class ConfigureGameView(QWidget):
         from Utils.ui.portal import pick_folder
         signal = self._sig.game_picked
         pick_folder("Select game install folder",
-                    lambda path: safe_emit(signal, path))
+                    lambda path: safe_emit(signal, path),
+                    direct_access=True)
 
     def _on_game_picked(self, path):
         if path:
             self._set_game(Path(path), source="manual")
+            self._warn_unreachable_pick(path, self._game_status)
+
+    def _warn_unreachable_pick(self, path, status):
+        """Explain a picked folder that the Flatpak sandbox can't use directly."""
+        from Utils.environment.sandbox import (
+            flatpak_blocked_path_hint, is_document_portal_path,
+        )
+        if is_document_portal_path(path):
+            message = self.tr(
+                "Flatpak only gave a temporary alias for this folder, which "
+                "Proton can't open. Type the real folder path instead.")
+        elif flatpak_blocked_path_hint(path):
+            message = self.tr(
+                "Flatpak can't access this folder yet. Save to grant access.")
+        else:
+            return
+        status.setText(message)
+        status.setStyleSheet(f"color:{self._c('TEXT_WARN')};")
 
     def _browse_prefix(self):
         from Utils.ui.portal import pick_folder
         signal = self._sig.prefix_picked
         pick_folder("Select Proton/Wine prefix (pfx)",
-                    lambda path: safe_emit(signal, path))
+                    lambda path: safe_emit(signal, path),
+                    direct_access=True)
 
     def _on_prefix_picked(self, path):
         if path:
+            from Utils.wine.prefix import can_be_prefix, normalize_prefix_path
             self._prefix_scan_gen += 1
-            self._set_prefix(Path(path), source="manual")
+            prefix = normalize_prefix_path(Path(path))
+            self._set_prefix(prefix, source="manual")
+            if not can_be_prefix(prefix):
+                self._show_not_a_prefix()
+            self._warn_unreachable_pick(path, self._prefix_status)
+
+    def _show_not_a_prefix(self):
+        self._prefix_status.setText(self.tr(
+            "This folder is not a Proton prefix. Select the game's pfx folder, "
+            "or leave this empty."))
+        self._prefix_status.setStyleSheet(f"color:{self._c('TEXT_ERR')};")
 
     def _browse_appimage(self):
         from Utils.ui.portal import pick_file
@@ -1728,7 +1774,8 @@ class ConfigureGameView(QWidget):
         from Utils.ui.portal import pick_folder
         signal = self._sig.saves_picked
         pick_folder("Select saves folder",
-                    lambda path: safe_emit(signal, path))
+                    lambda path: safe_emit(signal, path),
+                    direct_access=True)
 
     def _on_saves_picked(self, path):
         if not path:
@@ -1737,6 +1784,7 @@ class ConfigureGameView(QWidget):
         self._saves_edit.setText(str(path))
         self._saves_status.setText(self.tr("Custom saves folder selected."))
         self._saves_status.setStyleSheet(f"color:{self._c('TEXT_OK')};")
+        self._warn_unreachable_pick(path, self._saves_status)
 
     def _clear_saves(self):
         self._custom_saves = None
@@ -1837,12 +1885,41 @@ class ConfigureGameView(QWidget):
         from Utils.app_log import app_log
         g = game if game is not None else self._game
         gen = self._scan_gen if gen is None else gen
-        candidates = discover_installations(g, log_fn=app_log)
+        shown = []
+
+        def show_builtin(found):
+            # Launcher plugins can take far longer than the built-in lookups.
+            shown.extend(found)
+            if self._scan_gen == gen:
+                safe_emit(self._sig.game_found, found, auto_apply)
+
+        candidates = discover_installations(
+            g, log_fn=app_log, on_builtin=show_builtin)
         if self._scan_gen != gen:
             app_log("[Configure Game] Dropping scan results - the profile "
                     "changed while the scan was running")
             return
-        safe_emit(self._sig.game_found, candidates, auto_apply)
+        if not shown:
+            safe_emit(self._sig.game_found, candidates, auto_apply)
+        elif len(candidates) > len(shown):
+            safe_emit(self._sig.plugin_installs_found,
+                      candidates[len(shown):], auto_apply)
+
+    def _on_plugin_installs_found(self, candidates, auto_apply):
+        """Add late plugin installs to the picker, keeping the current choice."""
+        def key(c):
+            return c["source"], c.get("provider_id"), c["id"]
+
+        known = {key(c) for c in self._install_choices}
+        extra = [c for c in candidates if key(c) not in known
+                 and (auto_apply or not _is_strict_path_ancestor(
+                     c["path"], self._found_path))]
+        if not extra:
+            return
+        paths = {Path(c["path"]) for c in extra}
+        self._show_install_choices(
+            [c for c in self._install_choices
+             if c["source"] != "current" or Path(c["path"]) not in paths] + extra)
 
     def _on_game_found(self, candidates, auto_apply):
         self._populate_install_choices(candidates)
@@ -1915,6 +1992,9 @@ class ConfigureGameView(QWidget):
                                 else "detect"),
                             "executable": None})
         choices.extend(candidates)
+        self._show_install_choices(choices)
+
+    def _show_install_choices(self, choices):
         self._install_choices = choices
         # Launcher names are brands and stay untranslated; the shortcut entry
         # is a description, so it goes through tr().
@@ -1980,7 +2060,7 @@ class ConfigureGameView(QWidget):
             self._install_buttons_layout.addWidget(button)
             self._install_buttons.append(button)
         self._install_row.setVisible(len(choices) >= 2)
-        self._sync_install_buttons(cur)
+        self._sync_install_buttons(self._found_path)
 
     def _clear_install_buttons(self):
         for button in self._install_buttons:
@@ -2293,12 +2373,12 @@ class ConfigureGameView(QWidget):
         )
 
     def _on_save(self):
-        from Utils.games.instances import InstanceError, registry_lock
+        from Utils.games.instances import InstanceError, registry_lock, validate_once
         try:
             if getattr(self._game, "_instance_draft", False):
                 self._save_configuration()
                 return
-            with registry_lock():
+            with registry_lock(), validate_once():
                 self._save_configuration()
         except (InstanceError, OSError, RuntimeError) as exc:
             self._game_status.setText(str(exc))
@@ -2463,6 +2543,12 @@ class ConfigureGameView(QWidget):
                 self._prefix_status.setText(self.tr(
                     "Select the Proton prefix used by this BG3 installation."))
                 self._prefix_status.setStyleSheet(f"color:{self._c('TEXT_ERR')};")
+                return
+
+        if self._found_prefix is not None and not self._uses_appimage_path:
+            from Utils.wine.prefix import can_be_prefix
+            if not can_be_prefix(self._found_prefix):
+                self._show_not_a_prefix()
                 return
 
         if staging_root is not None and _path_is_same_or_descendant(
@@ -2751,6 +2837,44 @@ class ConfigureGameView(QWidget):
         except Exception as exc:
             print(f"[gui_qt] profile structure create failed: {exc}", flush=True)
 
+        ensure_tools = getattr(self._game, "ensure_game_tools", None)
+        if callable(ensure_tools):
+            self._destructive_busy = True
+            self._save_btn.setEnabled(False)
+            self._set_destructive_enabled(False)
+            self._game_status.setText(self.tr("Preparing game tools…"))
+            sig = self._sig
+
+            def worker():
+                from Utils.app_log import app_log
+                try:
+                    ensure_tools(log_fn=app_log, progress_fn=lambda done, total, message:
+                                 safe_emit(sig.game_tools_progress, done, total, message))
+                except Exception as exc:
+                    app_log(str(exc))
+                    safe_emit(sig.game_tools_done, str(exc))
+                else:
+                    safe_emit(sig.game_tools_done, "")
+
+            threading.Thread(target=worker, daemon=True, name="install-game-tools").start()
+            return
+        self._finish_game_setup()
+
+    def _on_game_tools_progress(self, done, total, message):
+        self._game_status.setText(
+            self.tr("{0} ({1}%)").format(message, done * 100 // total)
+            if total else message)
+
+    def _on_game_tools_done(self, error):
+        self._destructive_busy = False
+        self._save_btn.setEnabled(True)
+        self._set_destructive_enabled(True)
+        if error:
+            from Utils.ui.hooks import warn
+            warn(self.tr("Game tool setup failed"), error)
+        self._finish_game_setup()
+
+    def _finish_game_setup(self):
         if not self._install_prefix_deps():
             self._on_done(True, False)
 
@@ -2832,16 +2956,22 @@ class ConfigureGameView(QWidget):
     def _install_prefix_deps(self) -> bool:
         game = self._game
         prefix = game.get_prefix_path() if hasattr(game, "get_prefix_path") else None
-        if not (prefix and Path(prefix).is_dir()):
-            return False
-        prefix = Path(prefix)
-
         deps = list(getattr(game, "auto_install_deps", []))
         components = list(getattr(game, "winetricks_components", []))
-        if not deps and not components:
+        if not prefix or not (deps or components):
+            return False
+        prefix = Path(prefix)
+        if prefix.name == "pfx" and prefix.parent.is_dir():
+            try:
+                prefix.mkdir(exist_ok=True)     # never launched: set up below
+            except OSError:
+                pass
+        if not prefix.is_dir():
             return False
 
         def _worker(app_log, progress):
+            nonlocal prefix
+            from Utils.wine.prefix import ensure_prefix_ready, normalize_prefix_path
             from Utils.wine.protontricks import (
                 D3D_DEP_KEY,
                 VCREDIST_DEP_KEY,
@@ -2873,6 +3003,19 @@ class ConfigureGameView(QWidget):
             failed: list[str] = []
 
             app_log(f"{game.name}: checking prefix dependencies …")
+
+            if not (prefix / "drive_c").is_dir():
+                proton_script, env = _ensure_proton()
+                if proton_script is not None:
+                    if not ensure_prefix_ready(proton_script, env, log_fn=app_log):
+                        app_log(f"{game.name}: the Proton prefix could not be set up.")
+                        return {"installed": [], "skipped": [],
+                                "failed": deps + components}
+                    ready = normalize_prefix_path(prefix)
+                    if ready != prefix:
+                        # A new Heroic/Faugus prefix gets its drive_c inside pfx/.
+                        prefix = ready
+                        game.set_prefix_path(ready)
 
             for index, dep in enumerate(deps):
                 progress(index, dep)
@@ -3080,8 +3223,10 @@ class ConfigureGameView(QWidget):
     def _on_remove(self):
         if self._destructive_busy:
             return
+        from Utils.deployment.pipeline import missing_restore_paths
         from gui_qt.dialogs.confirm import ConfirmOverlay
 
+        missing_paths = missing_restore_paths(self._game)
         msg = self.tr(
             "Remove {0} from Amethyst? The game will be restored and its "
             "instance configuration removed.\n\n"
@@ -3089,17 +3234,24 @@ class ConfigureGameView(QWidget):
             "saves), overwrite files, and installed tools. Downloaded archives "
             "and deployment recovery backups are kept.\n\n"
             "This cannot be undone.").format(self._game.name)
+        if missing_paths:
+            msg += "\n\n" + self.tr(
+                "Amethyst could not find the locations below from the previous "
+                "deployment, so files there cannot be restored. If the drive is "
+                "disconnected, reconnect it before removing.")
 
         def confirmed(ok):
             if ok:
-                self._do_remove(delete_data=dialog.checkbox_checked())
+                self._do_remove(delete_data=dialog.checkbox_checked(),
+                                missing_paths=missing_paths)
 
         dialog = ConfirmOverlay.show_over(
             self, self.tr("Remove Instance - {0}").format(self._game.name),
-            msg, confirmed, card_h=300,
+            msg, confirmed, card_h=460 if missing_paths else 300,
+            list_items=[str(path) for path in missing_paths] or None,
             checkbox_label=self.tr("Also delete mods and instance data"))
 
-    def _do_remove(self, *, delete_data=False):
+    def _do_remove(self, *, delete_data=False, missing_paths=()):
         if self._destructive_busy:
             return
         self._destructive_busy = True
@@ -3113,7 +3265,8 @@ class ConfigureGameView(QWidget):
             from amethyst_backend.game_instances import remove_instance
             from Utils.app_log import app_log
             try:
-                remove_instance(g, app_log, delete_data=delete_data)
+                remove_instance(g, app_log, delete_data=delete_data,
+                                missing_paths=missing_paths)
             except Exception as exc:
                 safe_emit(sig.remove_failed, str(exc))
                 return

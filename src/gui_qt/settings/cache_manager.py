@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 from gui_qt.dialogs.base import OverlayBase
 from gui_qt.appearance.theme import active_palette, close_button, _c
 from gui_qt.dialogs.confirm import ConfirmOverlay
+from gui_qt.runtime.safe_emit import safe_emit
 from Utils.config_paths import get_download_cache_dir
 
 # Sentinel key (in the checkbox / size-label dicts) for the orphaned-temp row -
@@ -264,13 +265,11 @@ class CacheManagerOverlay(OverlayBase):
                 except Exception as exc:
                     errors.append(str(exc))
                 if errors:
-                    from gui_qt.runtime.safe_emit import safe_emit
                     safe_emit(self._migration_failed, "\n".join(errors))
                 app_cache = get_download_cache_dir() / ".amethyst"
                 if app_cache.is_dir() and app_cache.name not in names:
                     names.append(app_cache.name)
             except Exception as exc:
-                from gui_qt.runtime.safe_emit import safe_emit
                 safe_emit(self._migration_failed, str(exc))
             try:
                 from Utils.config_paths import get_wabbajack_cache_dir
@@ -278,28 +277,21 @@ class CacheManagerOverlay(OverlayBase):
                 if cache.is_dir() and cache.name not in names:
                     names.append(cache.name)
             except Exception as exc:
-                from gui_qt.runtime.safe_emit import safe_emit
                 safe_emit(self._migration_failed, str(exc))
             try:
                 from Utils.downloads.cache import game_cache_sizes
                 sizes = dict(game_cache_sizes(names))
             except Exception:
                 sizes = {}
-            try:
-                self._sizes_ready.emit(sizes)
-            except (RuntimeError, TypeError):
-                return   # widget destroyed mid-scan (signal C++ object gone)
+            safe_emit(self._sizes_ready, sizes)
             try:
                 from Utils.downloads.cache import orphaned_tmp_scan
                 dirs, nbytes = orphaned_tmp_scan()
             except Exception:
                 dirs, nbytes = [], 0
-            try:
-                self._orphans_ready.emit(len(dirs), nbytes)
-                from Utils.wabbajack.maintenance import cache_items
-                self._wabbajack_ready.emit(cache_items())
-            except (RuntimeError, TypeError):
-                pass
+            safe_emit(self._orphans_ready, len(dirs), nbytes)
+            from Utils.wabbajack.maintenance import cache_items
+            safe_emit(self._wabbajack_ready, cache_items())
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -473,10 +465,7 @@ class CacheManagerOverlay(OverlayBase):
                     errors += e2
             except Exception as exc:
                 errors.append(str(exc))
-            try:
-                self._clear_done.emit(cleared, errors)
-            except (RuntimeError, TypeError):
-                pass
+            safe_emit(self._clear_done, cleared, errors)
 
         threading.Thread(target=worker, daemon=True).start()
 

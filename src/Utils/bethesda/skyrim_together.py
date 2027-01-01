@@ -67,7 +67,7 @@ def prepare_compatibility(proton_script, env, *, exe_name=EXE_NAME,
         from Utils.launchers.steam import proton_run_command
         command = proton_run_command(proton_script, "run", *args, env=env)
     result = subprocess.run(command, env=env, capture_output=True, text=True,
-                            timeout=60)
+                            encoding="utf-8", errors="replace", timeout=60)
     if result.returncode:
         detail = (result.stderr or result.stdout or "").strip()[-500:]
         raise RuntimeError(f"Could not set Skyrim Together Windows 10 compatibility: {detail}")

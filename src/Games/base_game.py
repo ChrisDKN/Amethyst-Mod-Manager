@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from functools import wraps
@@ -33,6 +34,12 @@ if TYPE_CHECKING:
 # DLL plugins need the VC++ x64 runtime and Community Shaders / ENB need the
 # fxc2 d3dcompiler_47. Installed via the Proton-menu installers, not winetricks.
 MODERN_DIRECTX_DEPS = ["vcredist", "d3dcompiler_47"]
+
+# Shared conflict_ignore_filenames globs for mod readmes. Never widen these to
+# "*read*.txt": it also matches required files such as "...multithreaded_english.txt".
+README_FILENAMES = frozenset({
+    "*readme*.txt", "*read me*.txt", "*read_me*.txt", "*read-me*.txt",
+})
 
 
 # Shared serialisation tables for load_paths/save_paths. Note that we map both
@@ -230,6 +237,10 @@ class BaseGame(ABC):
     # target and idempotent post-deploy steps.  See BethesdaBase for the first
     # opted-in family.
     supports_incremental_deploy: bool = False
+
+    # Offer the auto-deploy option. Set False for games whose deploys are too
+    # slow to run after every modlist change; any saved value is then ignored.
+    supports_auto_deploy: bool = True
 
     # Opt-in for a third VFS choice in deploy-method controls. ProfileVFSGameMixin
     # provides the launch-time overlay implementation; handlers such as OpenMW
@@ -2485,6 +2496,8 @@ class BaseGame(ABC):
     @property
     def auto_deploy(self) -> bool:
         """If True, the manager will automatically deploy after every filemap rebuild."""
+        if not self.supports_auto_deploy:
+            return False
         return self._load_settings().get("auto_deploy", False)
 
     @auto_deploy.setter
@@ -2582,11 +2595,12 @@ class BaseGame(ABC):
                 return found
         try:
             from Utils.launchers.lutris import find_lutris_game_info_by_exe
+            memo = {}
             for exe in [getattr(self, "exe_name", None),
                         *(getattr(self, "exe_name_alts", []) or [])]:
                 if not exe:
                     continue
-                info = find_lutris_game_info_by_exe(exe)
+                info = find_lutris_game_info_by_exe(exe, memo=memo)
                 if info is not None and info[1] is not None:
                     return info[1]
         except Exception:
@@ -2625,6 +2639,49 @@ class BaseGame(ABC):
             pass
         return None
 
+    # Lets refresh_paths() skip a reload that would load the same values again.
+    _paths_loads: int = 0
+    _paths_loaded: "tuple | None" = None
+    _paths_loaded_at: float = 0.0
+    _PATHS_RETRY_SECONDS = 5.0
+
+    def _paths_files_key(self) -> tuple:
+        """Identity of the active profile and the files its paths come from."""
+        from Utils.profiles.state import state_signature
+        try:
+            info = os.stat(self._paths_file)
+            saved = (info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size)
+        except OSError:
+            saved = None
+        profile = self._active_profile_dir
+        return (str(profile), saved,
+                state_signature(profile) if profile is not None else None)
+
+    def _paths_values(self) -> tuple:
+        return (*(getattr(self, name, None) for name in (
+            "_game_path", "_prefix_path", "_prefix_path_cleared", "_staging_path",
+            "_deploy_mode", "_save_path_override", "_shortcut_appid")),
+            self._save_paths_extra())
+
+    def _paths_settled(self) -> bool:
+        """False while loading again could still locate a missing prefix."""
+        return self._prefix_path_cleared or (
+            self._prefix_path is not None and self._prefix_path.is_dir())
+
+    def refresh_paths(self, *, force: bool = False) -> None:
+        """Run load_paths() unless the same profile and saved config are already loaded."""
+        files = self._paths_files_key()
+        if (not force and self._paths_loaded == (files, self._paths_values())
+                and (time.monotonic() - self._paths_loaded_at < self._PATHS_RETRY_SECONDS
+                     or self._paths_settled())):
+            return
+        loads = self._paths_loads
+        self.load_paths()
+        # Another thread loading at the same time may have mixed in its profile.
+        if self._paths_loads == loads + 1:
+            self._paths_loaded_at = time.monotonic()
+            self._paths_loaded = (files, self._paths_values())
+
     def load_paths(self, *, read_only: bool = False, prefix_fallback: bool = True) -> bool:
         """Load path configuration from the user config directory.
 
@@ -2633,6 +2690,8 @@ class BaseGame(ABC):
         :meth:`_find_prefix_for_load` rather than overriding this method.
         Disable ``prefix_fallback`` to retain the saved prefix choice.
         """
+        self._paths_loads += 1
+        self._paths_loaded = None
         if not read_only:
             self._migrate_old_config()
         if not self._paths_file.exists():

@@ -26,7 +26,8 @@ from Utils.filegraph.adapter import (
 from Utils.filegraph.models import (
     AssetCopy, CatalogStatus, ConflictState, ConflictSummary, DeployedStateEntry,
     DeployEntry, DeploymentPlan, FileGraphBusy, FileGraphCancelled,
-    FileGraphLockBusy, FileGraphRecoveryRequired, FileGraphStale, ModFile, OperationRecord,
+    FileGraphLockBusy, FileGraphModsMissing, FileGraphRecoveryRequired, FileGraphStale,
+    ModFile, OperationRecord,
     RefreshProgress, ResolutionDelta, SnapshotExport, Winner,
 )
 from Utils.filegraph.native import (
@@ -675,7 +676,8 @@ class ProfileSession:
             self.adapter.prepare_profile_rules(
                 refresh_rules=hint_kind not in {
                     "toggle", "enable", "disable",
-                })
+                }, cancel=cancel)
+            builds_resources = callable(getattr(self.adapter.game, "filegraph_resource_claims", None))
             if operation_hint is None:
                 operation_hint = {"kind": "full", "mods": []}
             previous = operation_hint.get("_blacklist_previous")
@@ -693,6 +695,10 @@ class ProfileSession:
             for special in (OVERWRITE_NAME, ROOT_FOLDER_NAME):
                 wanted.append((
                     special, special.lower(), self.adapter.variant_key(special)))
+            if builds_resources:
+                variants = self.library.variant_keys()
+                wanted = [(name, key, self.adapter.cached_variant_key(
+                    name, variants.get(key, ()))) for name, key, _variant in wanted]
             current_rules = self.adapter._ignore_rules
             changed_files = changed_folders = ()
             if previous_rules is not None:
@@ -739,6 +745,9 @@ class ProfileSession:
 
                 self.library.replace_mod_manifests(
                     affected_batches(), cancel=cancel)
+                if builds_resources:
+                    wanted = [(name, key, self.adapter.variant_key(name))
+                              for name, key, _variant in wanted]
             variants = self.library.variant_keys()
             for mod_name, mod_key, variant_key in wanted:
                 if variant_key in variants.get(mod_key, frozenset()):
@@ -754,7 +763,7 @@ class ProfileSession:
                     catalog_manifest=catalog_manifest)
                 self.library.replace_mod_manifest(batch, cancel=cancel)
                 variants.setdefault(mod_key, frozenset())
-                variants[mod_key] = variants[mod_key] | {variant_key}
+                variants[mod_key] = variants[mod_key] | {batch["variant_key"]}
             if not missing_manifests:
                 self._blacklist_catalog_hash = current_blacklist_hash
             if missing_manifests:
@@ -768,8 +777,8 @@ class ProfileSession:
                 )
             status = self.library.status()
             archive_selection = tuple(
-                (mod_key, variant_key)
-                for _mod_name, mod_key, variant_key in wanted
+                (mod_key, self.adapter.variant_key(mod_name) if builds_resources else variant_key)
+                for mod_name, mod_key, variant_key in wanted
             )
             if (self._archive_inventory_generation != status.inventory_generation
                     or self._archive_selection != archive_selection):
@@ -1154,16 +1163,15 @@ class LibrarySession:
         if not self._refresh_lock.acquire(blocking=False):
             return None
         try:
-            status = self.status()
-            if not status.ready:
+            generation = getattr(self._native, "try_ready_generation", None)
+            if generation is None or (inventory_generation := generation()) is None:
                 return None
             key = str(Path(profile_dir).resolve(strict=False))
             with self._profiles_lock:
                 profile = self._profiles.get(key)
             if profile is None:
                 return None
-            return profile._try_inventory_snapshot(
-                status.inventory_generation)
+            return profile._try_inventory_snapshot(inventory_generation)
         finally:
             self._refresh_lock.release()
 
@@ -1184,6 +1192,8 @@ class LibrarySession:
         token = cancel or CancellationToken()
         with self._refresh_lock:
             session = self.open_profile(profile_dir)
+            if callable(getattr(self.game, "filegraph_resource_claims", None)):
+                session.adapter.prepare_profile_rules(cancel=token)
             batch = session.adapter.build_manifest(mod_name, cancel=token)
             return self.replace_mod_manifest(batch, cancel=token)
 
@@ -1198,7 +1208,7 @@ class LibrarySession:
             if token.is_cancelled():
                 raise FileGraphCancelled("filegraph refresh cancelled")
             adapter = self.open_profile(profile_dir).adapter
-            adapter.prepare_profile_rules()
+            adapter.prepare_profile_rules(cancel=token)
             root = {OVERWRITE_NAME: adapter.overwrite,
                     ROOT_FOLDER_NAME: adapter.root_folder}.get(
                         mod_name, adapter.staging / mod_name)
@@ -1402,17 +1412,29 @@ class LibrarySession:
                     profile_dir, progress=progress, cancel=token,
                     inventory=inventory, shared_batch=shared_batch)
             adapter = self.open_profile(profile_dir).adapter
-            adapter.prepare_profile_rules()
+            adapter.prepare_profile_rules(cancel=token)
             fingerprints = self.manifest_fingerprints()
             names = {_normalise_mod_key(name): name for name in fingerprints}
             previous = {_normalise_mod_key(name): value
                         for name, value in fingerprints.items()}
             variants = self.variant_keys()
-            roots = {entry.name: entry for entry in sorted(adapter.staging.iterdir())
-                     if entry.is_dir() and not entry.name.endswith("_separator")}
+            # A missing folder may only be an unplugged drive, so it never counts
+            # as "every mod was removed" for the profiles sharing this catalog.
+            mods_missing = not adapter.staging.is_dir()
+            if mods_missing:
+                from Utils.mods.modlist import read_modlist
+                if any(not entry.is_separator and entry.name != ROOT_FOLDER_NAME
+                       for entry in read_modlist(Path(profile_dir) / "modlist.txt")):
+                    raise FileGraphModsMissing(adapter.staging)
+                self.log(f"Mods folder is missing: {adapter.staging}. "
+                         "This profile has no mods, so it was loaded without it.")
+                roots = {}
+            else:
+                roots = {entry.name: entry for entry in sorted(adapter.staging.iterdir())
+                         if entry.is_dir() and not entry.name.endswith("_separator")}
             roots[OVERWRITE_NAME] = adapter.overwrite
             roots[ROOT_FOLDER_NAME] = adapter.root_folder
-            removed = (previous.keys() | variants.keys()) - {
+            removed = set() if mods_missing else (previous.keys() | variants.keys()) - {
                 _normalise_mod_key(name) for name in roots}
             changed = 0
             shared_changed = bool(removed - {OVERWRITE_NAME.lower(), ROOT_FOLDER_NAME.lower()})
@@ -1463,7 +1485,8 @@ class LibrarySession:
                     self._invalidate_shared_catalogs(shared_batch)
                 self.log(f"File catalog: {changed} changed, {len(removed)} removed, "
                          f"{len(roots) - changed} unchanged mods")
-                write_filegraph_version(profile_dir, _PROFILE_FILEGRAPH_VERSION)
+                if not mods_missing:
+                    write_filegraph_version(profile_dir, _PROFILE_FILEGRAPH_VERSION)
                 return self.status()
             except BaseException as exc:
                 if committed:

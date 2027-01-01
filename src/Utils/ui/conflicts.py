@@ -16,9 +16,13 @@ from __future__ import annotations
 import re
 
 from Utils.games.conflict_blacklist import path_is_ignored
-from Utils.filegraph.constants import FLAG_CONFLICT_IGNORED
+from Utils.filegraph.constants import FLAG_CONFLICT_IGNORED, FLAG_INTERNAL_RESOURCE_CONFLICT
 
-ARCHIVE_ROW_RE = re.compile(r"^[^/\\:]+\.(?:bsa|ba2|pak|utoc)\s+:\s", re.IGNORECASE)
+# Rows whose path looks like ``archive.bsa : inner/path`` come from an archive
+# (or from a Frostbite patch mod, listed by the resources it replaces).
+ARCHIVE_ROW_RE = re.compile(
+    r"^(?:[^/\\:]+\.(?:bsa|ba2|pak|utoc|daimod|fbmod)\s+:\s|.+\s+:\sTIGER/)",
+    re.IGNORECASE)
 
 
 def _compute_snapshot_conflicts(
@@ -62,6 +66,8 @@ def _compute_snapshot_conflicts(
 
     files = (*snapshot.mod_files(mod_name), *snapshot.archive_files(mod_name))
     for file in files:
+        if file.target == "tomb_raider_input":
+            continue
         source_path = (file.legacy_rel or file.source).replace("\\", "/")
         if ignore_rules and path_is_ignored(source_path, ignore_rules):
             continue
@@ -69,12 +75,20 @@ def _compute_snapshot_conflicts(
         if not display:
             continue
         if file.provider_kind == "archive_member":
-            archive = file.source.replace("\\", "/").rsplit("/", 1)[-1]
+            archive = file.source.replace("\\", "/")
+            if not file.destination.startswith("TIGER/"):
+                archive = archive.rsplit("/", 1)[-1]
             display = f"{archive} : {display}"
         if file.flags & FLAG_CONFLICT_IGNORED:
             files_no_conflict.append(display)
             continue
         is_archive = file.provider_kind == "archive_member"
+        if (not is_archive and not file.deployable
+                and display.lower().endswith((".daimod", ".fbmod"))):
+            # A Frostbite patch mod is never placed in the game: it is merged
+            # at deploy and judged by its members, which are listed apart.
+            files_no_conflict.append(display)
+            continue
         if not is_archive and not file.deployable:
             # The retired index still listed disabled Mod Files rows, while the
             # resolved map had no winner for them. Preserve that diagnostic in
@@ -103,7 +117,7 @@ def _compute_snapshot_conflicts(
             # The retired archive view omitted an inactive archive member when
             # no other archive/loose provider won that path.
             continue
-        elif not beaten:
+        elif not beaten and not file.flags & FLAG_INTERNAL_RESOURCE_CONFLICT:
             files_no_conflict.append(display)
     files_win.sort(key=lambda row: row[0].lower())
     files_lose.sort(key=lambda row: row[0].lower())

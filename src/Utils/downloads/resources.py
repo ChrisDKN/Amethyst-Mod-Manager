@@ -19,6 +19,10 @@ _current_resources = ContextVar("install_resources", default=None)
 _SMALL_ARCHIVE_BYTES = 100 * 1024 ** 2
 _MEMORY_PRESSURE_SAMPLES = 3
 _MEMORY_BACKOFF_SECONDS = 5.0
+_INITIAL_WORKERS = 3
+_FILE_BATCH = 64
+# Share of an archive's work credited to extraction; staging earns the rest.
+EXTRACTION_SHARE = 0.5
 
 
 def current_resources():
@@ -168,7 +172,8 @@ class InstallResources:
         self._waiting_small = 0
         self._waiting = 0
         self._jobs = {}
-        self._target = 1
+        initial = 1 if self.shared_rotational else min(_INITIAL_WORKERS, self.cpu_limit)
+        self._target = initial
         self._downloads_done = False
         self._backpressure = False
         self._queued_bytes = 0
@@ -193,7 +198,7 @@ class InstallResources:
         self._write_slow_streak = 0
         self._download_trial = None
         self._download_retry_at = 0.0
-        self._parallel_limit = 1
+        self._parallel_limit = initial
         self._parallel_trial = None
         self._parallel_retry_at = 0.0
         self._parallel_baseline = deque(maxlen=8)
@@ -208,7 +213,7 @@ class InstallResources:
         self._observations = deque(maxlen=8)
         self.emit("install.resources.configured", cpu_limit=self.cpu_limit,
              shared_rotational=self.shared_rotational, shared_storage=self.shared_storage,
-             initial_workers=1, small_archive_bytes=_SMALL_ARCHIVE_BYTES,
+             initial_workers=initial, small_archive_bytes=_SMALL_ARCHIVE_BYTES,
              objective="installation-throughput", trial_seconds_min=4, trial_seconds_max=16,
              memory_pressure_samples=_MEMORY_PRESSURE_SAMPLES,
              memory_backoff_seconds=_MEMORY_BACKOFF_SECONDS)
@@ -369,12 +374,13 @@ class InstallResources:
             self._backpressure = waiters > 0
             self._cv.notify_all()
 
-    def progress(self, row, current, total):
+    def progress(self, row, current, total, *, start=0.0, end=1.0):
+        """Credit *row* with *current*/*total* of the *start*-*end* span of its work."""
         if total <= 0 or row not in self._costs:
             return
         with self._cv:
             before = self._progress.get(row, 0.0)
-            after = max(before, min(1.0, current / total))
+            after = max(before, start + (end - start) * min(1.0, current / total))
             self._completed_work += (after - before) * self._costs[row]
             self._progress[row] = after
 
@@ -769,33 +775,47 @@ class InstallResources:
             _current_work.reset(token)
 
     def map_files(self, operation, entries, stop=None):
-        def run(item):
+        entries = list(entries)
+        # Small batches keep thousands of hardlinks from costing a future each,
+        # while short lists still spread across every thread.
+        size = max(1, min(_FILE_BATCH, len(entries) // (self.cpu_threads * 8)))
+        failed = threading.Event()
+
+        def run(batch):
             with self.scope():
-                wait_for_io(stop)
-                return operation(item)
+                for item in batch:
+                    if failed.is_set():
+                        break
+                    wait_for_io(stop)
+                    operation(item)
+            return len(batch)
 
         with self._cv:
             if self._file_pool is None:
                 self._file_pool = ThreadPoolExecutor(
                     max_workers=min(4, self.cpu_limit * 2), thread_name_prefix="install-files")
             pool = self._file_pool
-        iterator = iter(entries)
+        iterator = (entries[i:i + size] for i in range(0, len(entries), size))
+        work, finished = current_work(), 0
         pending = set()
         try:
             while True:
                 if stop is not None and stop.is_set():
                     raise InterruptedError("File staging stopped")
                 while len(pending) < self.cpu_threads:
-                    item = next(iterator, None)
-                    if item is None:
+                    batch = next(iterator, None)
+                    if batch is None:
                         break
-                    pending.add(pool.submit(run, item))
+                    pending.add(pool.submit(run, batch))
                 if not pending:
                     return
                 done, pending = wait(pending, timeout=0.2, return_when=FIRST_COMPLETED)
                 for future in done:
-                    future.result()
+                    finished += future.result()
+                if work is not None:
+                    self.progress(work.row, finished, len(entries), start=EXTRACTION_SHARE)
         finally:
+            failed.set()
             for future in pending:
                 future.cancel()
             if pending:

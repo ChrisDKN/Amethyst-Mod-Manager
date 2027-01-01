@@ -89,6 +89,15 @@ def setup_environment(*, capture_diagnostics: bool = True,
     timings.append(("Load saved environment settings", phase_started,
                     time.perf_counter(), "configuration"))
 
+    # Before crash reporting starts: its upload thread is the first name lookup.
+    try:
+        from Utils.environment.name_lookup import protect_name_lookups
+        message = protect_name_lookups()
+        if message:
+            diagnostics.append(message)
+    except Exception as exc:
+        diagnostics.append(f"Name lookups: check failed: {type(exc).__name__}: {exc}")
+
     # Capture stderr to a file as early as possible - BEFORE any GUI/Qt import -
     # so a crash during startup leaves a trace on disk even when launched from a
     # desktop icon / AppImage with no terminal. This is the in-Python equivalent

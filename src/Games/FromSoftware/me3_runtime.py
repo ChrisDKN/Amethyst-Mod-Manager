@@ -142,7 +142,7 @@ def me3_version(log_fn: "LogFn | None" = None) -> str:
         return ""
     try:
         proc = subprocess.run([*cmd, "--version"], capture_output=True,
-                              text=True, timeout=10)
+                              text=True, encoding="utf-8", errors="replace", timeout=10)
     except (OSError, subprocess.SubprocessError) as exc:
         _log_fn(log_fn)(f"could not run me3 --version: {exc}")
         return ""

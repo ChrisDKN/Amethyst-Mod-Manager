@@ -11,7 +11,9 @@ from pathlib import Path
 
 
 class WabbajackError(ValueError):
-    pass
+    def __init__(self, *args, **diagnostics):
+        super().__init__(*args)
+        self.__dict__.update(diagnostics)
 
 
 def managed_roots(profile_root: Path) -> tuple[Path, ...]:
@@ -102,10 +104,16 @@ def source_path(root: Path, relative: str, *, expected="", size=None, stop=None,
             return path.stat()
         except (FileNotFoundError, NotADirectoryError):
             return None
+    checked_files = size_matches = 0
     def matches(path, found):
-        return (found is not None and stat.S_ISREG(found.st_mode)
-                and (size is None or found.st_size == size)
-                and file_hash(path, stop) == expected)
+        nonlocal checked_files, size_matches
+        if found is None or not stat.S_ISREG(found.st_mode):
+            return False
+        checked_files += 1
+        if size is not None and found.st_size != size:
+            return False
+        size_matches += 1
+        return file_hash(path, stop) == expected
     found = info(direct)
     if found is not None and (not expected or matches(direct, found)):
         return direct
@@ -114,9 +122,15 @@ def source_path(root: Path, relative: str, *, expected="", size=None, stop=None,
         for candidate in sorted(candidates):
             if candidate != direct and matches(candidate, info(candidate)):
                 return candidate
-        raise WabbajackError(f"No source matches the required hash: {relative}")
+        reason = ("source_hash_mismatch" if size_matches else
+                  "source_size_mismatch" if checked_files else "source_not_file")
+        raise WabbajackError(f"No source matches the required hash: {relative}",
+                             verification_reason=reason,
+                             source_candidate_count=len(candidates), source_file_count=checked_files,
+                             source_size_matches=size_matches, expected_size=size)
     if len(candidates) != 1:
-        raise WabbajackError(f"Ambiguous source: {relative}")
+        raise WabbajackError(f"Ambiguous source: {relative}", verification_reason="ambiguous_source",
+                             source_candidate_count=len(candidates))
     return candidates[0]
 
 
@@ -143,7 +157,8 @@ def source_candidates(root: Path, relative: str, *, aliases=None) -> list[Path]:
         if len(found) > 256:
             raise WabbajackError(f"Too many matching sources: {relative}")
     if not found:
-        raise WabbajackError(f"Missing or ambiguous source: {relative}")
+        raise WabbajackError(f"Missing or ambiguous source: {relative}",
+                             verification_reason="source_missing", source_candidate_count=0)
     return sorted(found)
 
 

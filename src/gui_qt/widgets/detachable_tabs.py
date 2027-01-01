@@ -200,6 +200,13 @@ class DetachableTabWidget(QTabWidget):
         scoped = self._scoped.get(id(widget))
         return scoped[1] if scoped else widget
 
+    def open_contents(self) -> "list[QWidget]":
+        """Every open view, whether docked, pinned to a panel or detached."""
+        pages = [self.widget(i) for i in range(self.count())]
+        contents = [self._scoped[id(w)][1] if id(w) in self._scoped else w
+                    for w in pages]
+        return contents + [f._page for f in self._floats]
+
     def is_full_tab_active(self) -> bool:
         """Whether the selected tab replaces the permanent main UI entirely."""
         w = self.widget(self.currentIndex())

@@ -157,7 +157,7 @@ class SourceLinkOverlay(OverlayBase):
         height = (layout.heightForWidth(width) if layout.hasHeightForWidth()
                   else layout.sizeHint().height())
         self._card.setFixedSize(width, height)
-        self._card.move((self.width() - width) // 2, (self.height() - height) // 2)
+        self._mover.place()
 
     def keyPressEvent(self, event):
         if self._confirm is not None:

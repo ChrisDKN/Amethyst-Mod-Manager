@@ -50,11 +50,11 @@ class ReShadeView(QWidget):
 
     # Worker → UI thread.
     _preset_picked_sig = Signal(object)          # Path | None
-    _dl_status_sig = Signal(str, str)            # (text, color)
+    _dl_status_sig = Signal(str, object)            # (text, color)
     _dl_done_sig = Signal(bool)                  # ok?
-    _d3d_status_sig = Signal(str, str)
+    _d3d_status_sig = Signal(str, object)
     _d3d_done_sig = Signal(bool)
-    _install_status_sig = Signal(str, str)
+    _install_status_sig = Signal(str, object)
     _install_done_sig = Signal(bool)
 
     def __init__(self, game: "BaseGame", log_fn=None, on_close=None, ctx=None,

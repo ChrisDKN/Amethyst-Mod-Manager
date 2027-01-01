@@ -49,12 +49,13 @@ def _links(staging):
         return []
 
 
-def linked_source(staging: Path, profile: Path, name: str) -> Path | None:
+def linked_source(staging: Path, profile: Path, name: str, *,
+                  grouped: bool | None = None) -> Path | None:
     from Utils.profiles.groups import is_group, owner_of
     folder = Path(staging) / name
     if not folder.is_symlink():
         return None
-    if is_group(profile):
+    if is_group(profile) if grouped is None else grouped:
         owner = owner_of(profile, name)
         if owner:
             folder = profile.parent / owner[0] / "mods" / owner[1]
@@ -108,20 +109,26 @@ def path_edit_message(staging: Path, profile: Path, path: Path) -> str:
 
 
 def relationships(game, profile: Path, staging: Path, names) -> dict[str, ModLink]:
+    from Utils.profiles.groups import is_group
+    grouped = is_group(profile)
+    staging = Path(staging)
+    root_path = _resolved(staging)
     incoming: dict[Path, set[str]] = {}
     for other, root in _profiles(game):
         for entry in _links(root):
             incoming.setdefault(_resolved(entry), set()).add(other.name)
     result = {}
     for name in names:
-        source = linked_source(staging, profile, name)
+        source = linked_source(staging, profile, name, grouped=grouped)
         if source is not None:
             result[name] = ModLink(source, source_label(profile, source),
                                    available=source.is_dir())
-        else:
-            targets = tuple(sorted(incoming.get(_resolved(staging / name), ())))
+        elif incoming:
+            folder = staging / name
+            path = _resolved(folder) if folder.is_symlink() else root_path / name
+            targets = tuple(sorted(incoming.get(path, ())))
             if targets:
-                result[name] = ModLink(targets=targets, path=_resolved(staging / name))
+                result[name] = ModLink(targets=targets, path=path)
     return result
 
 

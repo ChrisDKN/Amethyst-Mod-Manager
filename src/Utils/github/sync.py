@@ -26,6 +26,7 @@ import sys
 import threading
 from typing import Callable, Optional
 
+from Utils.atomic_write import write_atomic
 from Utils.config_paths import (
     get_plugins_dir, get_languages_dir,
     get_ludusavi_manifest_path,
@@ -100,7 +101,8 @@ def _write_bytes_if_changed(dest, data: bytes) -> bool:
             return False
     except Exception:
         pass
-    dest.write_bytes(data)
+    # Qt memory-maps the loaded .qm, so an in-place rewrite crashes the app.
+    write_atomic(dest, data)
     return True
 
 

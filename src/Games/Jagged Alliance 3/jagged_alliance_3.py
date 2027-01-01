@@ -16,7 +16,7 @@ Mod structure:
 
 from pathlib import Path
 
-from Games.base_game import BaseGame
+from Games.base_game import BaseGame, README_FILENAMES
 from Utils.deployment import (
     LinkMode, deploy_filemap, deploy_core, load_per_mod_strip_prefixes,
     load_separator_deploy_paths, expand_separator_deploy_paths,
@@ -68,7 +68,7 @@ class JaggedAlliance3(BaseGame):
 
     @property
     def conflict_ignore_filenames(self) -> set[str]:
-        return {"*read*.txt"}
+        return {*README_FILENAMES}
     
     @property
     def plugin_extensions(self) -> list[str]:

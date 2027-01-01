@@ -417,7 +417,7 @@ class LutrisInstalledIndex:
 
     def __init__(self):
         self._games = _iter_games()
-        self._walks: dict[Path, dict[str, list[Path]]] = {}
+        self._walks: dict[Path, dict[str, list[str]]] = {}
         self._matches: dict[str, bool] = {}
 
     def has_exe(self, exe_name: str) -> bool:
@@ -480,19 +480,20 @@ def _game_search_dirs(row: dict, yml: dict, exe: Path | None) -> list[Path]:
     return list(dict.fromkeys(p for p in paths if p.is_absolute() and p.is_dir()))
 
 
-def _game_file_index(path: Path, walks: dict) -> dict[str, list[Path]]:
+def _game_file_index(path: Path, walks: dict) -> dict[str, list[str]]:
+    """Lowercase filename -> full paths under *path*, shallowest first."""
     if path in walks:
         return walks[path]
-    files: dict[str, list[Path]] = {}
+    files: dict[str, list[str]] = {}
     try:
         for base, dirs, names in os.walk(path):
             dirs.sort()
             for name in sorted(names):
-                files.setdefault(name.lower(), []).append(Path(base) / name)
+                files.setdefault(name.lower(), []).append(os.path.join(base, name))
     except OSError:
         pass
     for candidates in files.values():
-        candidates.sort(key=lambda p: len(p.parts))
+        candidates.sort(key=lambda p: p.count(os.sep))
     walks[path] = files
     return files
 
@@ -512,20 +513,23 @@ def _match_exe_for_row(root: LutrisRoot, row: dict, yml: dict,
         files = _game_file_index(path, walks)
         for rel_parts in prepared:
             for candidate in files.get(rel_parts[-1], ()):
-                if (_stored_exe_matches(str(candidate), rel_parts)
-                        and candidate.is_file()):
-                    return candidate
+                if (_stored_exe_matches(candidate, rel_parts)
+                        and os.path.isfile(candidate)):
+                    return Path(candidate)
     return None
 
 
-def find_lutris_game_info_by_exe(exe_name: str, *, accept_install=None) -> "tuple[Path, Path | None, str] | None":
-    """Return (game root, Wine prefix, slug) from a matched real executable."""
+def find_lutris_game_info_by_exe(exe_name: str, *, accept_install=None, memo=None) -> "tuple[Path, Path | None, str] | None":
+    """Return (game root, Wine prefix, slug); share one *memo* dict across calls."""
     rel_parts = _split_exe_rel_parts(exe_name)
     if not rel_parts:
         return None
 
-    walks: dict[Path, dict[str, list[Path]]] = {}
-    for root, row, yml in _iter_games():
+    memo = {} if memo is None else memo
+    if "games" not in memo:
+        memo["games"] = _iter_games()
+    walks = memo.setdefault("walks", {})
+    for root, row, yml in memo["games"]:
         matched_exe = _match_exe_for_row(root, row, yml, [rel_parts], walks)
         if matched_exe is None:
             continue
@@ -558,7 +562,7 @@ def find_lutris_slugs_by_exes(exe_names) -> list[str]:
     if not prepared:
         return []
     slugs: list[str] = []
-    walks: dict[Path, dict[str, list[Path]]] = {}
+    walks: dict[Path, dict[str, list[str]]] = {}
     for root, row, yml in _iter_games():
         slug = str(row.get("slug", "") or "")
         if not slug or slug in slugs:

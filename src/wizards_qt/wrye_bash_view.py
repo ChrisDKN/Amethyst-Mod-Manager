@@ -21,7 +21,7 @@ _PG_DOWNLOAD, _PG_DEPLOY, _PG_PROTON, _PG_RUN = range(4)
 class WryeBashView(WizardViewBase):
     """Download, install and run Wrye Bash."""
 
-    _dl_status_sig = Signal(str, str)
+    _dl_status_sig = Signal(str, object)
     _dl_done_sig = Signal(bool)
     _bash_done_sig = Signal(bool)
 

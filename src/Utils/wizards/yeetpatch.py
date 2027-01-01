@@ -76,7 +76,8 @@ def run_update(game, log_fn, status_fn) -> int:
             cmd = ["flatpak-spawn", "--host", *cmd]
         status_fn("run")
         log_fn(f"YeetPatch: running {script} update {exe}")
-        result = subprocess.run(cmd, env=host_env(), capture_output=True, text=True)
+        result = subprocess.run(cmd, env=host_env(), capture_output=True,
+                                text=True, encoding="utf-8", errors="replace")
         if not result_file.is_file():
             detail = (result.stderr or result.stdout).strip()
             raise RuntimeError(detail or "The terminal closed before YeetPatch finished.")

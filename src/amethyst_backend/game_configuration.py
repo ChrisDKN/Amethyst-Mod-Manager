@@ -177,6 +177,13 @@ def configure_game(game, game_path: Path, prefix_path: Path | None,
                     game.set_active_profile_dir(previous_profile)
                     game.load_paths(read_only=True)
                     raise
+            ensure_tools = getattr(game, "ensure_game_tools", None)
+            if callable(ensure_tools):
+                try:
+                    ensure_tools(log_fn=log)
+                except Exception as exc:
+                    warnings.append(str(exc))
+                    log(str(exc))
             log(f"Configured {game.name} at {game_path}.")
             return {
                 "game_path": str(game.get_game_path()),

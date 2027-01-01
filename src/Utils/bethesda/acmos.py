@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from Utils.wine.prefix import pfx_folder
+
 if TYPE_CHECKING:
     from Games.base_game import BaseGame
 
@@ -71,9 +73,7 @@ def cli_path_args(lod_path: Path, output_path: Path,
                   compat_data: Path) -> list[str]:
     from Utils.wine.paths import to_wine_path
 
-    prefix = Path(compat_data) / "pfx"
-    if not (prefix / "dosdevices").exists():
-        prefix = Path(compat_data)
+    prefix = pfx_folder(compat_data)
     return [
         f"-l:{to_wine_path(lod_path, prefix)}",
         f"-o:{to_wine_path(output_path, prefix)}",

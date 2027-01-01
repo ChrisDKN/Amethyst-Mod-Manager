@@ -111,6 +111,8 @@ class InstalledIndex:
         self._steam_game_dirs: list[Path] = []
         # steam_id -> [game dirs from appmanifest installdir], across libraries.
         self._acf_dirs: dict[str, list[Path]] = {}
+        # game dir (casefolded str) -> steam_ids of the manifests that own it.
+        self._dir_app_ids: dict[str, set[str]] = {}
 
         for common in libraries:
             for low, (name, is_file) in self._listing(common).items():
@@ -131,6 +133,8 @@ class InstalledIndex:
                 game_dir = common / installdir
                 if game_dir.is_dir():
                     self._acf_dirs.setdefault(m.group(1), []).append(game_dir)
+                    self._dir_app_ids.setdefault(
+                        str(game_dir).casefold(), set()).add(m.group(1))
 
     def _listing(self, path: Path) -> dict[str, tuple[str, bool]]:
         """Memoized scandir: lowercase name -> (actual name, is_file)."""
@@ -375,7 +379,11 @@ class InstalledIndex:
             self._exe_in_dir(game_dir, exe_name)
             for game_dir in self._acf_dirs.get(steam_id, ())))
         if not steam_found and steam_id:
+            from Utils.games.installations import owned_by_other_game
+
             steam_found = any(self._exe_in_dir(game_dir, exe)
+                              and not owned_by_other_game(game, self._dir_app_ids.get(
+                                  str(game_dir).casefold(), set()))
                               for exe in all_exe
                               for game_dir in self._steam_game_dirs)
         if steam_found or any(self._shortcuts_by_exe(exe) for exe in all_exe):

@@ -27,7 +27,7 @@ from Utils.deployment import (
 from Utils.deployment.missing_installation import (
     MissingInstallation, archive_if_missing, path_is_missing,
 )
-from Utils.deployment.shared import RestoreIncompleteError, _FILEMAP_SNAPSHOT_NAME
+from Utils.deployment.shared import DeploymentValidationError, RestoreIncompleteError, RestoreUnavailableError, _FILEMAP_SNAPSHOT_NAME
 from Utils.diagnostics.crash_reports import (
     Failure, mark_reporting_stage, record_reporting_warning,
     report_failure, reporting_workflow,
@@ -53,17 +53,17 @@ ProgressFn = Callable[[int, int, Optional[str]], None]
 class _DeployTimeline:
     """Opt-in top-level timing for one user-visible deployment.
 
-    Enabled by ``MM_PERFTRACE``. Each mark is written both to the source
-    terminal and the normal operation log.
+    Enabled by ``MM_PERFTRACE`` or a handler-specific profiling request.
+    Each mark is written both to the terminal and the operation log.
     """
 
-    def __init__(self, log_fn: LogFn, origin: "float | None" = None):
+    def __init__(self, log_fn: LogFn, origin: "float | None" = None, *, force=False):
         now = time.perf_counter()
         self.origin = now if origin is None else float(origin)
         self.previous = self.origin
         self.log_fn = log_fn
         from Utils.diagnostics import performance as perftrace
-        self.enabled = perftrace.is_enabled()
+        self.enabled = force or perftrace.is_enabled()
 
     def mark(self, label: str, *, work: str | None = None) -> None:
         if not self.enabled:
@@ -149,11 +149,13 @@ def _recover_restore_profile(profile_dir, context, staging, log_fn, *, missing_p
         elif root in missing_paths and path_is_missing(root):
             continue
         if root is None or not root.is_dir() or not _root_identity_matches(record, root):
-            raise RestoreIncompleteError(
+            raise RestoreUnavailableError(
                 f"Restore cannot recover the deleted profile until its original "
                 f"{label} is available: {root}. Check that its drive is mounted.")
     if not storage.is_dir() or not (storage / "filegraph.sqlite3").is_file():
-        raise RestoreIncompleteError(
+        # A folder that is still there without its catalogue needs looking into.
+        error_type = RestoreIncompleteError if storage.is_dir() else RestoreUnavailableError
+        raise error_type(
             f"Restore cannot recover the deleted profile because its original "
             f"mod storage or recovery catalogue is missing at {storage}. "
             "Recover that folder, including its deployment journals and original-file "
@@ -314,12 +316,12 @@ def _apply_recorded_restore_paths(game, *, missing_paths=()):
             roots[attr] = root
             continue
         if root is None or not root.is_absolute() or not root.is_dir():
-            raise RestoreIncompleteError(
+            raise RestoreUnavailableError(
                 f"Restore needs the original {label}: {raw or '(not recorded)'}. "
                 "Reconnect its drive or recover the original folder from backup "
                 "before trying again. The deployment record has been kept.")
         if isinstance(record.get("identity"), dict) and not _root_identity_matches(record, root):
-            raise RestoreIncompleteError(
+            raise RestoreUnavailableError(
                 f"The original {label} has been replaced: {root}. "
                 "Recover the original folder before restoring. "
                 "The deployment record has been kept.")
@@ -352,7 +354,7 @@ def prepare_restore_profile(game, *, profile_dir=None, log_fn: LogFn,
     def require_root(label, record, current):
         if not matches(record, current):
             saved = record.get("path") if isinstance(record, dict) else None
-            raise RestoreIncompleteError(
+            raise RestoreUnavailableError(
                 f"Restore needs the original {label}: {saved or '(not configured)'}. "
                 f"The current {label} is {current or '(not configured)'}. "
                 "Re-select the original deployment's staging folder, game and "
@@ -377,7 +379,7 @@ def prepare_restore_profile(game, *, profile_dir=None, log_fn: LogFn,
         _recover_restore_profile(profile_dir, context, staging, log_fn,
                                  missing_paths=missing_paths)
     if (context or game.get_deploy_active()) and not profile_dir.is_dir():
-        raise RestoreIncompleteError(
+        raise RestoreUnavailableError(
             f"Restore needs the deployed profile folder: {profile_dir}. "
             "It is missing or unavailable. If you renamed or moved this "
             "profile, return it to that location before running Restore. "
@@ -406,7 +408,7 @@ def prepare_restore_profile(game, *, profile_dir=None, log_fn: LogFn,
         prefix = game.get_prefix_path()
         if (prefix is not None and not prefix.is_dir()
                 and prefix not in missing_paths):
-            raise RestoreIncompleteError(
+            raise RestoreUnavailableError(
                 f"Restore prefix not found: {prefix}. Check that its drive is mounted."
             )
         if game.get_effective_filemap_path().resolve() != expected_filemap.resolve():
@@ -424,7 +426,7 @@ def prepare_restore_profile(game, *, profile_dir=None, log_fn: LogFn,
     error = check_paths_mounted(game, check_game=game_root not in missing_paths,
                                 allow_empty_game=allow_empty_game)
     if error:
-        raise RestoreIncompleteError(f"Restore aborted: {error}")
+        raise RestoreUnavailableError(f"Restore aborted: {error}")
     from Utils.deployment.vortex_deploy import validate_restore
     if not missing_paths:
         validate_restore(game, log_fn)
@@ -730,6 +732,7 @@ def _run_deploy_pipeline(
     timing_origin: "float | None" = None,
     path_load_options=None,
     error_fn: Optional[LogFn] = None,
+    validation_error_fn: Optional[LogFn] = None,
 ) -> bool:
     """Run the standard deploy sequence for *game* / *profile*.
 
@@ -764,7 +767,7 @@ def _run_deploy_pipeline(
     Returns True on success, False on user-cancel / error. The active profile
     is always reset to *profile* before returning, even on error.
     """
-    timeline = _DeployTimeline(log_fn, timing_origin)
+    timeline = _DeployTimeline(log_fn, timing_origin, force=bool(getattr(game, "tr_game", None)))
     mark_reporting_stage("preflight")
     timeline.mark("pipeline worker entered")
     game_root = game.get_game_path()
@@ -794,6 +797,10 @@ def _run_deploy_pipeline(
     _filegraph_deployment_started = False
 
     try:
+        ensure_tools = getattr(game, "ensure_game_tools", None)
+        if callable(ensure_tools):
+            mark_reporting_stage("prepare_game_tools")
+            ensure_tools(log_fn=log_fn, progress_fn=progress_fn)
         from Utils.deployment import incremental as _incr
         from Utils.deployment.incremental import IncrementalFallback
         recovery_profile = None
@@ -802,8 +809,20 @@ def _run_deploy_pipeline(
         # Restore against the last-deployed profile so runtime files (saves,
         # ShaderCache, etc.) land in *that* profile's overwrite/ folder.
         mark_reporting_stage("inspect_previous_deployment")
-        restored_profile_dir = prepare_restore_profile(
-            game, log_fn=log_fn, path_load_options=path_load_options)
+        try:
+            restored_profile_dir = prepare_restore_profile(
+                game, log_fn=log_fn, path_load_options=path_load_options)
+        except RestoreIncompleteError as exc:
+            missing = missing_restore_paths(game)
+            if not missing:
+                raise
+            log_fn(f"Previous deployment is unavailable: {exc}")
+            raise DeploymentValidationError(
+                "The previous deployment used locations that are now missing.\n\n"
+                + "\n".join(str(path) for path in missing)
+                + "\n\nIf a drive is disconnected, reconnect it and deploy again. "
+                "Otherwise, run Restore to continue without them, then deploy again."
+            ) from exc
         last_deployed = restored_profile_dir.name
         if last_deployed:
             game_root = game.get_game_path()
@@ -997,7 +1016,8 @@ def _run_deploy_pipeline(
         profile_dir = game.get_profile_root() / "profiles" / profile
         filegraph_library = FileGraphService.open_library(
             game, profile_dir, log_fn=log_fn)
-        if on_pre_filemap is not None or staging_changed:
+        if (on_pre_filemap is not None or staging_changed
+                or getattr(game, "filegraph_refresh_before_deploy", False)):
             # The hook is a manager-owned staging mutation (wizard output), so
             # update the catalog immediately rather than waiting for Refresh.
             filegraph_library.refresh(profile_dir)
@@ -1036,7 +1056,7 @@ def _run_deploy_pipeline(
             else LinkMode.HARDLINK
         )
         from Utils.filegraph.deploy import begin as begin_filegraph_deployment
-        from Utils.filegraph.deploy import missing_source
+        from Utils.filegraph.deploy import missing_source, validate_destination_paths
         from Utils.filegraph.models import FileGraphStale
         mark_reporting_stage("plan_deployment")
         if progress_fn is not None:
@@ -1071,12 +1091,19 @@ def _run_deploy_pipeline(
                 filegraph_profile.ensure_reconciled(
                     operation_hint={"kind": "deployment"})
                 filegraph_generation = filegraph_profile.snapshot().generation
+            validate_destination_paths(plan, root_folder_enabled=root_folder_enabled)
             validate_plan = getattr(game, "validate_deployment_plan", None)
             if callable(validate_plan):
                 validate_plan(
                     plan,
                     root_folder_enabled=root_folder_enabled,
                 )
+            validate_snapshot = getattr(game, "validate_deployment_snapshot", None)
+            if callable(validate_snapshot):
+                snapshot = filegraph_profile.snapshot()
+                if snapshot.generation != plan.generation:
+                    raise FileGraphStale("Profile changed during deployment validation.")
+                validate_snapshot(snapshot, plan=plan, adapter=filegraph_profile.adapter)
             return begin_filegraph_deployment(
                 filegraph_profile, filegraph_generation,
                 deploy_mode.name.lower())
@@ -1395,8 +1422,20 @@ def _run_deploy_pipeline(
             "Filegraph deployed state committed", work="DB I/O + CPU")
         log_fn(f"Deploy finished OK in {time.perf_counter() - _t_start:.1f}s "
                f"- profile '{profile}'.{_tag}")
+        if progress_fn is not None and getattr(game, "tr_game", None):
+            try:
+                progress_fn(100, 100, "Deployment complete")
+            except Exception:
+                pass
         return True
     except Exception as e:
+        if isinstance(e, DeploymentValidationError) and not _filegraph_deployment_started:
+            timeline.mark("deployment blocked by validation")
+            log_fn(f"Deploy blocked: {e}")
+            callback = validation_error_fn or error_fn
+            if callback is not None:
+                callback(str(e))
+            return False
         failure = (Failure.DEPLOY_RECOVERY
                    if _filegraph_deployment_started or isinstance(
                        e, (RestoreIncompleteError, FileGraphRecoveryRequired))
@@ -1453,6 +1492,7 @@ def run_deploy_pipeline(
     operation_owner: "str | None" = None,
     raise_busy: bool = False,
     error_fn: Optional[LogFn] = None,
+    validation_error_fn: Optional[LogFn] = None,
 ) -> bool:
     """Run the standard deployment under the shared operation lock."""
     from Utils.operations import OperationBusy, acquire_game_operation
@@ -1517,6 +1557,7 @@ def run_deploy_pipeline(
             on_pre_filemap=on_pre_filemap,
             timing_origin=timing_origin,
             error_fn=error_fn,
+            validation_error_fn=validation_error_fn,
         ))
     finally:
         lease.release()

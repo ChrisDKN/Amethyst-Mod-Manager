@@ -77,7 +77,8 @@ def _tool_description(path: str) -> str:
     version = ""
     try:
         result = subprocess.run(
-            args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            args, text=True, encoding="utf-8", errors="replace",
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             timeout=3, check=False)
         version = next((line.strip() for line in (result.stdout or "").splitlines()
                         if line.strip()), "")

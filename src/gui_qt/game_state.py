@@ -54,6 +54,8 @@ class ConflictData:
     # compound NONE→WINS→PARTIAL.
     loose_codes_base: dict[str, int] | None = None
     bsa_codes: dict[str, int] = field(default_factory=dict)
+    resource_archive_codes: dict[str, int] = field(default_factory=dict)
+    internal_resource_conflicts: set[str] = field(default_factory=set)
     # BG3 mods whose .pak duplicates another mod's module UUID - its own icon,
     # kept out of loose_codes so an identity clash doesn't light up two.
     uuid_codes: dict[str, int] = field(default_factory=dict)
@@ -299,14 +301,23 @@ class GameState:
             same = library.root == expected
         if same:
             return False
-        self.release_filegraph()
+        del library
+        self.release_filegraph(background=True)
         return True
 
-    def release_filegraph(self) -> None:
+    def release_filegraph(self, *, background: bool = False) -> None:
+        """Drop the cached sessions, optionally closing the catalog off the UI thread."""
+        # Dropping the last reference closes SQLite, which waits for the disk.
+        held = [dict(self._filegraph_conflict_cache),
+                list(self._filegraph_recent_profiles),
+                self._filegraph_profile, self._filegraph_library]
         self._filegraph_conflict_cache.clear()
         self._filegraph_recent_profiles.clear()
         self._filegraph_profile = None
         self._filegraph_library = None
+        if background:
+            threading.Thread(target=held.clear, daemon=True,
+                             name="filegraph-release").start()
 
     def queue_mod_refresh(self, names):
         profile = self.profile_dir()
@@ -429,19 +440,15 @@ class GameState:
         # toggles and moves apply only the native edge/summary delta.
         archive_exts = frozenset(
             getattr(g, "archive_extensions", frozenset()) or frozenset())
-        show_archives = bool(archive_exts)
-        if show_archives:
+        builds_resources = callable(getattr(g, "filegraph_resource_claims", None))
+        show_archives = bool(archive_exts) or builds_resources
+        # The "hide BSA conflicts" setting is about Bethesda archives only.
+        if not builds_resources and archive_exts & {".bsa", ".ba2"}:
             try:
-                from Utils.unreal.archives import UE_ARCHIVE_EXTENSIONS
-                is_ue = bool(archive_exts & UE_ARCHIVE_EXTENSIONS)
+                from Utils.ui.config import load_hide_bsa_conflicts
+                show_archives = not load_hide_bsa_conflicts()
             except Exception:
-                is_ue = False
-            if not is_ue:
-                try:
-                    from Utils.ui.config import load_hide_bsa_conflicts
-                    show_archives = not load_hide_bsa_conflicts()
-                except Exception:
-                    pass
+                pass
         cache_key = (profile_id, show_archives)
         data = self._filegraph_conflict_cache.get(cache_key)
         if data is not None:
@@ -456,6 +463,7 @@ class GameState:
             FLAG_ARCHIVE, FLAG_FRAMEWORK, FLAG_PLUGIN, FLAG_PRE_RTX,
             FLAG_ROOT_RULE,
         )
+        from Utils.filegraph.constants import ARCHIVE_CONFLICT_INTERNAL, FLAG_INTERNAL_RESOURCE_CONFLICT
 
         if can_apply_delta:
             data.resolution_delta = delta
@@ -465,6 +473,8 @@ class GameState:
                 data.loose_codes_base[name] = summary.loose_code
                 if show_archives:
                     data.bsa_codes[name] = summary.archive_code
+                    if builds_resources:
+                        data.resource_archive_codes[name] = summary.archive_code
                 if summary.identity_code:
                     data.uuid_codes[name] = summary.identity_code
                 else:
@@ -482,6 +492,7 @@ class GameState:
                     (data.plugin_mods, FLAG_PLUGIN),
                     (data.bsa_mods, FLAG_ARCHIVE),
                     (data.framework_file_mods, FLAG_FRAMEWORK),
+                    (data.internal_resource_conflicts, FLAG_INTERNAL_RESOURCE_CONFLICT),
                 ):
                     if value & flag:
                         members.add(name)
@@ -535,6 +546,8 @@ class GameState:
                     name: summary.archive_code
                     for name, summary in resolved.summaries.items()
                 }
+                if builds_resources:
+                    data.resource_archive_codes = dict(data.bsa_codes)
             data.uuid_codes = {
                 name: summary.identity_code
                 for name, summary in resolved.summaries.items()
@@ -571,6 +584,12 @@ class GameState:
                     data.bsa_mods.add(name)
                 if flags & FLAG_FRAMEWORK:
                     data.framework_file_mods.add(name)
+                if flags & FLAG_INTERNAL_RESOURCE_CONFLICT:
+                    data.internal_resource_conflicts.add(name)
+
+        if builds_resources:
+            data.bsa_codes = dict(data.resource_archive_codes)
+            data.bsa_codes.update(dict.fromkeys(data.internal_resource_conflicts, ARCHIVE_CONFLICT_INTERNAL))
 
         data.changed_partner_mods = set()
         if not can_apply_delta or snapshot.generation != delta.base_generation:
@@ -660,9 +679,9 @@ class GameState:
         resolve to the wrong profile. Call this before reading any path that
         depends on the active profile so GameState stays the single authority.
         """
-        self._apply_active_profile()
+        self._apply_active_profile(force=False)
 
-    def _apply_active_profile(self) -> None:
+    def _apply_active_profile(self, *, force: bool = True) -> None:
         g = self.game
         if g is not None and self.profile:
             g.set_active_profile_dir(
@@ -675,6 +694,6 @@ class GameState:
             try:
                 from Utils.diagnostics.performance import span
                 with span("game.load_paths"):
-                    g.load_paths()
+                    g.refresh_paths(force=force)
             except Exception:
                 pass

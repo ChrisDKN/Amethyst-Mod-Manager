@@ -120,7 +120,8 @@ def _helper_inventory() -> str:
                 probe = subprocess.run(
                     ["flatpak-spawn", "--host", "/bin/sh", "-c", script,
                      "amethyst-vfs-inventory", *names],
-                    text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, encoding="utf-8", errors="replace",
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     timeout=8, check=False)
                 details.append("execution=Flatpak host")
                 details.extend(line.strip() for line in (probe.stdout or "").splitlines()
@@ -139,7 +140,8 @@ def _helper_inventory() -> str:
                 version = ""
                 try:
                     probe = subprocess.run(
-                        [path, "--version"], text=True, stdout=subprocess.PIPE,
+                        [path, "--version"], text=True, encoding="utf-8",
+                        errors="replace", stdout=subprocess.PIPE,
                         stderr=subprocess.STDOUT, timeout=2, check=False)
                     version = next(iter((probe.stdout or "").splitlines()), "").strip()
                     version = version[:300]
@@ -358,6 +360,8 @@ def _bubblewrap_help() -> tuple[bool, str, str]:
         probe = subprocess.run(
             [*invocation, "--help"],
             text=True,
+            encoding="utf-8",
+            errors="replace",
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             timeout=5,
@@ -383,7 +387,8 @@ def _bubblewrap_namespace_status() -> tuple[bool, str]:
     location = "Flatpak host" if _inside_flatpak() else "native/AppImage host"
     try:
         probe = subprocess.run(
-            [*invocation, *args], cwd="/", text=True,
+            [*invocation, *args], cwd="/", text=True, encoding="utf-8",
+            errors="replace",
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             timeout=5, check=False,
         )
@@ -448,6 +453,8 @@ def fuse_overlay_status() -> tuple[bool, str]:
                 ["flatpak-spawn", "--host", "/bin/sh", "-c", checks,
                  "amethyst-vfs-probe", *required],
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 timeout=5,
@@ -1061,11 +1068,15 @@ def _capture_shadow_runtime(game, payload: dict, state: Path,
         )
     if not view.is_dir() or not view_data.is_dir():
         return 0
+    root_data_capture = (not data_rel.parts
+                         and getattr(game, "vfs_runtime_to_root_folder", False))
     moved_data = _move_runtime_files(
         view_data,
         state / DATA_SNAPSHOT_NAME,
-        data_upper,
+        root_destination if root_data_capture else data_upper,
         log_fn=_log,
+        restore_whitelist=(game.restore_whitelist_matcher()
+                           if root_data_capture else None),
         apply_global_ignore=False,
     )
     if not data_rel.parts:
@@ -1573,6 +1584,7 @@ def build_layers(
         for path in (file_exclude or ())
     }
     custom_exclude: set[str] = set(file_exclude_normalized)
+    routed_data_count = routed_root_count = 0
     if (game_rules or projected_data_prefix is not None) and (game_claims is None or game_claims):
         _log("VFS: resolving custom root/Data routing rules ...")
         # Synthetic game rules need private bookkeeping. Reusing the real
@@ -1599,6 +1611,12 @@ def build_layers(
         finally:
             _remove_artifacts(routing_metadata, _CUSTOM_RULE_ARTIFACTS)
 
+        routed_data_root = routed_layer.joinpath(*data_rel.parts)
+        for directory, _dirs, names in os.walk(routed_layer):
+            if Path(directory).is_relative_to(routed_data_root):
+                routed_data_count += len(names)
+            else:
+                routed_root_count += len(names)
         if data_rel.parts:
             routed_data = routed_layer.joinpath(*data_rel.parts)
             _merge_tree(routed_data, data_layer)
@@ -1737,8 +1755,8 @@ def build_layers(
     vortex_data_count = sum(
         not vortex_data_prefix or entry.destination.lower().startswith(vortex_data_prefix + "/")
         for entry in vortex_game_entries)
-    linked_data += vortex_data_count
-    linked_root = len(vortex_game_entries) - vortex_data_count
+    linked_data += routed_data_count + vortex_data_count
+    linked_root = routed_root_count + len(vortex_game_entries) - vortex_data_count
     # Root_Folder and root-flagged deployment share one recovery journal.
     # Keep the synthetic build's journal inside lower.build so it cannot
     # overwrite/delete recovery state belonging to a coexisting physical
@@ -1815,13 +1833,16 @@ def build_layers(
     # ordering here so explicit root payload remains the final authority.
     pre_root_hook = getattr(game, "_vfs_pre_root_payload_build", None)
     if callable(pre_root_hook):
-        pre_root_hook(
+        generated_count = pre_root_hook(
             view_root=shadow_build,
             profile=profile,
             filemap=filemap,
             staging=staging,
             log_fn=_log,
+            progress_fn=progress_fn,
         )
+        if isinstance(generated_count, int):
+            linked_data += generated_count
     if getattr(game, "vfs_root_payload_targets_data", False):
         # UE project handlers physically treat Root_Folder as relative to the
         # nested project/deploy root, not the outer install we materialize.
@@ -1917,6 +1938,8 @@ def build_layers(
             probe = subprocess.run(
                 wrap_command(game, ["/bin/sh", "-c", "exit 0"]),
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 timeout=20,

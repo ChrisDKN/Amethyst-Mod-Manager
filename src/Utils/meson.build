@@ -14,6 +14,7 @@ subdir('executables')
 subdir('filegraph')
 subdir('flatpak')
 subdir('fomod')
+subdir('frostbite')
 subdir('fs')
 subdir('games')
 subdir('github')
@@ -52,3 +53,5 @@ py.install_sources(
   'operations.py',
   subdir: 'Utils',
 )
+
+subdir('tomb_raider')

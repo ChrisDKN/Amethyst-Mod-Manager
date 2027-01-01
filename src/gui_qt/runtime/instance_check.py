@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 
-from PySide6.QtCore import QCoreApplication, QEventLoop, QTimer
+from PySide6.QtCore import QCoreApplication, QEventLoop, QMetaObject, Qt, QTimer
 from PySide6.QtWidgets import QMessageBox
 
 from Utils.processes.instances import running_instances, terminate_instances
@@ -18,6 +18,9 @@ def _work(callback, label, splash):
     loop = QEventLoop()
     with ThreadPoolExecutor(max_workers=1) as executor:
         future = executor.submit(callback)
+        # Finish as soon as the work does; the timer is only a fallback.
+        future.add_done_callback(
+            lambda _: QMetaObject.invokeMethod(loop, "quit", Qt.QueuedConnection))
         timer = QTimer(loop)
         timer.timeout.connect(lambda: loop.quit() if future.done() else None)
         timer.start(50)

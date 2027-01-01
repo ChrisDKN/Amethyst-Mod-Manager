@@ -7,8 +7,12 @@ Run with::
 
 from __future__ import annotations
 
+import os
+import shutil
+import signal
 import subprocess
 import time
+from pathlib import Path
 
 from Utils.processes import game as game_process
 from Utils.processes import report as launch_report
@@ -80,6 +84,27 @@ def test_tagged_process_stop() -> None:
     print("✓ Stop restores idle state without a false launch-failure report")
 
 
+def test_appimage_mount_is_not_stopped() -> None:
+    marker = "STEAM_COMPAT_DATA_PATH=/selftest/appimage-mount"
+    key, _, value = marker.partition("=")
+    helper = os.memfd_create("dwarfs")
+    os.write(helper, Path(shutil.which("sleep")).read_bytes())
+    env = {**os.environ, key: value}
+    mount = subprocess.Popen(
+        ["sleep", "30"], executable=f"/proc/self/fd/{helper}", pass_fds=(helper,), env=env)
+    program = subprocess.Popen(["sleep", "30"], env=env)
+    try:
+        assert game_process.matching_pids([marker]) == {program.pid}
+        game_process._signal_matching([marker], signal.SIGTERM)
+        assert program.wait(timeout=5) == -signal.SIGTERM
+        assert mount.poll() is None
+    finally:
+        for proc in (mount, program):
+            proc.kill()
+            proc.wait()
+        os.close(helper)
+
+
 def test_genuine_early_exit_still_reports() -> None:
     failures: list[str] = []
     report = launch_report.LaunchReport(failures.append)
@@ -93,6 +118,7 @@ def test_genuine_early_exit_still_reports() -> None:
 def main() -> None:
     test_marker_building()
     test_tagged_process_stop()
+    test_appimage_mount_is_not_stopped()
     test_genuine_early_exit_still_reports()
     print("All game-process self-tests passed.")
 

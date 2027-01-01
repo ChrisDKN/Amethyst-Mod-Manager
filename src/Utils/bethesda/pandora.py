@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from Games.base_game import BaseGame
 
 from Utils.wine.protontricks import dotnet_dep_key as _dotnet_dep_key
+from Utils.wine.prefix import pfx_folder
 
 EXE_NAME = "Pandora Behaviour Engine+.exe"
 NEXUS_URL = "https://www.nexusmods.com/skyrimspecialedition/mods/133232?tab=files"
@@ -72,7 +73,7 @@ def find_pandora_archive() -> Path | None:
 def net10_installed(compat_data: Path) -> bool:
     """True when .NET 10 is already marked installed in this prefix."""
     from Utils.wine.protontricks import is_dep_installed
-    return is_dep_installed(Path(compat_data) / "pfx", NET10_DEP_KEY)
+    return is_dep_installed(pfx_folder(compat_data), NET10_DEP_KEY)
 
 
 def install_net10(proton_script: Path, compat_data: Path, env: dict,
@@ -86,7 +87,7 @@ def install_net10(proton_script: Path, compat_data: Path, env: dict,
     from Utils.wine.proton import install_dotnet_runtime
 
     ok = install_dotnet_runtime(
-        "10", proton_script, env, Path(compat_data) / "pfx",
+        "10", proton_script, env, pfx_folder(compat_data),
         log_fn=log_fn, status_fn=status_fn, dep_key=NET10_DEP_KEY, wizard=wizard)
     if not ok:
         raise RuntimeError("Pandora .NET 10 install failed (see log).")
@@ -154,7 +155,7 @@ def run_pandora(exe: Path, game: "BaseGame", proton_script: Path,
     from Utils.mods.install_as_mod import register_output_mod
     register_output_mod(profile_dir, staging, output.name, log_fn=log_fn)
 
-    pfx = Path(compat_data) / "pfx"
+    pfx = pfx_folder(compat_data)
     game_arg = f"--tesv:{to_wine_path(game_path, pfx)}"
 
     env = dict(env)

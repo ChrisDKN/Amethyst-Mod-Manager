@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 import threading
 import time
@@ -24,13 +25,14 @@ from uuid import uuid4
 from Utils.atomic_write import write_atomic_text
 from Utils.config_paths import LOG_RETENTION_DAYS, get_config_dir, get_logs_dir
 from Utils.diagnostics import stderr
+from Utils.diagnostics.expected import is_expected_problem
 from Utils.diagnostics.privacy import redact_paths
 from Utils.diagnostics.report_logs import (
     LOG_FILENAME, MAX_BREADCRUMBS, MAX_LOG_BYTES, MAX_LOG_LINES, automatic_warning_lines,
     format_report_log, redact_automatic_text, redact_report_text, report_system_info,
 )
 from Utils.diagnostics.system import app_version, run_mode
-from Utils.filegraph.models import is_filegraph_lock_contention
+from Utils.filegraph.models import FileGraphModsMissing, is_filegraph_lock_contention
 from Utils.ui.config import load_crash_reporting_consent, load_failure_reporting_consent
 
 _DEFAULT_DSN = (
@@ -65,22 +67,29 @@ _SYSTEM_CONTEXT = "amethyst_system"
 _COLLECTION_CONTEXT = "amethyst_collection"
 _LAUNCH_CONTEXT = "amethyst_launch"
 _DEPENDENCY_CONTEXT = "amethyst_dependency"
+_WABBAJACK_CONTEXT = "amethyst_wabbajack"
 _PLUGIN_CONTEXT = "amethyst_plugin"
 _ERROR_CONTEXT = "amethyst_error"
 _DEPLOYMENT_CONTEXT = "amethyst_deployment"
 _GAME_FIELDS = ("game_name", "game_id", "game_source", "deploy_mode",
                 "deployment_state", "active_deploy_mode", "recovery_pending")
+_WINDOWS_PROCESS_FIELDS = ("runtime_route", "host_forwarded", "display_x11", "display_wayland",
+                           "dll_overrides", "runner_file_status", "prefix_status",
+                           "prefix_drive_c_status", "prefix_registry_status", "prefix_kernel32_status",
+                           "prefix_wow64_kernel32_status", "prefix_version", "prefix_matches_game",
+                           "output_reason")
 _CONTEXT_FIELDS = {
     _COLLECTION_CONTEXT: ("name", "game_name", "slug", "domain", "revision", "source", "mode",
                           "selected_mods", "required_folders", "missing_files", "missing_modlist_rows",
                           "case_mismatches", "missing_nexus_file_ids"),
     _LAUNCH_CONTEXT: (*_GAME_FIELDS, "target", "route", "failure_step",
                       "runner", "exit_status", "exit_after_ms", "error_code", "exception_type",
-                      "output"),
+                      "output", "prefix_mode", *_WINDOWS_PROCESS_FIELDS),
     _DEPENDENCY_CONTEXT: ("dependency", "version", "method", "source", "wizard",
                           "runner_type", "runner", "runner_version", "runner_source",
                           "verification", "exit_status",
-                          "timeout_seconds", "timed_out", "elapsed_ms", "output"),
+                          "timeout_seconds", "timed_out", "elapsed_ms", "output", *_WINDOWS_PROCESS_FIELDS),
+    _WABBAJACK_CONTEXT: ("name", "version", "gallery_id", "mode"),
     _DEPLOYMENT_CONTEXT: _GAME_FIELDS,
 }
 _OPERATION_CONTEXT = "amethyst_operation"
@@ -103,6 +112,10 @@ _application = {"phase": "startup"}
 _recent_warnings = deque(maxlen=MAX_LOG_LINES)
 _active_workflows = {}
 _native_dirty = threading.Event()
+_native_urgent = threading.Event()
+_native_slow = threading.Event()
+_native_waiters: deque[threading.Event] = deque()
+_NATIVE_SAVE_WAIT = 0.25
 _native_ids = ""
 _delivery_wake = threading.Event()
 _health = Counter()
@@ -335,10 +348,10 @@ def reporting_breadcrumb(operation: str, stage: str, *, component: str = "") -> 
     with _diagnostics_lock:
         if _crash_breadcrumbs is not None:
             _crash_breadcrumbs.append(entry)
-        if operation in {"worker", "dialog", "tab"}:
-            _native_dirty.set()
-        else:
-            _save_native_context()
+    if operation in {"worker", "dialog", "tab"}:
+        _native_dirty.set()
+    else:
+        _save_native_context()
     return entry
 
 
@@ -407,6 +420,24 @@ def annotate_signal_error(error, sig, args):
         pass
 
 
+def _path_status(path):
+    try:
+        mode = os.lstat(path).st_mode
+    except OSError as exc:
+        return _error_code(exc)
+    if stat.S_ISDIR(mode):
+        return "directory"
+    if stat.S_ISREG(mode):
+        return "file"
+    if stat.S_ISLNK(mode):
+        try:
+            os.stat(path)
+        except OSError as exc:
+            return "symlink_" + _error_code(exc)
+        return "symlink"
+    return "other"
+
+
 def _error_context(error: BaseException) -> dict:
     context = {"thread": _thread_role()}
     seen = set()
@@ -422,7 +453,11 @@ def _error_context(error: BaseException) -> dict:
             if stack:
                 context[prefix + "stack"] = "\n".join(map(_format_frame, stack[-8:]))
                 context[prefix + "origin"] = _origin(stack)
-        for key in ("directive_kind", "retry_count", "endpoint_category"):
+        for key in ("directive_kind", "retry_count", "endpoint_category", "verification_reason",
+                    "source_candidate_count", "source_file_count", "source_size_matches",
+                    "expected_size", "actual_size", "expected_count", "actual_count",
+                    "member_index", "archive_member_count", "archive_kind", "archive_version",
+                    "archive_flags", "archive_file_flags"):
             value = getattr(error, key, None)
             if type(value) is int or (isinstance(value, str) and _CODE.fullmatch(value)):
                 context[prefix + key] = value
@@ -436,6 +471,15 @@ def _error_context(error: BaseException) -> dict:
                                                ("/tmp/", "temporary"), ("/home/", "home"),
                                                ("/app/", "package"), ("/usr/", "system"))
                      if path.startswith(root)), "other")
+                if isinstance(error.filename2, str):
+                    context[prefix + "source_status"] = _path_status(path)
+                    context[prefix + "source_parent_status"] = _path_status(os.path.dirname(path) or ".")
+                    context[prefix + "destination_status"] = _path_status(error.filename2)
+                    context[prefix + "destination_parent_status"] = _path_status(os.path.dirname(error.filename2) or ".")
+                    try:
+                        context[prefix + "same_file"] = os.path.samefile(path, error.filename2)
+                    except OSError:
+                        pass
         status = getattr(error, "status_code", None)
         if type(status) is int and 100 <= status <= 599:
             context[prefix + "http_status"] = status
@@ -469,6 +513,12 @@ def _error_context(error: BaseException) -> dict:
                     if any(name == module or name.startswith(module + ".")
                            for name in tb.tb_frame.f_code.co_names):
                         context[prefix + "missing_module"] = module
+                        if module.split(".")[0] in _APP_MODULES:
+                            target = _SOURCE_ROOT.joinpath(*module.split("."))
+                            context[prefix + "package_root_status"] = _path_status(_SOURCE_ROOT)
+                            context[prefix + "module_file_status"] = _path_status(target.with_suffix(".py"))
+                            context[prefix + "module_package_status"] = _path_status(target)
+                            context[prefix + "module_parent_status"] = _path_status(target.parent)
                         break
                     tb = tb.tb_next
         elif type(error) is AttributeError:
@@ -491,6 +541,21 @@ def _error_context(error: BaseException) -> dict:
                         context[prefix + "target_type"] = owner[1]
             elif error.args[0].startswith("Signal source has been deleted"):
                 context[prefix + "reason"] = "qt_signal_deleted"
+            elif error.args[0].startswith("filegraph "):
+                message = error.args[0].lower()
+                for fragment, code in (("no such table:", "missing_table"),
+                                       ("no such column:", "missing_column"),
+                                       ("too many sql variables", "variable_limit"),
+                                       ("database disk image is malformed", "database_corrupt"),
+                                       ("database error:", "database_error"),
+                                       ("catalog is corrupt:", "catalog_corrupt"),
+                                       ("catalog schema ", "schema_mismatch"),
+                                       ("deserialization error:", "deserialization_error"),
+                                       ("serialization error:", "serialization_error"),
+                                       ("i/o error:", "io_error")):
+                    if fragment in message:
+                        context[prefix + "filegraph_reason"] = code
+                        break
         cause = error.__cause__
         error = error.__context__ if cause is None and not error.__suppress_context__ else cause
     return context
@@ -566,7 +631,8 @@ def _storage_context(game):
 
     info = {}
     devices = []
-    for label, getter in (("game", "get_game_path"), ("staging", "get_effective_mod_staging_path")):
+    for label, getter in (("game", "get_game_path"), ("staging", "get_effective_mod_staging_path"),
+                          ("prefix", "get_prefix_path")):
         try:
             path = getattr(game, getter)()
             if not path:
@@ -574,7 +640,8 @@ def _storage_context(game):
             mount = mount_fs_type(path)
             if mount and re.fullmatch(r"[a-zA-Z0-9_.-]{1,40}", mount[0]):
                 info[label + "_filesystem"] = mount[0]
-            devices.append(os.stat(path).st_dev)
+            if label != "prefix":
+                devices.append(os.stat(path).st_dev)
             fs = os.statvfs(path)
             info[label + "_free_mib"] = fs.f_bavail * fs.f_frsize // 1048576
             info[label + "_read_only"] = bool(fs.f_flag & os.ST_RDONLY)
@@ -584,6 +651,21 @@ def _storage_context(game):
             continue
     if len(devices) == 2:
         info["same_device"] = devices[0] == devices[1]
+    try:
+        from Utils.deployment.custom_rules import _root_identity_matches
+        recorded = game.get_deployment_context()
+        for label in ("game", "staging", "prefix"):
+            record = recorded.get(label + "_root")
+            if not isinstance(record, dict) or not isinstance(record.get("path"), str):
+                continue
+            path = Path(record["path"])
+            info[f"recorded_{label}_status"] = _path_status(path)
+            if path.is_dir() and isinstance(record.get("identity"), dict):
+                info[f"recorded_{label}_identity_matches"] = _root_identity_matches(record, path)
+        if isinstance(recorded.get("profile_dir"), str):
+            info["recorded_profile_status"] = _path_status(recorded["profile_dir"])
+    except Exception:
+        pass
     return info
 
 
@@ -596,11 +678,19 @@ def _origin(frames):
 
 def _failure_key(tags, context, frames):
     parts = ["critical_failure"]
-    for key in ("operation", "component", "dependency", "method", "reason",
+    archive_failure = (tags.get("operation") == "wabbajack_install"
+                       and tags.get("stage") in {"acquire_archives", "archive_reconstruction"}
+                       and context.get("cause_origin") is not None)
+    for key in ("operation", "component", "dependency", "method", "reason", "output_reason",
                 "stage", "step", "status", "plugin_id", "error"):
+        if archive_failure and key in {"reason", "stage"}:
+            continue
         if key in tags:
             parts.append(f"{key}:{tags[key]}")
     for key in ("exception_type", "reason", "signal", "missing_module", "http_status", "directive_kind", "cause_directive_kind",
+                "filegraph_reason", "cause_filegraph_reason", "underlying_cause_filegraph_reason",
+                "verification_reason", "cause_verification_reason", "underlying_cause_verification_reason",
+                "source_status", "destination_status", "destination_parent_status",
                 "cause_exception_type", "cause_error_code",
                 "underlying_cause_exception_type", "underlying_cause_error_code"):
         if key in context:
@@ -616,13 +706,15 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
                    step: str = "", warnings: tuple[str, ...] | None = None,
                    breadcrumbs: tuple[dict, ...] = (), collection: dict | None = None,
                    launch: dict | None = None, dependency: dict | None = None,
+                   wabbajack: dict | None = None,
                    plugin: dict | None = None, game=None,
                    details: dict | None = None) -> None:
     sink = _failure_sink
     if sink is None:
         return
     try:
-        if is_filegraph_lock_contention(error):
+        if (is_filegraph_lock_contention(error) or isinstance(error, FileGraphModsMissing)
+                or is_expected_problem(error)):
             return
         if game is not None:
             component = component or built_in_component(game, "Games")
@@ -657,12 +749,16 @@ def report_failure(kind: Failure, *, component: str = "", reason: str = "",
         elif kind is Failure.WIZARD_LAUNCH and launch:
             context = _operation_context(_LAUNCH_CONTEXT, launch)
             event["contexts"] = {_LAUNCH_CONTEXT: context}
+            if _CODE.fullmatch(context.get("output_reason", "")):
+                tags["output_reason"] = context["output_reason"]
         elif kind is Failure.WINDOWS_DEPENDENCY_INSTALL and dependency:
             context = _operation_context(_DEPENDENCY_CONTEXT, dependency)
             event["contexts"] = {_DEPENDENCY_CONTEXT: context}
-            for key in ("dependency", "method"):
+            for key in ("dependency", "method", "output_reason"):
                 if _CODE.fullmatch(context.get(key, "")):
                     tags[key] = context[key]
+        elif kind is Failure.WABBAJACK_INSTALL and wabbajack:
+            event["contexts"] = {_WABBAJACK_CONTEXT: _operation_context(_WABBAJACK_CONTEXT, wabbajack)}
         elif kind is Failure.PLUGIN_CLOSE and plugin:
             context = {}
             plugin_id = plugin.get("id", "")
@@ -746,6 +842,31 @@ def _graphics_fields(info: dict) -> dict:
 
 
 def _save_native_context() -> None:
+    """Have the context on disk before a possible crash, without waiting out a slow disk."""
+    if _native_context_sink is None:
+        return
+    saved = threading.Event()
+    _native_waiters.append(saved)
+    _native_urgent.set()
+    _native_dirty.set()
+    # Once a wait has run out, don't wait again until that write is done.
+    if not _native_slow.is_set() and not saved.wait(_NATIVE_SAVE_WAIT):
+        _native_slow.set()
+
+
+def _persist_native_context() -> None:
+    while _native_dirty.wait():
+        _native_urgent.wait(0.5)
+        _native_urgent.clear()
+        _native_dirty.clear()
+        waiting = len(_native_waiters)
+        _write_native_context()
+        _native_slow.clear()
+        for _ in range(waiting):
+            _native_waiters.popleft().set()
+
+
+def _write_native_context() -> None:
     if _native_context_sink is not None:
         try:
             _native_context_sink()
@@ -758,7 +879,7 @@ def track_nif_viewport(key: int, graphics: dict | None = None) -> None:
         _nif_viewports.pop(key, None)
         if graphics is not None:
             _nif_viewports[key] = _graphics_fields(graphics)
-        _save_native_context()
+    _save_native_context()
 
 
 def _frame(filename: str, lineno: int, function: str) -> dict:
@@ -1241,7 +1362,8 @@ def _send_event(client, event, report):
         scope = Scope()
         scope.add_attachment(bytes=data, filename=LOG_FILENAME, content_type="text/plain")
         try:
-            return client.capture_event(event, scope=scope)
+            return client.capture_event({**event, "tags": {**event.get("tags", {}),
+                                                           "diagnostics_attachment": "included"}}, scope=scope)
         except _RejectedReport:
             status = "rejected"
         except _AttachmentLimited:
@@ -1377,10 +1499,12 @@ def start() -> None:
 
             def save_native_context():
                 nonlocal last_context
-                event = {"breadcrumbs": {"values": list(crash_breadcrumbs)},
-                         "contexts": {_APP_CONTEXT: _application_snapshot()}}
-                warnings = list(_recent_warnings)
-                graphics = next(reversed(_nif_viewports.values()), None)
+                # The UI thread needs this lock, so it is never held while writing.
+                with _diagnostics_lock:
+                    event = {"breadcrumbs": {"values": list(crash_breadcrumbs)},
+                             "contexts": {_APP_CONTEXT: _application_snapshot()}}
+                    warnings = list(_recent_warnings)
+                    graphics = next(reversed(_nif_viewports.values()), None)
                 if graphics is not None:
                     event.update(tags={"nif_viewer_active": "true"}, extra={"opengl": graphics})
                 if _native_ids:
@@ -1390,20 +1514,11 @@ def start() -> None:
                 if queue_report(event_id, event, native_pid=os.getpid(), warnings=warnings):
                     last_context = event, warnings
 
-            with _diagnostics_lock:
-                _native_context_sink = save_native_context
-                _save_native_context()
+            _native_context_sink = save_native_context
+            _write_native_context()
+            threading.Thread(target=_persist_native_context, name="diagnostic-context", daemon=True).start()
 
-            def persist_updates():
-                while _native_dirty.wait():
-                    time.sleep(0.5)
-                    with _diagnostics_lock:
-                        _native_dirty.clear()
-                        _save_native_context()
-
-            threading.Thread(target=persist_updates, name="diagnostic-context", daemon=True).start()
-
-        def record_freeze(report_id, elapsed, *, main=None, workers="", recovered=None):
+        def record_freeze(report_id, elapsed, *, main=None, workers="", details=None, recovered=None):
             if _application["phase"] != "running" or load_crash_reporting_consent() != consent:
                 return None
             if recovered is None:
@@ -1413,7 +1528,7 @@ def start() -> None:
                 event = {
                     "timestamp": now, "level": "error", "exception": exception,
                     "tags": {"operation": "ui_freeze", "outcome": "no_recovery_observed"},
-                    "contexts": {_APP_CONTEXT: _application_snapshot()},
+                    "contexts": {_APP_CONTEXT: {**_application_snapshot(), **(details or {})}},
                     "breadcrumbs": _breadcrumb_history(crash_breadcrumbs.copy(), _breadcrumb(
                         "ui_freeze", {"operation": "application"}, level="error", timestamp=now)),
                     "extra": {"other_python_threads": workers},

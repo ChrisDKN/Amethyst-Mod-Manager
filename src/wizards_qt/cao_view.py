@@ -13,6 +13,7 @@ from Utils.bethesda.cao import (
     APP_DIR, EXE_NAME, configure_profile, find_cao_exe, profile_for_game,
     staged_mod_paths,
 )
+from Utils.wine.prefix import pfx_folder
 from wizards_qt._view_base import WizardViewBase
 
 if TYPE_CHECKING:
@@ -266,7 +267,7 @@ class CAOView(WizardViewBase):
                         "Could not find Proton '{0}'.").format(proton_name))
                 proton_script, compat_data, env = result
                 user_path = to_wine_path(
-                    mod_path, compat_data / "pfx").replace("\\", "/")
+                    mod_path, pfx_folder(compat_data)).replace("\\", "/")
                 profile = profile_for_game(game)
                 settings = configure_profile(exe, profile, user_path)
                 log(f"selected CAO profile {profile}; userPath={user_path} "

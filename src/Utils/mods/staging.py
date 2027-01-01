@@ -47,6 +47,7 @@ def staging_root_problem(
         return "not_directory", ""
 
     from Utils.config_paths import get_config_dir, get_profiles_dir
+    from Utils.deployment.missing_installation import RECOVERY_DIR
 
     games_dir = get_config_dir() / "games"
     try:
@@ -72,7 +73,9 @@ def staging_root_problem(
     if not root.is_dir():
         return None
     try:
-        entries = list(root.iterdir())
+        # Removing a game with its data keeps these two behind.
+        entries = [entry for entry in root.iterdir()
+                   if entry.name not in (".amethyst-operation.lock", RECOVERY_DIR)]
     except OSError as exc:
         return "unreadable", str(exc)
     managed_dirs = {

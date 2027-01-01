@@ -30,6 +30,7 @@ from pathlib import Path
 
 from Games.ue5_game import UE5Game, UE5Rule, _VANILLA_BACKUP_DIR
 from Games.Bethesda.bethesda_ini import _read_ini_key, _set_ini_key
+from Games.base_game import README_FILENAMES
 from Utils.deployment import CustomRule, LinkMode
 from Utils.config_paths import get_profiles_dir
 from Utils.atomic_write import write_atomic, write_atomic_text
@@ -120,7 +121,7 @@ class OblivionRemastered(UE5Game):
     
     @property
     def conflict_ignore_filenames(self) -> set[str]:
-        return {"*.html","*.md","*.jpeg","*.png","*.jpg","*.rar","*read*.txt","*.docx","*install*.txt","*guide*.txt"}
+        return {"*.html","*.md","*.jpeg","*.png","*.jpg","*.rar",*README_FILENAMES,"*.docx","*install*.txt","*guide*.txt"}
     
     @property
     def loot_sort_enabled(self) -> bool:

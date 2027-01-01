@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 import time
-from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
@@ -15,7 +14,9 @@ from Utils.diagnostics.crash_reports import (
     Failure, built_in_component, failure_reporting_enabled, mark_reporting_stage,
     report_failure, reporting_log, reporting_operation, reporting_snapshot,
 )
-from Utils.diagnostics.report_logs import MAX_LOG_LINES, automatic_warning_lines
+from Utils.diagnostics.report_logs import (
+    MAX_LOG_LINES, automatic_warning_lines, process_failure_codes, process_failure_kind,
+)
 from Utils.operations import OperationBusy, OperationCancelled
 
 _active = ContextVar("dependency_installation", default=None)
@@ -49,6 +50,7 @@ class DependencyReport:
         self.error = None
         self.success = False
         self.output = ()
+        self.process_context = {}
         self.fields = {"dependency": dependency, "verification": "not_run"}
         self.set_context(game, wizard, source)
 
@@ -97,9 +99,10 @@ class DependencyReport:
                 self.fields.pop("runner_version", None)
                 self.fields.pop("runner_source", None)
                 self.fields["runner_type"] = "proton"
-            for key in ("exit_status", "timed_out", "timeout_seconds", "output"):
+            for key in ("exit_status", "timed_out", "timeout_seconds", "output", "output_reason"):
                 self.fields.pop(key, None)
             self.output = ()
+            self.process_context = {}
             self.fields["verification"] = "not_run"
         if version and re.fullmatch(r"\d+(?:\.\d+){0,3}", version):
             self.fields["version"] = version
@@ -112,8 +115,11 @@ class DependencyReport:
             self.fields["exit_status"] = status
         if isinstance(output, bytes):
             output = output.decode("utf-8", "replace")
-        self.output = tuple(deque(
-            automatic_warning_lines((output or "")[-16000:], process_output=True), maxlen=12))
+        lines = list(automatic_warning_lines((output or "")[-16000:], process_output=True))
+        self.output = tuple(dict.fromkeys((*lines[:6], *lines[-12:])))
+        self.fields.pop("output_reason", None)
+        if output_reason := process_failure_kind(process_failure_codes(output or "")):
+            self.fields["output_reason"] = output_reason
         self.fields["output"] = ("warnings_attached" if self.output else
                                  "no_warning_lines" if output else "empty")
         if status is None:
@@ -147,7 +153,7 @@ class DependencyReport:
             Failure.WINDOWS_DEPENDENCY_INSTALL, component=self.fields.get("wizard", ""),
             game=self.game, stage=self.stage, reason=self.reason or f"{self.stage}_failed",
             status=self.fields.get("exit_status"), error=self.error,
-            dependency=self.fields, warnings=tuple(warnings[-MAX_LOG_LINES:]),
+            dependency={**self.fields, **self.process_context}, warnings=tuple(warnings[-MAX_LOG_LINES:]),
         )
 
 
@@ -251,6 +257,16 @@ def dependency_steam_runner(steam_id):
 def dependency_process(status, output, timeout):
     if report := _active.get():
         report.process(status, output, timeout)
+
+
+def dependency_process_context(cmd, env, proton_script):
+    if report := _active.get():
+        try:
+            from Utils.processes.report import windows_process_context
+            report.process_context = windows_process_context(
+                cmd, env, game=report.game, proton_script=proton_script)
+        except Exception:
+            pass
 
 
 def dependency_failure(reason, error=None):

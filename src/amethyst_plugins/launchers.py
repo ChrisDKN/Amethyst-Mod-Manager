@@ -126,6 +126,43 @@ def normalize_entry(row, provider_id, label, writable, provider_icon=None):
     return entry
 
 
+def path_signature(path):
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return [info.st_mtime_ns, info.st_size, info.st_ino]
+
+
+def _handler_key():
+    """Loaded game executables, or None before the game registry is ready."""
+    registry = sys.modules.get("Utils.games.registry")
+    games = list(registry._GAMES.values()) if registry else []
+    if not games:
+        return None
+    return frozenset((str(game.game_id), *map(str, (
+        *(getattr(game, "configure_exe_names", None) or ()),
+        getattr(game, "exe_name", ""), *(getattr(game, "exe_name_alts", None) or ()))))
+        for game in games)
+
+
+_list_cache = {}
+
+
+def _list_response(provider_id, **kwargs):
+    """List a provider's entries, reusing them while its watched paths are unchanged."""
+    key = _handler_key()
+    cached = _list_cache.get(provider_id)
+    if (cached and key is not None and cached[0] == key
+            and all(path_signature(path) == value for path, value in cached[1]["watch"].items())):
+        return copy.deepcopy(cached[1])
+    _list_cache.pop(provider_id, None)
+    response = call(provider_id, "list_entries", **kwargs)
+    if key is not None and isinstance(response.get("watch"), dict):
+        _list_cache[provider_id] = key, copy.deepcopy(response)
+    return response
+
+
 def list_entries(log=lambda message: None, check_cancelled=lambda: None):
     entries, errors = [], []
     found, discovery_errors = providers()
@@ -133,7 +170,7 @@ def list_entries(log=lambda message: None, check_cancelled=lambda: None):
     for identity, plugin, provider in found:
         check_cancelled()
         try:
-            response = call(identity, "list_entries", log=log, check_cancelled=check_cancelled)
+            response = _list_response(identity, log=log, check_cancelled=check_cancelled)
             rows = response["result"]
             if not isinstance(rows, list) or len(rows) > 10000:
                 raise ProviderError("Expected at most 10000 launcher entries.")

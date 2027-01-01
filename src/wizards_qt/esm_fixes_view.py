@@ -36,9 +36,9 @@ class ESMFixesView(WizardViewBase):
     """Patch vanilla masters via the native Linux MPI installer."""
 
     _paths_picked_sig = Signal(str, object)   # (attr, path)
-    _detect_status_sig = Signal(str, str)
+    _detect_status_sig = Signal(str, object)
     _mpi_ready_sig = Signal(object)           # Path | None
-    _run_status_sig2 = Signal(str, str)
+    _run_status_sig2 = Signal(str, object)
     _run_log_sig = Signal(str)
     _run_done_sig = Signal()
     _auto_kick_sig = Signal()
@@ -475,9 +475,10 @@ class ESMFixesView(WizardViewBase):
 
     def _do_run(self):
         import subprocess
+        from Utils.environment.native_tool import NativeToolError
         from Utils.bethesda.esm_fixes import register_output
         from Utils.bethesda.ttw import (
-            fnv_required_esms, missing_vanilla_esms, mpi_startup_error, restore_to_vanilla,
+            fnv_required_esms, missing_vanilla_esms, resolve_mpi_launch, restore_to_vanilla,
         )
         game = self._game
         exe = self._exe
@@ -492,9 +493,10 @@ class ESMFixesView(WizardViewBase):
             self._log(f"ESM Fixes Wizard: {m}")
             safe_emit(self._run_log_sig, str(m))
 
-        error = mpi_startup_error(exe)
-        if error is not None:
-            _rlog(f"MPI installer startup failed: {error}")
+        try:
+            launch = resolve_mpi_launch(exe, log_fn=_rlog)
+        except NativeToolError as exc:
+            _rlog(f"MPI installer startup failed: {exc}")
             safe_emit(self._run_status_sig2, self.tr(
                 "The MPI installer could not start. Check the log below. If it reports "
                 "a missing GLIBC version, install a compatible MPI installer build and retry."), RED)
@@ -554,7 +556,7 @@ class ESMFixesView(WizardViewBase):
             except Exception:
                 pass
 
-        cmd = [str(exe), "install", "--mpi", str(self._mpi_path),
+        cmd = [*launch.command, "install", "--mpi", str(self._mpi_path),
                self._config.game_arg, str(self._game_path),
                "--dest", str(dest)]
         self._log("ESM Fixes Wizard: running " + " ".join(cmd))
@@ -573,8 +575,9 @@ class ESMFixesView(WizardViewBase):
             dest.mkdir(parents=True, exist_ok=True)
             started = monotonic()
             proc = subprocess.Popen(
-                cmd, cwd=str(exe.parent), stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT, text=True, bufsize=1)
+                cmd, cwd=str(exe.parent), env=launch.env, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                errors="replace", bufsize=1)
         except Exception as exc:
             if started is not None:
                 wizard_failure(self, "native", error=exc, game=game)

@@ -34,10 +34,10 @@ _PG_SCAN, _PG_GENERATE, _PG_DONE = range(3)
 class SkyGenView(WizardViewBase):
     """Generate BOS or SkyPatcher patch INIs from the active load order."""
 
-    _scan_status_sig = Signal(str, str)
+    _scan_status_sig = Signal(str, object)
     _scan_progress_sig = Signal(float)
     _scan_done_sig = Signal(object)       # (dna_map, lo_map, summary) or None
-    _gen_status_sig = Signal(str, str)
+    _gen_status_sig = Signal(str, object)
     _gen_done_sig = Signal(str, object, int)   # (mode, out_dir, written)
 
     def __init__(self, game: "BaseGame", log_fn=None, on_close=None, ctx=None,

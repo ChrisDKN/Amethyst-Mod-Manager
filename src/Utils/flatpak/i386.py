@@ -115,7 +115,8 @@ def _install_ref_on_host(ref: str, log_fn) -> "tuple[bool, str]":
             "flatpak", "install", scope, "--noninteractive", "flathub", ref,
         ]
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+            result = subprocess.run(cmd, capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace", timeout=600)
         except Exception as exc:
             last_detail = str(exc)
             _log(f"i386 extensions: {ref} ({scope}) failed to run: {exc}")

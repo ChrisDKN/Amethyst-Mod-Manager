@@ -1,4 +1,5 @@
 py.install_sources(
+  'mod_variation.py',
   '__init__.py',
   'repositories.py',
   'base.py',

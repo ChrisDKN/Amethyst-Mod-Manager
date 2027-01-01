@@ -12,6 +12,7 @@ import os
 import re
 import time as _startup_time
 from collections import deque
+from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import Lock
 
@@ -296,6 +297,19 @@ class _InstalledRoot:
         self.file_size = 0
 
 
+@dataclass(frozen=True)
+class _PlayTarget:
+    """One thing to launch: an entry of a game's profile."""
+    game: object
+    profile: "str | None"
+    profile_dir: "Path | None"
+    entry: str
+    exe_paths: dict         # {entry: Path}; the game itself has none
+    auto_names: set         # entries that are detected script extenders
+    background: bool = False    # not the active game; *game* is a private copy
+    from_row: bool = False      # game selector row, not the play bar selection
+
+
 class MainWindow(QMainWindow, PluginPanelControls):
     _LOG_BATCH_SIZE = 1000
     _LOG_FLUSH_INTERVAL_MS = 50
@@ -314,7 +328,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
     _framework_statuses_ready = Signal(int, object)
     # Deploy/restore worker → UI thread (thread-safe queued connections).
     _op_progress = Signal(int, int, object)   # (done, total, phase|None)
-    _op_done = Signal(str, bool, object, str)  # (kind, success, warnings, error)
+    _req_ignore_saved = Signal(object, object)   # (staging, changed mod names)
+    _play_looked_up = Signal(object)   # (request, result, error|None)
+    _op_done = Signal(str, bool, object, str, bool)  # (kind, success, warnings, error, validation_blocked)
     # Install worker → UI thread.
     _install_done = Signal(int, int, object)   # (ok_count, total, names-list)
     _prepared_ready = Signal(object)           # (PreparedInstall|None)
@@ -332,6 +348,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
     # Worker asks the UI to show the Mod-Already-Exists overlay (same blocking
     # holder+Event handshake as _need_prefix).
     _mod_exists = Signal(object)               # (dict with mod_name/conflict/holder/event)
+    # An install step asks the UI which of a mod's files to install (same
+    # blocking holder+Event handshake as _need_prefix).
+    _ask_selection = Signal(object)            # (dict with title/prompt/options/...)
     # Deploy worker asks the UI to show the Cyberpunk CET symlink warning
     # (same blocking holder+Event handshake as _need_prefix).
     _confirm_cet = Signal(object)              # (dict with holder/event)
@@ -363,6 +382,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
     _boundary_counts_ready = Signal(int, object)
     # Modlist meta.ini read worker → UI thread (gen, payload dict).
     _modlist_meta_ready = Signal(int, object)
+    _mod_links_ready = Signal(int, object)
+    _modlist_flags_ready = Signal(object, object)
+    _rerun_fomod_ready = Signal(int, object)
     _requirements_saved = Signal(object)
     # Filter-data disk scan worker → UI thread (gen, payload dict | None).
     _filter_data_ready = Signal(int, object)
@@ -387,10 +409,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
     _play_dispatch_done = Signal(object)
     # Copy/Move-to-profile worker → UI thread (result dict).
     _copy_done = Signal(object)
+    _mod_remove_done = Signal(object)
+    _group_refresh_done = Signal(object)   # (callback, refreshed)
     # Collection update: staging meta.ini scan (worker) → apply (UI).
     _col_update_scan_done = Signal(object)
     # Install-a-Nexus-mod-by-id flow (used by Missing Requirements) → UI thread.
-    _qu_resolved = Signal(object, object)         # (queue list, skipped list)
+    _qu_resolved = Signal(object, object, object, bool)
     _qu_downloaded = Signal(object, object)       # (dl_items list, failed list)
     _qu_dl_progress = Signal("qlonglong", "qlonglong")  # aggregate (cur_bytes, total_bytes; 64-bit: >2GB)
     _reinstall_nexus_checked = Signal(object, bool, bool)
@@ -412,6 +436,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
     _reset_done = Signal(object)
     _wabbajack_reset_done = Signal(object)
     _wabbajack_cleanup_done = Signal()
+    _profile_create_done = Signal(object)
     # Dev-mode manifest downloader worker → UI thread (list of result dicts).
     _manifest_dl_done = Signal(object)
     # Collection INSTALL worker → UI thread. Every callback is a single emit; the
@@ -509,7 +534,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
         "_saves_filter_panel": "saves",
     }
 
-    def __init__(self, app, splash=None, startup_timing=None):
+    def __init__(self, app, splash=None, startup_timing=None,
+                 check_app_update=True):
         phase_started = _startup_time.perf_counter()
         super().__init__()
         self._startup_timing = startup_timing
@@ -585,6 +611,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._auto_deploy_in_progress = False
         self._op_silent = False   # silent (auto) deploy: suppress progress popup
         self._post_deploy_action = None   # launch closure run after deploy succeeds
+        self._op_background = False   # deploy of a game other than the active one
         self._deploy_done_hooks: list = []   # wizard on_done(ok) one-shots
         self._restore_done_hooks: list = []  # wizard on_done(ok) one-shots
         self._progress_popup = None
@@ -603,7 +630,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._play_process_state.connect(self._on_play_process_state)
         self._play_dispatch_done.connect(self._on_play_dispatched)
         self._init_log_file()   # one on-disk log file per session
-        app.aboutToQuit.connect(self._flush_all_logs)
+        app.aboutToQuit.connect(lambda: self._flush_all_logs(wait=5))
         self._bsa_op_running = False
         self._bsa_op_done.connect(self._on_bsa_op_done)
         self._bsa_batch_progress.connect(self._on_bsa_batch_progress)
@@ -613,6 +640,13 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # DEPLOYED Data folder: label per holder, so two tools can't clear each
         # other's lock. Non-empty = deploy/restore/play refuse (_tool_busy).
         self._tool_locks: dict[str, str] = {}
+        self._req_ignore_writer = None
+        self._play_lookup = None
+        self._req_ignore_saved.connect(self._on_req_ignore_saved)
+        self._play_looked_up.connect(self._on_play_looked_up)
+        self._quit_tools_overlay = None
+        self._quit_despite_tools = False
+        self._quit_tools_waiting = False
         self._install_running = False
         self._pending_install_batches: list[dict] = []
         self._install_handoff_paths: set[str] = set()
@@ -638,6 +672,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._install_batch_stage_done.connect(self._on_install_batch_stage_done)
         self._need_prefix.connect(self._on_need_prefix_ui)
         self._mod_exists.connect(self._on_mod_exists_ui)
+        self._ask_selection.connect(self._on_ask_selection_ui)
         self._confirm_cet.connect(self._on_confirm_cet_ui)
         self._confirm_windows_fs.connect(self._on_confirm_windows_fs_ui)
         self._confirm_downgrade.connect(self._on_confirm_downgrade_ui)
@@ -664,6 +699,18 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._boundary_counts_ready.connect(self._on_boundary_counts_ready)
         self._modlist_meta_gen = 0
         self._modlist_meta_ready.connect(self._on_modlist_meta_ready)
+        from gui_qt.runtime.worker import LatestWorker
+        self._mod_links_worker = LatestWorker("modlist-links")
+        self._mod_links_gen = self._modlist_meta_links_gen = 0
+        self._mod_links_ready.connect(self._on_mod_links_ready)
+        self._modlist_flags_worker = LatestWorker("modlist-flags")
+        self._modlist_flags_gen = 0
+        self._modlist_flags_pending = None
+        self._modlist_flags_versions: set[str] = set()
+        self._modlist_flags_ready.connect(self._on_modlist_flags_ready)
+        self._rerun_fomod_gen = 0
+        self._rerun_fomod_jobs = LatestWorker("rerun-fomod-flags")
+        self._rerun_fomod_ready.connect(self._on_rerun_fomod_ready)
         self._requirements_saved.connect(self._on_requirements_saved)
         self._filter_data_gen = 0
         self._filter_data_ready.connect(self._on_filter_data_ready)
@@ -845,6 +892,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             # Last-resort QFileDialog pickers, so hosts with no portal
             # FileChooser backend (Sway et al.) still get a usable browser.
             file_pickers=build_pickers(self),
+            ask_selection=self._ask_selection_from_worker,
         )
         print("[gui_qt] glue wired:", ", ".join(wired))
         if startup_timing is not None:
@@ -916,6 +964,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._track_done.connect(self._on_track_done)
         self._amm_endorse_done.connect(self._on_amm_endorse_done)
         self._copy_done.connect(self._on_copy_done)
+        self._mod_removal_running = False
+        self._mod_remove_done.connect(self._on_mod_remove_done)
+        self._group_refresh_done.connect(self._on_group_refresh_done)
         self._col_update_scan_done.connect(self._finish_collection_update)
         # App-level non-premium installs (reinstall / missing requirements):
         # (domain, mod_id) → (ManualDownloadWatcher, dl_key) while waiting
@@ -937,6 +988,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._reset_done.connect(self._on_reset_done)
         self._wabbajack_reset_done.connect(self._on_wabbajack_reset_done)
         self._wabbajack_cleanup_done.connect(self._refresh_installed_wabbajack)
+        self._profile_create_done.connect(self._on_profile_create_done)
         self._reset_running = False
         self._manifest_dl_done.connect(self._on_manifest_dl_done)
         self._manifest_dl_running = False
@@ -1014,12 +1066,17 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # a heavy session writes tens of MB. Drop anything older than a week.
         self._queue_startup_deferred(
             "Queue old-log cleanup", self._prune_old_logs_startup)
+        # Metadata edits and downloads leave one lock file per mod or archive.
+        self._queue_startup_deferred(
+            "Queue lock-file cleanup", self._prune_stale_locks_startup)
         # App self-update check (Tk parity: after(2000, …)). AppImage/flatpak
         # compare against GitHub releases, everything else against the AUR.
         self._update_overlay = None
         self._app_update_found.connect(self._on_app_update_found)
         self._app_update_checked.connect(self._on_app_update_checked)
-        QTimer.singleShot(2000, self._check_for_app_update)
+        # Skipped when run() already got an answer before building the window.
+        if check_app_update:
+            QTimer.singleShot(2000, self._check_for_app_update)
         # First-run onboarding: show it (as a fullscreen tab) only when the flag
         # is unset/0 AND no games are configured. Either a completed onboarding
         # or an existing game is enough to skip it. Deferred so the window
@@ -2542,6 +2599,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
             # Keep the game actions visible below the scrollable list.
             scroll_after=10,
             face_icon=icon("Logo.png", self._ICON_PX),
+            on_item_button=self._on_game_row_button,
+            item_button_state=self._game_row_state,
         )
         self._game_selector.setFixedHeight(self._BTN_H)
         h.addWidget(self._game_selector)
@@ -3745,6 +3804,21 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
         threading.Thread(target=_run, name="mm-log-prune", daemon=True).start()
 
+    def _prune_stale_locks_startup(self):
+        """Delete per-mod and per-download lock files unused for a week."""
+        import threading
+
+        def _run():
+            try:
+                from Utils.operations import prune_stale_locks
+                removed = prune_stale_locks()
+                if removed:
+                    self._append_log(f"Removed {removed} unused lock file(s).")
+            except Exception:
+                pass
+
+        threading.Thread(target=_run, name="mm-lock-prune", daemon=True).start()
+
     def _check_for_app_update(self, force_downgrade_prompt: bool = False,
                               force_fresh: bool = False,
                               notify_result: bool = False):
@@ -3765,13 +3839,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         """
         import threading
         from gui_qt.runtime.safe_emit import safe_emit
-        from version import __version__
-        from Utils.ui.config import (
-            load_allow_prerelease, load_update_notifications,
-        )
+        from Utils.ui.config import load_update_notifications
         from Utils.github.app_updates import (
-            is_appimage, is_flatpak,
-            _fetch_latest_version, _fetch_aur_version, _is_newer_version,
+            check_for_app_update, is_flatpak, polish_flatpak_origin,
         )
 
         force_fresh = bool(force_fresh or force_downgrade_prompt or notify_result)
@@ -3789,63 +3859,20 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # its no-enumerate origin remote and relies on startup to heal it.
         if not force_fresh and not load_update_notifications():
             if is_flatpak():
-                def _polish_only():
-                    from Utils.github.app_updates import polish_flatpak_origin
-                    polish_flatpak_origin()
-                threading.Thread(target=_polish_only, daemon=True).start()
+                threading.Thread(target=polish_flatpak_origin, daemon=True).start()
             return
 
         def _do_check():
-            allow_pre = load_allow_prerelease()
-            if is_appimage() or is_flatpak():
-                mode = "appimage" if is_appimage() else "flatpak"
-                if mode == "flatpak":
-                    # Idempotent tidy-up of a bundle-created origin remote
-                    # (enumerate + proper title) so Discover shows real target
-                    # versions instead of the branch name. Cheap; daemon thread.
-                    from Utils.github.app_updates import polish_flatpak_origin
-                    polish_flatpak_origin()
-                result = _fetch_latest_version(
-                    allow_prerelease=allow_pre, force=force_fresh,
-                    appimage=mode == "appimage")
-                if result is None:
-                    return "failed"
-                latest, is_pre, appimage_url = result
-                newer = _is_newer_version(__version__, latest)
-                if newer or (force_downgrade_prompt and latest != __version__):
-                    # GitHub Releases decides the *version strings*, but for a
-                    # remote-tracked flatpak the *install* comes from our OSTree
-                    # remote - which can lag Pages publishing or lack the beta
-                    # branch entirely. Only show the banner when the remote can
-                    # actually deliver; None (host unreachable) falls back to
-                    # the GitHub-only decision.
-                    if mode == "flatpak":
-                        from Utils.github.app_updates import (
-                            flatpak_installed_from_remote,
-                            flatpak_remote_update_ready,
-                        )
-                        if flatpak_installed_from_remote():
-                            # Checkbox = channel = OSTree branch. Stables are
-                            # published to BOTH branches (the beta branch's
-                            # contract is "newest release, beta or stable"), so
-                            # beta-channel users get new stables as ordinary
-                            # beta-branch updates - no branch hopping needed.
-                            branch = "beta" if allow_pre else "stable"
-                            if flatpak_remote_update_ready(branch) is False:
-                                return "pending"
-                    safe_emit(self._app_update_found,
-                              (__version__, latest, mode, is_pre, not newer,
-                               appimage_url))
-                    return "available"
-            else:
-                aur_ver = _fetch_aur_version(force=force_fresh)
-                if aur_ver is None:
-                    return "failed"
-                if _is_newer_version(__version__, aur_ver):
-                    safe_emit(self._app_update_found,
-                              (__version__, aur_ver, "aur", False, False, ""))
-                    return "available"
-            return "current"
+            if is_flatpak():
+                # Idempotent tidy-up of a bundle-created origin remote
+                # (enumerate + proper title) so Discover shows real target
+                # versions instead of the branch name. Cheap; daemon thread.
+                polish_flatpak_origin()
+            status, offer = check_for_app_update(
+                force=force_fresh, offer_downgrade=force_downgrade_prompt)
+            if offer is not None:
+                safe_emit(self._app_update_found, offer)
+            return status
 
         def _run():
             result = "failed"
@@ -3889,47 +3916,11 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._update_overlay = None
 
         def _on_update():
-            if mode == "flatpak":
-                from Utils.ui.config import load_allow_prerelease
-                from Utils.github.app_updates import (
-                    flatpak_installed_from_remote, update_flatpak_from_remote,
-                    run_flatpak_installer,
-                )
-                # Checkbox = channel = branch (stables are published to both
-                # branches, so the beta branch always carries the newest
-                # release - the banner's offer is deliverable either way).
-                allow_pre = load_allow_prerelease()
-                if flatpak_installed_from_remote():
-                    status = update_flatpak_from_remote(
-                        allow_prerelease=allow_pre)
-                else:
-                    status = ("launched" if run_flatpak_installer(latest)
-                              else "unavailable")
-                if status == "no-branch":
-                    # The requested channel isn't on the remote yet (e.g. beta
-                    # before the first beta release is published). The detached
-                    # install would fail silently - tell the user instead.
-                    channel = self.tr("beta") if allow_pre else self.tr("stable")
-                    self._notify(self.tr(
-                        "The {0} channel isn't published on the update remote "
-                        "yet - try again after the next {0} release.").format(
-                            channel), state="warning")
-                    return
-                if status != "launched":
-                    # Host flatpak unreachable - fall back to the releases page
-                    # rather than silently closing with nothing happening.
-                    from Utils.environment.xdg import open_url
-                    from Utils.github.app_updates import _APP_UPDATE_RELEASES_URL
-                    open_url(_APP_UPDATE_RELEASES_URL)
-                    return
-            else:
-                from Utils.github.app_updates import run_appimage_update
-                if not run_appimage_update(appimage_url):
-                    self._notify(self.tr(
-                        "Could not start the AppImage update. Check that its folder "
-                        "is writable, or download the update from the releases page."),
-                        state="warning")
-                    return
+            from Utils.github.app_updates import start_app_update
+            status = start_app_update(mode, latest, appimage_url)
+            if status != "launched":
+                self._report_app_update_failure(mode, status)
+                return
             # closeEvent handles the rest of the shutdown (NxmIPC etc.); the
             # AppImage updater waits for this process to exit before updating.
             self.close()
@@ -3942,6 +3933,31 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._modlist_panel_stack, current, latest, mode=mode,
             is_prerelease=is_prerelease, is_downgrade=is_downgrade,
             on_update=_on_update, on_close=_cleared)
+
+    def _report_app_update_failure(self, mode: str, status: str):
+        """Tell the user why the updater did not start."""
+        if status == "no-branch":
+            # The requested channel isn't on the remote yet (e.g. beta before
+            # the first beta release is published). The detached install would
+            # fail silently - tell the user instead.
+            from Utils.ui.config import load_allow_prerelease
+            channel = (self.tr("beta") if load_allow_prerelease()
+                       else self.tr("stable"))
+            self._notify(self.tr(
+                "The {0} channel isn't published on the update remote "
+                "yet - try again after the next {0} release.").format(
+                    channel), state="warning")
+        elif mode == "flatpak":
+            # Host flatpak unreachable - fall back to the releases page
+            # rather than silently closing with nothing happening.
+            from Utils.environment.xdg import open_url
+            from Utils.github.app_updates import _APP_UPDATE_RELEASES_URL
+            open_url(_APP_UPDATE_RELEASES_URL)
+        else:
+            self._notify(self.tr(
+                "Could not start the AppImage update. Check that its folder "
+                "is writable, or download the update from the releases page."),
+                state="warning")
 
     def _prompt_ui_scale_restart(self):
         """Offer a self-restart after the UI scale changed (Settings). Qt reads
@@ -4242,15 +4258,25 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
     # ---- Browser protocol handling ----------------------------------------
 
-    def _activate_for_protocol_link(self):
-        """Focus a visible window without restoring a minimized one."""
+    def _activate_for_protocol_link(self, *, download=False):
+        """Focus a visible window; plain downloads respect focus_on_download."""
         if self.isMinimized():
             return
+        if download:
+            from Utils.ui.config import load_focus_on_download
+            if not load_focus_on_download():
+                return
         try:
             self.raise_()
             self.activateWindow()
         except Exception:
             pass
+
+    def _warn_protocol_link(self, text, *, from_browser=True):
+        """Warn that a link was not handled, focusing the window for browser links."""
+        if from_browser:
+            self._activate_for_protocol_link()
+        self._notify(text, "warning")
 
     def _handle_nxm_argv(self):
         """Process Nexus install links after the window has finished building."""
@@ -4367,7 +4393,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
             threading.Thread(
                 target=_rereg, daemon=True, name="modl-rereg").start()
-        self._activate_for_protocol_link()
+        self._activate_for_protocol_link(download=True)
         self._process_modl_link(url)
 
     @staticmethod
@@ -4424,7 +4450,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         except ValueError as exc:
             nxm_log(f"Bad modl:// URL - {exc}")
             self._append_log(f"[modl] bad modl:// URL - {exc}")
-            self._notify(self.tr("Received a malformed MODL link."), "warning")
+            self._warn_protocol_link(self.tr("Received a malformed MODL link."))
             return
 
         nxm_log(
@@ -4441,20 +4467,22 @@ class MainWindow(QMainWindow, PluginPanelControls):
                         if self._gs.game_name == name:
                             self._process_modl_link(url)
 
+                self._activate_for_protocol_link()
                 ListPickerOverlay.show_over(self, self.tr("Select game instance"),
                                             [(name, name) for name, _game in matches], picked)
                 return
             self._append_log(
                 f"[modl] no configured game matches '{link.game_id}'")
-            self._notify(
+            self._warn_protocol_link(
                 self.tr("No configured game matches MODL game ID '{0}'.")
-                .format(link.game_id), "warning")
+                .format(link.game_id))
             return
 
         target_name = matched[0]
         if target_name != self._gs.game_name:
             self._on_game_changed(target_name)
             if target_name != self._gs.game_name:
+                self._activate_for_protocol_link()
                 self._append_log(
                     f"[modl] could not switch to game '{target_name}'")
                 return
@@ -4558,7 +4586,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
             threading.Thread(target=_rereg, daemon=True,
                              name=f"{scheme}-rereg").start()
-        self._activate_for_protocol_link()
+        self._activate_for_protocol_link(download=True)
         self._process_ror2mm_link(url, auto_open=False)
 
     def _process_ror2mm_link(self, url: str, auto_open: bool = True,
@@ -4579,8 +4607,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         except ValueError as exc:
             nxm_log(f"Bad repository install URL - {exc}")
             self._append_log(f"[repository] bad install URL - {exc}")
-            self._notify(self.tr("Received an invalid or unsupported repository install link."),
-                         "warning")
+            self._warn_protocol_link(
+                self.tr("Received an invalid or unsupported repository install link."),
+                from_browser=not auto_open)
             return
 
         game = self._gs.game
@@ -4588,9 +4617,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._append_log(
                 "[thunderstore] no configured game selected - "
                 f"cannot install {link.full_name}")
-            self._notify(
+            self._warn_protocol_link(
                 self.tr("Select and configure a game before installing "
-                        "repository mods."), "warning")
+                        "repository mods."), from_browser=not auto_open)
             return
 
         if version_change is not None and version_change.game_name != game.name:
@@ -4606,7 +4635,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         source = getattr(link, "source", "thunderstore")
         community = getattr(game, f"{source}_community", "")
         if not community:
-            self._notify(self.tr("This repository does not support the selected game."), "warning")
+            self._warn_protocol_link(
+                self.tr("This repository does not support the selected game."),
+                from_browser=not auto_open)
             return
         link.community = community
         if source == "hexium":
@@ -4687,16 +4718,18 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
         if res is None or res.failed:
             self._repository_qu_queue = []
-            self._notify(
+            self._warn_protocol_link(
                 self.tr("Could not resolve all package dependencies. "
                         "Installation stopped; please try again. See the log for details."),
-                "warning")
+                from_browser=not auto_open)
             return
 
         from Thunderstore.repositories import source_of
         if getattr(link, "_origin", None) != (self._gs.game_name, str(self._gs.profile_dir() or "")):
             self._repository_qu_queue = []
-            self._notify(self.tr("Game or profile changed. Start the installation again."), "warning")
+            self._warn_protocol_link(
+                self.tr("Game or profile changed. Start the installation again."),
+                from_browser=not auto_open)
             return
         if not getattr(link, "_reviewed_sources", False):
             from Thunderstore.thunderstore_meta import read_meta
@@ -4723,7 +4756,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     if source_of(link) == "hexium" and pkg.source == "thunderstore":
                         notices.append(f"{pkg.package_id}: use Thunderstore dependency {pkg.version}")
             except Exception as exc:
-                self._notify(str(exc), "warning")
+                self._warn_protocol_link(str(exc), from_browser=not auto_open)
                 return
             link._changes = changes
             link._reviewed_sources = True
@@ -4734,6 +4767,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                         self._on_ror2mm_resolved(payload)
                     else:
                         self._repository_qu_queue = []
+                if not auto_open:
+                    self._activate_for_protocol_link()
                 ConfirmOverlay.show_over(
                     self, self.tr("Review package sources"),
                     "\n".join(notices) + "\n\n" + self.tr("Replacements affect every profile using these mod folders. Continue?"),
@@ -4776,6 +4811,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 version_change=version_change)
 
         from gui_qt.thunderstore.dependencies import ThunderstoreDepsOverlay
+        if not auto_open:
+            self._activate_for_protocol_link()
         ThunderstoreDepsOverlay.show_over(
             self, root=root, dependencies=deps, conflicts=conflicts,
             on_done=_decided)
@@ -5366,7 +5403,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     nxm_log(f"Re-register after IPC receive failed: {exc}")
 
             threading.Thread(target=_rereg, daemon=True, name="nxm-rereg").start()
-        self._activate_for_protocol_link()
+        self._activate_for_protocol_link(
+            download=not nxm_url.lower().startswith("wabbajack://"))
         self._process_nxm_link(nxm_url)
 
     def _match_game_for_domain(self, game_domain: str):
@@ -5393,7 +5431,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         except ValueError as exc:
             nxm_log(f"Bad nxm:// URL - {exc}")
             self._append_log(f"[nexus] bad nxm:// URL - {exc}")
-            self._notify(self.tr("Received a malformed NXM link."), "warning")
+            self._warn_protocol_link(self.tr("Received a malformed NXM link."))
             return
         if mod_link is not None:
             from Utils.wabbajack.acquire import route_nxm
@@ -5413,7 +5451,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         selected = _GAMES.get(chosen) if chosen else None
         if chosen and (selected is None or not selected.is_configured()):
             targets.pop(nxm_url, None)
-            self._notify(self.tr("The selected instance is no longer available."), "warning")
+            self._warn_protocol_link(self.tr("The selected instance is no longer available."))
             return
         matched = (chosen, selected) if selected is not None else self._match_game_for_domain(domain)
         if matched is None:
@@ -5427,6 +5465,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                         targets[nxm_url] = name
                         self._process_nxm_link(nxm_url, use_amethyst=use_amethyst)
 
+                self._activate_for_protocol_link()
                 ListPickerOverlay.show_over(self, self.tr("Select game instance"),
                                             [(name, name) for name, _game in matches], picked)
                 return
@@ -5435,11 +5474,11 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if matched is None and use_amethyst and mod_link is not None:
             current = self._gs.game
             if current is None or not current.is_configured():
-                self._notify(self.tr("No configured game selected."), "warning")
+                self._warn_protocol_link(self.tr("No configured game selected."))
                 return
             matched = (self._gs.game_name, current)
         if matched is None:
-            self._notify(self.tr("No configured game for Nexus domain '{0}'.").format(domain), "warning")
+            self._warn_protocol_link(self.tr("No configured game for Nexus domain '{0}'.").format(domain))
             return
         # Normal launches defer optional saved-session restoration until after
         # first paint. A browser link cannot wait for that visual milestone:
@@ -5450,8 +5489,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
         api = self._ensure_nexus_api()
         if api is None:
             targets.pop(nxm_url, None)
-            self._notify(self.tr("Log in first: Settings ▸ Connections ▸ Nexus ▸ Login via SSO."),
-                         "warning")
+            self._warn_protocol_link(
+                self.tr("Log in first: Settings ▸ Connections ▸ Nexus ▸ Login via SSO."))
             nxm_log("NXM link ignored - not logged in to Nexus")
             self._append_log("[nexus] NXM link ignored - not logged in")
             return
@@ -5720,6 +5759,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
     def _process_nxm_collection_link(self, coll_link, matched=None):
         """Switch to the matching game and open the collection's detail tab."""
+        self._activate_for_protocol_link()
         self._append_log(
             f"[nexus] opening collection '{coll_link.slug}' "
             f"from {coll_link.game_domain}")
@@ -10113,24 +10153,30 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 else:
                     skipped.append((nm, payload))
                     log(f"{nm} - {payload}, skipped.")
-            self._qu_resolved.emit(queue, skipped)
+            is_premium = False
+            if queue:
+                try:
+                    is_premium = bool(api.validate().is_premium)
+                except Exception:
+                    pass
+            from gui_qt.runtime.safe_emit import safe_emit
+            safe_emit(self._qu_resolved, queue, skipped, api, is_premium)
 
         threading.Thread(target=_resolve_worker, daemon=True,
                          name="quick-update-resolve").start()
 
-    def _on_qu_resolved(self, queue, skipped):
+    def _on_qu_resolved(self, queue, skipped, api, is_premium):
         """UI thread: resolve finished. Nothing to update → summarise. Otherwise
         gate on premium and download every resolved file in parallel."""
         if not queue:
             self._qu_finish(0, [], skipped)
             return
-        api = self._ensure_nexus_api()
+        if (api is not self._nexus_api or self._repository_qu_origin
+                != (self._gs.game_name, str(self._gs.profile_dir() or ""))):
+            self._qu_finish(0, [(it[0], "Game, profile or Nexus account changed")
+                                for it in queue], skipped)
+            return
         game = self._gs.game
-        is_premium = False
-        try:
-            is_premium = bool(api.validate().is_premium)
-        except Exception:
-            pass
         if not is_premium:
             self._append_log("[nexus] Premium required for Quick Update direct "
                              "downloads.")
@@ -10488,8 +10534,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
             progress_fn=self._nexus_download_progress,
             profile_dir=self._gs.profile_dir())
         self._change_version_view = view
-        view.destroyed.connect(
-            lambda *_: setattr(self, "_change_version_view", None))
+        def clear_view(*_, closed=view):
+            if self._change_version_view is closed:
+                self._change_version_view = None
+        view.destroyed.connect(clear_view)
         self._tabs.open_scoped_tab(
             view, self.tr("Change Version"), self._plugins_panel_stack,
             key="change_version")
@@ -10822,7 +10870,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             _apply_req_substitutions, _parse_missing_req_pairs)
         subs_cache: dict = {}
         if getattr(self, "_requirement_index", None) is None:
-            self._refresh_modlist_flags()
+            self._refresh_modlist_flags(wait=True)
         requirement_index = getattr(self, "_requirement_index", None)
         if requirement_index is None:
             return
@@ -10917,47 +10965,66 @@ class MainWindow(QMainWindow, PluginPanelControls):
         """Per-requirement ignore from the Missing Requirements panel: add or
         remove *req_id* in the ignoredRequirements meta.ini field of each owning
         mod in *owner_names*, then re-run the light flag pass so the ⚠ flag
-        updates immediately. Ignored ids stay in missingRequirements - the panel
+        updates. Written by one worker, in click order: an install can hold the
+        metadata lock or keep the disk busy for seconds. Ignored ids stay in missingRequirements - the panel
         keeps listing them (checked) so they can be un-ignored later."""
         staging = self._gs.staging_dir()
         if staging is None:
             return
         from Nexus.nexus_meta import read_meta, write_meta
+        from Utils.mods.metadata import meta_file_lock
         from gui_qt.modlist.data import _parse_missing_req_pairs
+        from gui_qt.runtime.safe_emit import safe_emit
         rid = int(req_id or 0)
         if rid <= 0:
             return
-        changed = False
-        for nm in owner_names or ():
+        names = list(owner_names or ())
+
+        def save(nm) -> bool:
             meta_path = staging / nm / "meta.ini"
-            try:
-                meta = read_meta(meta_path)
-            except Exception:
-                continue
-            cur = dict(_parse_missing_req_pairs(
-                getattr(meta, "ignored_requirements", "") or ""))
-            if ignored:
-                if rid in cur:
-                    continue
-                # ';' would corrupt the pair format (same rule the checkers use).
-                cur[rid] = (req_name or "").replace(";", ",")
-            else:
-                if rid not in cur:
-                    continue
-                del cur[rid]
-            meta.ignored_requirements = ";".join(
-                f"{m}:{n}" for m, n in cur.items())
-            try:
+            with meta_file_lock(meta_path):
+                try:
+                    meta = read_meta(meta_path)
+                except Exception:
+                    return False
+                cur = dict(_parse_missing_req_pairs(
+                    getattr(meta, "ignored_requirements", "") or ""))
+                if ignored == (rid in cur):
+                    return False
+                if ignored:
+                    # ';' would corrupt the pair format (same rule the checkers use).
+                    cur[rid] = (req_name or "").replace(";", ",")
+                else:
+                    del cur[rid]
+                meta.ignored_requirements = ";".join(
+                    f"{m}:{n}" for m, n in cur.items())
                 write_meta(meta_path, meta)
-                changed = True
-            except Exception as exc:
+                return True
+
+        def worker():
+            changed = False
+            for nm in names:
+                try:
+                    changed |= save(nm)
+                except Exception as exc:
+                    self._append_log(
+                        f"[nexus] could not save ignored requirement for {nm}: {exc}")
+            if changed:
                 self._append_log(
-                    f"[nexus] could not save ignored requirement for {nm}: {exc}")
-        if changed:
-            self._append_log(
-                f"[nexus] {'ignored' if ignored else 'un-ignored'} requirement "
-                f"'{req_name or rid}' for: {', '.join(owner_names)}")
-            self._refresh_modlist_flags(owner_names)
+                    f"[nexus] {'ignored' if ignored else 'un-ignored'} requirement "
+                    f"'{req_name or rid}' for: {', '.join(names)}")
+                safe_emit(self._req_ignore_saved, staging, names)
+
+        if self._req_ignore_writer is None:
+            # An executor also finishes queued writes when the app is closed.
+            from concurrent.futures import ThreadPoolExecutor
+            self._req_ignore_writer = ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix="req-ignore")
+        self._req_ignore_writer.submit(worker)
+
+    def _on_req_ignore_saved(self, staging, names):
+        if staging == self._gs.staging_dir():
+            self._refresh_modlist_flags(names)
 
     def _close_missing_reqs_tab(self):
         """Close the Missing Requirements panel. Only refresh flags when an Ignore
@@ -11107,6 +11174,37 @@ class MainWindow(QMainWindow, PluginPanelControls):
             "ignore_rules": effective_rules(game),
         }
 
+    def _keep_tomb_raider_resource(self, mod_name, resource, source, snapshot):
+        game = self._gs.game
+        current = getattr(self, "_conflict_data", None)
+        profile_dir = self._gs.profile_dir()
+        if (game is None or profile_dir is None or current is None
+                or current.snapshot is not snapshot or not self._conflict_maps_current):
+            self._notify(self.tr("Conflict data is still building. Try again when it is ready."), "warning")
+            return False
+        from Utils.tomb_raider.runtime import resource_conflicts
+        from Utils.mods.files import read_exclusions, save_exclusions
+        from Utils.operations import acquire_game_operation
+        sources = resource_conflicts(snapshot, mod_name).get(resource, ())
+        if source not in sources:
+            return False
+        keys = {path.replace("\\", "/").lower() for path in sources}
+        selected = source.replace("\\", "/").lower()
+        if len(keys) != len(sources):
+            self._notify(self.tr("These replacement paths differ only in case. Rename or disable the conflicting files in Mod Files."), "warning")
+            return False
+        try:
+            with acquire_game_operation(game, "mods.files.edit"):
+                if keys & read_exclusions(profile_dir, mod_name):
+                    self._notify(self.tr("The file choices have changed. Refresh the conflicts and try again."), "warning")
+                    return False
+                save_exclusions(profile_dir, mod_name, keys, keys - {selected})
+        except Exception as exc:
+            self._notify(str(exc), "warning")
+            return False
+        self._on_mod_files_changed(mod_name)
+        return True
+
     def _open_show_conflicts_tab(self, mod_name: str):
         """Open the conflict-detail view for *mod_name* as a full tab. The
         file-level data is computed on a worker thread from one immutable
@@ -11131,7 +11229,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         view = ShowConflictsView(
             mod_name, ctx,
             on_close=lambda: self._tabs.close_tab("show_conflicts"),
-            log_fn=self._append_log)
+            log_fn=self._append_log,
+            resolve_resource=(self._keep_tomb_raider_resource
+                              if callable(getattr(game, "filegraph_resource_claims", None)) else None))
         self._tabs.open_tab(view, self.tr("Conflicts: {0}").format(mod_name), key="show_conflicts")
 
     # ---- Manage captured files (modlist-panel-scoped tabs) -----------------
@@ -11813,18 +11913,15 @@ class MainWindow(QMainWindow, PluginPanelControls):
                              "error")
         # Copy target may be a MEMBER of the active group - reconcile so the
         # new arrival shows up without a manual Refresh.
-        reconciled = False
-        try:
-            from Utils.profiles.groups import materialize_if_group
-            reconciled = materialize_if_group(
-                self._gs.game, self._gs.profile_dir(), log_fn=self._append_log)
-        except Exception:
-            pass
         target_is_active = (active_profile is not None and target_profile is not None
                             and active_profile.resolve() == target_profile.resolve())
-        self._refresh_mod_links()
-        if payload.get("removed") or reconciled or target_is_active:
-            self._reload_modlist()
+
+        def _reload(reconciled):
+            self._refresh_mod_links()
+            if payload.get("removed") or reconciled or target_is_active:
+                self._reload_modlist()
+
+        self._refresh_group_then(_reload)
 
     # ---- install a Nexus mod by id (used by Missing Requirements cards) ----
     # Mirrors the Nexus browser's install flow: premium check → fetch files →
@@ -11842,6 +11939,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
                                  pause=None, resume=None,
                                  auto_open: bool = True):
         """Update one application-owned download. UI thread only."""
+        if (getattr(self, "_closing_for_shutdown", False) or not isValid(self)
+                or not isValid(self._download_status)):
+            return
         dls = self._active_downloads
         if total < 0:
             dls.pop(key, None)
@@ -12864,10 +12964,11 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._notify(self.tr("Select a configured game with Thunderstore or Hexium support first."), "warning")
             return
         origin = self._gs.game_name
+        from gui_qt.runtime.safe_emit import safe_emit
         from Utils.ui.portal import pick_file
         pick_file(
             "Import r2modman/Gale profile",
-            lambda path: self._r2_file_picked.emit((origin, path)),
+            lambda path: safe_emit(self._r2_file_picked, (origin, path)),
             filters=[("r2modman/Gale profile (*.r2z *.r2x *.txt)",
                       ["*.r2z", "*.r2x", "*.txt"])])
 
@@ -12914,10 +13015,11 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # on a WORKER thread - QTimer.singleShot(0, …) from there never fires (no
         # event loop on that thread), so marshal to the GUI thread with a Signal
         # (auto-queued to the receiver's thread).
+        from gui_qt.runtime.safe_emit import safe_emit
         from Utils.ui.portal import pick_file
         pick_file(
             "Import profile",
-            lambda p: self._import_file_picked.emit(p),
+            lambda p: safe_emit(self._import_file_picked, p),
             filters=[("Amethyst Manifest (*.amethyst *.zip *.json)",
                       ["*.amethyst", "*.zip", "*.json"]),
                      ("All files", ["*"])])
@@ -13364,9 +13466,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     pass
 
     def _on_new_profile_create(self, name: str, profile_specific_mods: bool):
-        """Create a new profile for the active game and switch to it. Mirrors the
-        Tk top_bar._on_add_profile flow: reject an existing name, create via the
-        neutral _create_profile, repopulate the selector, select + reload."""
+        """Validate the name, then create the profile on a worker."""
         from Utils.games.registry import _create_profile, _profiles_for_game
         if self._play_in_use() or self._post_deploy_action:
             self._notify(self.tr("Close running executables before creating a profile."), "warning")
@@ -13387,21 +13487,51 @@ class MainWindow(QMainWindow, PluginPanelControls):
             # Re-open so the user can pick another name (fields reset).
             self._new_profile_bar.open_for()
             return
-        try:
-            _create_profile(game_name, name,
-                            profile_specific_mods=profile_specific_mods)
-        except Exception as exc:
-            self._append_log(f"[profile] create failed: {exc}")
-            self._notify(self.tr("Could not create profile: {0}").format(exc), "error")
+        if "profile-create" in self._tool_locks:
+            self._notify(self.tr("Wait for the current operation to finish."), "warning")
             return
-        # Success - make sure the bar is closed (the widget hides itself before
-        # calling us, but close explicitly so the flow is robust to any caller).
         self._new_profile_bar.close()
+        self._set_tool_lock("profile-create", self.tr("Profile creation"), True)
+
+        def worker():
+            error = None
+            try:
+                _create_profile(game_name, name,
+                                profile_specific_mods=profile_specific_mods)
+            except Exception as exc:
+                error = exc
+            return game_name, name, profile_specific_mods, error
+
+        def notify_slow():
+            if "profile-create" in self._tool_locks:
+                self._notify(self.tr("Creating profile '{0}'…").format(name), "info")
+
+        QTimer.singleShot(1000, self, notify_slow)
+        from gui_qt.runtime.worker import run_in_worker
+        run_in_worker(worker, self._profile_create_done, name="profile-create")
+
+    def _on_profile_create_done(self, result):
+        """Select and load a profile made by _on_new_profile_create."""
+        game_name, name, profile_specific_mods, error = result
+        self._set_tool_lock("profile-create", "", False)
+        if error is not None:
+            self._append_log(f"[profile] create failed: {error}")
+            self._notify(self.tr("Could not create profile: {0}").format(error), "error")
+            return
         self._append_log(f"[profile] created '{name}'"
                          + (" (profile-specific mods)" if profile_specific_mods
                             else ""))
-        # Refresh the profile selector, select the new profile, and load it.
+        created = self.tr("Profile '{0}' created").format(name)
+        if self._gs.game_name != game_name:
+            self._notify(created, "info")
+            return
         profs = self._gs.profiles()
+        if self._play_in_use() or self._post_deploy_action:
+            # A game was started meanwhile: offer the profile, don't switch to it.
+            self._set_profile_selector_items(profs, current=self._gs.profile)
+            self._notify(created, "info")
+            return
+        # Refresh the profile selector, select the new profile, and load it.
         self._set_profile_selector_items(profs, current=name)
         self._gs.set_profile(name)
         self._profile_selector.set_current(name)
@@ -13411,7 +13541,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._reload_modlist()
         self._reload_plugins()
         self._update_deployed_profile_highlight()
-        self._notify(self.tr("Profile '{0}' created").format(name), "info")
+        self._notify(created, "info")
 
     def _update_deployed_profile_highlight(self):
         """Green-highlight the deployed profile in the profile dropdown. Reads the
@@ -13531,7 +13661,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         btn.setEnabled(getattr(self, "_deploy_controls_available", True)
                        and self._play_launching is None)
 
-    def _play_key(self, label):
+    def _play_key(self, label, target=None):
+        if target is not None:
+            return (target.game.instance_id, target.profile_dir, label)
         game = self._gs.game
         return (game.instance_id, self._gs.profile_dir(), label) if game is not None else None
 
@@ -13549,9 +13681,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._sync_play_deploy_suffix(label)
         self._refresh_exe_settings_actions()
 
-    def _is_nvforever_entry(self, label):
+    def _is_nvforever_entry(self, label, game=None):
         from Utils.bethesda import nvforever
-        return label == nvforever.LABEL and nvforever.supports_game(self._gs.game)
+        return (label == nvforever.LABEL
+                and nvforever.supports_game(game or self._gs.game))
 
     def _on_add_custom_exe(self):
         if self._gs.game is None:
@@ -13559,9 +13692,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
             return
         # Picker callback fires on the portal WORKER thread → marshal via Signal.
         from Utils.executables.launch import EXE_PICKER_FILTERS
+        from gui_qt.runtime.safe_emit import safe_emit
         from Utils.ui.portal import pick_file
         pick_file("Select executable",
-                  lambda p: self._custom_exe_picked.emit(p),
+                  lambda p: safe_emit(self._custom_exe_picked, p),
                   filters=EXE_PICKER_FILTERS)
 
     def _on_custom_exe_picked(self, path):
@@ -13657,24 +13791,132 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # An exception escaping a Qt slot only prints to stderr - invisible in
         # a flatpak/AppImage GUI launch, so the button would "do nothing".
         # Surface it in the log + a toast instead.
+        self._try_play()
+
+    def _selected_play_target(self):
+        """What the Play button launches: the active profile's selected entry."""
+        return _PlayTarget(
+            self._gs.game, self._gs.profile, self._gs.profile_dir(),
+            self._play_exe_selector.current(),
+            self._play_exe_paths, self._play_auto_exe_names)
+
+    def _play_target_current(self, target) -> bool:
+        """False once the user has moved off what *target* was launched from."""
+        if target.background:
+            return True
+        return (self._gs.game is target.game and self._gs.profile == target.profile
+                and (target.from_row
+                     or self._play_exe_selector.current() == target.entry))
+
+    def _game_row_target(self, name):
+        """Launch target for a game selector row, or None when it can't run.
+
+        A game other than the active one gets a private copy with its last-used
+        profile loaded, so nothing the UI is showing moves."""
+        from gui_qt.game_state import _GAMES, _profiles_for_game
+        from Utils.bethesda import nvforever
+        from Utils.executables.launch import (
+            detect_framework_exes, is_game_launch_exe, load_custom_exes)
+        from Utils.games.frameworks import STATE_NOT_DEPLOYED
+        from Utils.profiles.state import read_selected_exe
+        game = _GAMES.get(name)
+        if game is None or not game.is_configured():
+            return None
+        if game is self._gs.game:
+            target = replace(self._selected_play_target(), from_row=True)
+            selected = target.entry
+        else:
+            from copy import copy
+            profiles = _profiles_for_game(name)
+            if not profiles:
+                return None
+            profile = game.get_last_active_profile()
+            if profile not in profiles:
+                profile = profiles[0]
+            profile_dir = game.get_profile_root() / "profiles" / profile
+            game = copy(game)
+            game.set_active_profile_dir(profile_dir)
+            game.refresh_paths(force=True)
+            # No conflict scan ran for this game, so list every loader it could
+            # have; the deploy before launch puts a staged one in place.
+            declared = getattr(game, "framework_launch_exes", None) or {}
+            auto = detect_framework_exes(game, dict.fromkeys(declared, STATE_NOT_DEPLOYED))
+            paths = {path.name: path for path in [*load_custom_exes(game), *auto]}
+            target = _PlayTarget(
+                game, profile, profile_dir, game.name, paths,
+                {path.name for path in auto}, background=True, from_row=True)
+            selected = read_selected_exe(profile_dir)
+        # Keep a selected script extender / game launcher, but never let a
+        # remembered tool (xEdit, BodySlide...) run in place of the game.
+        path = target.exe_paths.get(selected)
+        if ((path is not None and is_game_launch_exe(game, path))
+                or (selected == nvforever.LABEL and nvforever.supports_game(game)
+                    and nvforever.installed_version(game))):
+            return replace(target, entry=selected)
+        return replace(target, entry=game.name)
+
+    def _game_row_session(self, name):
+        """The live session that started game *name* (not a tool beside it)."""
+        from gui_qt.game_state import _GAMES
+        game = _GAMES.get(name)
+        if game is None:
+            return None
+        return next((session for key, session in self._play_sessions.items()
+                     if key[0] == game.instance_id and session.starts_game), None)
+
+    def _game_row_state(self, name):
+        """Play/stop button state for a game selector row (see SelectorButton)."""
+        session = self._game_row_session(name)
+        if session is None:
+            return None if name in getattr(self, "_missing_game_paths", {}) else "play"
+        if session.stopping:
+            return "stopping"
+        if session.active and (session is not self._play_launching or session.preparing):
+            return "stop"
+        return "starting"
+
+    def _on_game_row_button(self, name, state):
+        """Play/stop button on a game selector row; the active game stays put."""
+        session = self._game_row_session(name)
+        if state == "stop":
+            if session is not None and self._game_row_state(name) == "stop":
+                self._stop_play_session(session)
+            return
+        if session is not None:
+            return
         try:
-            self._do_play()
+            target = self._game_row_target(name)
+        except Exception as exc:
+            self._append_log(f"Play error: {exc!r}")
+            self._play_failed(f"{exc!r}", entry=name)
+            return
+        if target is None:
+            self._notify(self.tr("No configured game selected."), "warning")
+            return
+        self._try_play(target=target)
+
+    def _try_play(self, **kwargs):
+        """_do_play, with any exception logged and shown to the user."""
+        try:
+            self._do_play(**kwargs)
         except Exception as exc:
             import traceback
             self._append_log(f"Play error: {exc!r}")
             for ln in traceback.format_exc().strip().splitlines():
                 self._append_log(f"Play error:   {ln}")
-            self._play_failed(f"{exc!r}")
+            target = kwargs.get("target")
+            self._play_failed(f"{exc!r}", entry=target.game.name if target else "")
 
-    def _new_play_session(self, entry: str, label: str, companions=()):
+    def _new_play_session(self, target, label: str, companions=(), *, starts_game=True):
         from Utils.processes.game import LaunchSession
         session = LaunchSession(
             label, log_fn=self._append_log, allow_exclusive=not companions,
             companion_prefixes=frozenset(prefix for peer in companions
                                          for prefix in peer.wine_prefixes))
+        session.starts_game = starts_game
         session.set_state_callback(
             lambda active, s=session: self._play_process_state.emit(s, active))
-        self._play_sessions[self._play_key(entry)] = session
+        self._play_sessions[self._play_key(target.entry, target)] = session
         self._play_launching = session
         self._play_toast_owner = session
         self._refresh_play_controls()
@@ -13704,6 +13946,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
     def _refresh_play_controls(self):
         self._set_deploy_buttons_enabled(getattr(self, "_deploy_controls_available", True))
         self._refresh_exe_settings_actions()
+        self._game_selector.refresh_item_buttons()
         if not self._play_in_use() and self._auto_deploy_after_play:
             self._auto_deploy_after_play = False
             self._maybe_auto_deploy()
@@ -13796,17 +14039,20 @@ class MainWindow(QMainWindow, PluginPanelControls):
         height = 420 if actionable else (340 if detail else 280)
         self._warn_popup.emit(self.tr("The game did not launch"), body, height)
 
-    def _dispatch_play(self, game, entry, label, executable, companions, launch, *, deploy_required):
+    def _dispatch_play(self, target, label, executable, companions, launch, *, deploy_required):
         from copy import copy
         from threading import Thread
+        from Utils.executables.launch import is_game_launch_exe
         from Utils.executables.logs import capture
         from Utils.operations import OperationBusy
         from Utils.processes import game as game_process, report as launch_report
         from Utils.processes.leases import register_desktop_launch
 
-        profile_dir = self._gs.profile_dir()
-        target_game = copy(game)
-        session = self._new_play_session(entry, label, companions)
+        profile_dir = target.profile_dir
+        target_game = copy(target.game)
+        session = self._new_play_session(
+            target, label, companions,
+            starts_game=executable is None or is_game_launch_exe(target_game, executable))
 
         def failed(detail):
             session.discard_failed_handoff()
@@ -13845,8 +14091,55 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._on_play_dispatched(session)
             failed(str(exc))
 
-    def _do_play(self, *, together_choice=None):
-        game = self._gs.game
+    def _look_up_for_play(self, target, lookup, resume):
+        """Run ``lookup()`` on a worker, then Play again with ``resume(result)``: a
+        running profile rebuild holds the file graph it has to read."""
+        if self._play_lookup is not None:
+            return
+        request = self._play_lookup = {
+            "target": target, "resume": resume, "toast": False}
+
+        def worker():
+            from gui_qt.runtime.safe_emit import safe_emit
+            result = error = None
+            try:
+                result = lookup()
+            except Exception as exc:
+                error = exc
+            safe_emit(self._play_looked_up, (request, result, error))
+
+        def still_looking():
+            if self._play_lookup is request:
+                request["toast"] = True
+                self._start_play_toast(self.tr("Launching {0}…").format(target.entry))
+
+        import threading
+        threading.Thread(target=worker, daemon=True, name="play-lookup").start()
+        QTimer.singleShot(400, still_looking)
+
+    def _on_play_looked_up(self, outcome):
+        request, result, error = outcome
+        self._play_lookup = None
+        if request["toast"]:
+            self._end_play_toast()
+        target = request["target"]
+        if not self._play_target_current(target):
+            self._append_log("Play: cancelled - the selection changed before launch.")
+            return
+        if error is not None:
+            self._append_log(f"Play error: {error!r}")
+            self._play_failed(f"{error!r}", entry=target.game.name)
+            return
+        self._try_play(target=target, **request["resume"](result))
+
+    def _do_play(self, *, target=None, together_choice=None, together_exe=...,
+                 wizard_tool=...):
+        """Launch *target* (default: the selected entry). *together_exe* and
+        *wizard_tool* are finished lookups (a result or None); ``...`` means not
+        looked up yet."""
+        if target is None:
+            target = self._selected_play_target()
+        game = target.game
         if game is None or not game.is_configured():
             self._notify(self.tr("No configured game selected."), "warning")
             return
@@ -13859,8 +14152,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                          "warning")
             return
         from Utils.executables import launch as exe_launch
-        entry = label = self._play_exe_selector.current()
-        key = self._play_key(entry)
+        entry = label = target.entry
+        key = self._play_key(entry, target)
         if key in self._play_sessions or self._play_launching is not None:
             return
         if (self._deploy_running or self._install_running or self._col_install_running
@@ -13873,7 +14166,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             from Utils.vfs import has_deployment_state
             from Utils.wabbajack.runtime import uses_stock_game
 
-            if (self._is_nvforever_entry(entry) or any(
+            if (self._is_nvforever_entry(entry, game) or any(
                     active_key[:2] != key[:2] or active_key[2] == nvforever.LABEL
                     for active_key in self._play_sessions)
                     or getattr(game, "vfs_launch_enabled", False)
@@ -13882,27 +14175,29 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     or any(peer.exclusive or peer.stopping for peer in companions)):
                 self._notify(self.tr("Close the running executables before using this launch route."), "warning")
                 return
-        if self._is_nvforever_entry(label):
-            self._play_nvforever(game)
+        if self._is_nvforever_entry(label, game):
+            self._play_nvforever(target)
             return
-        exe_path = self._play_exe_paths.get(label)
+        exe_path = target.exe_paths.get(label)
         log_executable = exe_path
         from Utils.bethesda import skyrim_together
+        if together_exe is ...:
+            if (getattr(game, "game_id", "") == "skyrim_se"
+                    and (together_choice is not False if exe_path is None
+                         else skyrim_together.is_launcher(game, exe_path))):
+                self._look_up_for_play(
+                    target, lambda: skyrim_together.find_launcher(game),
+                    lambda path: {"together_choice": together_choice, "together_exe": path})
+                return
+            together_exe = None
         if exe_path is None and together_choice is not False:
-            together_exe = skyrim_together.find_launcher(game)
             if together_exe is not None:
                 if together_choice is None:
                     from gui_qt.dialogs.confirm import ConfirmOverlay
-                    profile = self._gs.profile
 
                     def _choose_together(choice):
-                        if (self._gs.game is game and self._gs.profile == profile
-                                and self._play_exe_selector.current() == label):
-                            try:
-                                self._do_play(together_choice=choice)
-                            except Exception as exc:
-                                self._append_log(f"Play error: {exc!r}")
-                                self._play_failed(str(exc))
+                        if self._play_target_current(target):
+                            self._try_play(target=target, together_choice=choice)
 
                     ConfirmOverlay.show_over(
                         self, self.tr("Skyrim Together detected"),
@@ -13921,14 +14216,31 @@ class MainWindow(QMainWindow, PluginPanelControls):
         together_launch = (exe_path is not None
                            and skyrim_together.is_launcher(game, exe_path))
         if together_launch:
-            exe_path = skyrim_together.find_launcher(game) or exe_path
+            exe_path = together_exe or exe_path
         if companions and (exe_path is None or exe_launch.is_game_launch_exe(game, exe_path)):
             if any(name == game.name or (
-                    (path := self._play_exe_paths.get(name)) is not None
+                    (path := target.exe_paths.get(name)) is not None
                     and exe_launch.is_game_launch_exe(game, path))
                     for _, _, name in self._play_sessions):
                 self._notify(self.tr("This game is already running."), "warning")
                 return
+        if target.background:
+            wizard_tool = None      # wizard tabs belong to the active game
+        if exe_path is not None and wizard_tool is ...:
+            # If this exe belongs to a wizard tool (xEdit, BodySlide, Script
+            # Merger, …), open the wizard instead of a bare Proton launch - the
+            # wizard handles the install/deploy/prefix setup a raw launch skips.
+            from Utils.wizards.gates import wizard_snapshot_scope
+            from Utils.wizards.plugins import wizard_tool_for_exe
+            snapshot = self._current_graph_snapshot()
+            if snapshot is None:
+                self._look_up_for_play(
+                    target, lambda: wizard_tool_for_exe(game, exe_path.name),
+                    lambda tool: {"together_choice": together_choice,
+                                  "together_exe": together_exe, "wizard_tool": tool})
+                return
+            with wizard_snapshot_scope(game, snapshot):
+                wizard_tool = wizard_tool_for_exe(game, exe_path.name)
         # First breadcrumb of every launch: proves the click reached the
         # handler and records which dropdown entry it resolved to.
         self._append_log(
@@ -13939,13 +14251,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
             callback()
         self._start_play_toast(self.tr("Launching {0}…").format(label))
         if exe_path is not None:
-            # If this exe belongs to a wizard tool (xEdit, BodySlide, Script
-            # Merger, …), open the wizard instead of a bare Proton launch - the
-            # wizard handles the install/deploy/prefix setup a raw launch skips.
             # Only divert when a Qt view exists for the wizard; otherwise fall
             # through and launch the exe normally.
-            from Utils.wizards.plugins import wizard_tool_for_exe
-            tool = wizard_tool_for_exe(game, exe_path.name)
+            tool = wizard_tool
             from Utils.wabbajack.runtime import authored_executable
             authored = authored_executable(game, exe_path)
             if companions and (authored or tool is not None):
@@ -13961,7 +14269,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     self._open_wizard_tool(tool)
                     return
             # Custom exe → Proton in the game prefix (or per-exe override).
-            is_auto = label in self._play_auto_exe_names or together_launch
+            is_auto = label in target.auto_names or together_launch
             can_deploy = hasattr(game, "deploy")
             if not exe_path.is_file() and not (is_auto and can_deploy):
                 self._play_failed(
@@ -13969,13 +14277,13 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     entry=label)
                 return
             if exe_launch.is_jar(exe_path):
-                target = exe_launch.launch_jar
+                launcher = exe_launch.launch_jar
             elif exe_launch.is_shell_script(exe_path):
                 # Linux-native launcher (BepInEx's run_bepinex.sh) - runs on
                 # the host, never through Proton.
-                target = exe_launch.launch_shell_script
+                launcher = exe_launch.launch_shell_script
             else:
-                target = exe_launch.launch_exe_via_proton
+                launcher = exe_launch.launch_exe_via_proton
 
             def _launch_exe():
                 # Physical deploys materialise the loader in the game root;
@@ -13983,6 +14291,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 # its logical game-root path so the launch wrapper can bind the
                 # deployed profile view over that directory.
                 run_path = exe_launch.resolve_deployed_exe(game, exe_path)
+                if run_path is None and target.background and is_auto:
+                    # The remembered loader is no longer in this profile.
+                    self._try_play(target=replace(target, entry=game.name))
+                    return
                 if run_path is None:
                     self._play_failed(
                         self.tr("Executable not found: {0}").format(exe_path),
@@ -13991,12 +14303,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
                 def launch(launch_game, log):
                     if together_choice:
-                        target(run_path, launch_game, log_fn=log,
-                               launch_settings_key=exe_launch.game_exe_key(launch_game))
+                        launcher(run_path, launch_game, log_fn=log,
+                                 launch_settings_key=exe_launch.game_exe_key(launch_game))
                     else:
-                        target(run_path, launch_game, log_fn=log)
+                        launcher(run_path, launch_game, log_fn=log)
 
-                self._dispatch_play(game, entry, label, log_executable, companions, launch,
+                self._dispatch_play(target, label, log_executable, companions, launch,
                                     deploy_required=needs_deploy)
 
             # Auto-detected script extenders must run against the CURRENT
@@ -14014,7 +14326,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                                     if game.get_deploy_active() else None)
                     except Exception:
                         deployed = None
-                    force_deploy = deployed != self._gs.profile
+                    force_deploy = deployed != target.profile
 
             def _deploy_and_launch():
                 if self._play_in_use() or self._post_deploy_action:
@@ -14029,7 +14341,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     _launch_exe()
 
                 self._post_deploy_action = _deploy_then_launch
-                self._on_deploy()
+                self._deploy_for_play(target)
 
             needs_deploy = can_deploy and (force_deploy
                                            or (together_choice and exe_launch.load_deploy_before_launch(game))
@@ -14049,13 +14361,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
                         from gui_qt.dialogs.confirm import ConfirmOverlay
 
                         self._end_play_toast()
-                        profile = self._gs.profile
-                        selected_entry = self._play_exe_selector.current()
 
                         def _confirm_deploy(accepted):
-                            if (accepted and self._gs.game is game
-                                    and self._gs.profile == profile
-                                    and self._play_exe_selector.current() == selected_entry):
+                            if accepted and self._play_target_current(target):
                                 self._start_play_toast(self.tr("Deploying, then launching {0}…").format(label))
                                 _deploy_and_launch()
 
@@ -14073,7 +14381,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         needs_deploy = hasattr(game, "deploy") and exe_launch.load_deploy_before_launch(game)
 
         def _launch():
-            self._dispatch_play(game, entry, label, None, companions, exe_launch.launch_game,
+            self._dispatch_play(target, label, None, companions, exe_launch.launch_game,
                                 deploy_required=needs_deploy)
 
         if not companions and needs_deploy:
@@ -14086,20 +14394,30 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 _launch()
 
             self._post_deploy_action = _deploy_then_launch
-            self._on_deploy()
+            self._deploy_for_play(target)
         else:
             _launch()
 
-    def _play_nvforever(self, game, *, launcher=False):
+    def _deploy_for_play(self, target):
+        """Deploy *target*'s profile; ``_post_deploy_action`` then launches it."""
+        if not target.background:
+            self._on_deploy()
+        elif hasattr(target.game, "get_modpaths_launch_string"):
+            self._prompt_mewgenics_deploy(target.game, background_profile=target.profile)
+        else:
+            self._start_deploy(target.game, target.profile, background=True)
+
+    def _play_nvforever(self, target, *, launcher=False):
         import threading
         from Utils.bethesda import nvforever
         from Utils.processes import game as game_process
         from Utils.processes import report as launch_report
 
+        game = target.game
         if not nvforever.installed_version(game):
             self._open_wizard_tool_by_id(nvforever.WIZARD_ID)
             return
-        profile_dir = self._gs.profile_dir()
+        profile_dir = target.profile_dir
         if profile_dir is None:
             self._notify(self.tr("Select a New Vegas profile."), "warning")
             return
@@ -14111,7 +14429,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
         label = self.tr("NVForever Launcher") if launcher else nvforever.LABEL
         self._start_play_toast(self.tr("Preparing {0}…").format(label))
-        session = self._new_play_session(nvforever.LABEL, label)
+        session = self._new_play_session(replace(target, entry=nvforever.LABEL), label)
         session.begin_preparation()
 
         def failed(detail):
@@ -14162,7 +14480,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             elif which == "display":
                 self._open_nvforever_display(game)
             elif which == "nvforever_launcher":
-                self._play_nvforever(game, launcher=True)
+                self._play_nvforever(self._selected_play_target(), launcher=True)
             elif which == "steam":
                 self._open_nvforever_steam_shortcut(game)
             else:
@@ -14469,6 +14787,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._progress_popup = StatusProgressStack(self._download_status)
             self._notifier = NotificationManager(host)
             self._notifier.on_record = self._notif_history.add
+            self._notif_history.popups_suppressed.connect(self._notifier.clear)
 
     def _notify(self, text: str, state: str = "info", sticky: bool = False):
         """Show a toast. When *sticky* is True the toast stays on screen until
@@ -14550,13 +14869,13 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if self._staged_finish_queue:
             QTimer.singleShot(0, self._run_staged_finish)
 
-    def _prompt_mewgenics_deploy(self, game, timing_origin=None):
+    def _prompt_mewgenics_deploy(self, game, timing_origin=None, *, background_profile=None):
         """Ask whether to generate a Steam launch command or repack the gpak,
         then act on the choice (Tk parity: gui/mewgenics_dialogs.py)."""
         from gui_qt.files.mewgenics_deploy import (
             MewgenicsDeployChoiceOverlay, MewgenicsLaunchCommandOverlay,
         )
-        profile = self._gs.profile
+        profile = background_profile or self._gs.profile
 
         def _on_choice(result):
             if result != "repack" and self._post_deploy_action is not None:
@@ -14578,7 +14897,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 return
             # result == "repack" -> run the normal deploy pipeline
             self._start_deploy(
-                game, profile, timing_origin=timing_origin)
+                game, profile, timing_origin=timing_origin,
+                background=background_profile is not None)
 
         MewgenicsDeployChoiceOverlay(self.window(), _on_choice)
 
@@ -14642,9 +14962,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._restore_timing_previous = None
 
     def _start_deploy(self, game, profile, silent: bool = False,
-                      timing_origin=None):
+                      timing_origin=None, background: bool = False):
         """Run the deploy worker for *game* / *profile* without re-prompting
-        (used by the Mewgenics 'repack' choice, which has already decided)."""
+        (used by the Mewgenics 'repack' choice, which has already decided).
+        *background* - *game* is not the active one: leave the open lists alone."""
         if self._defer_deploy_for_play(silent):
             return
         if self._deploy_running:
@@ -14675,8 +14996,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._auto_deploy_in_progress = False
             if not any(getattr(cb, "_kind", None) == "deploy"
                        for cb in self._pending_after_staged):
-                def _later(g=game, p=profile, s=silent, t=timing_origin):
-                    self._start_deploy(g, p, silent=s, timing_origin=t)
+                def _later(g=game, p=profile, s=silent, t=timing_origin, b=background):
+                    self._start_deploy(g, p, silent=s, timing_origin=t, background=b)
                 _later._kind = "deploy"
                 self._pending_after_staged.append(_later)
             return
@@ -14687,6 +15008,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._deploy_timing_mark("deploy request accepted; worker starting")
         self._deploy_running = True
         self._op_game = game
+        self._op_background = background
         self._op_silent = silent
         self._op_is_restore = False
         self._op_title = "Deploying"
@@ -14712,13 +15034,15 @@ class MainWindow(QMainWindow, PluginPanelControls):
         wait_phase = self.tr("Waiting for profile updates…")
 
         def worker():
+            from gui_qt.runtime.safe_emit import safe_emit
             from Utils.deployment.pipeline import run_deploy_pipeline
             ok = False
             warns = []
             errors = []
+            validation_errors = []
             try:
                 if not conflict_build_lock.acquire(blocking=False):
-                    self._op_progress.emit(0, 0, wait_phase)
+                    safe_emit(self._op_progress, 0, 0, wait_phase)
                     self._append_log(
                         "Deploy: waiting for the current profile update to "
                         "finish."
@@ -14728,7 +15052,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     ok = run_deploy_pipeline(
                         game, profile,
                         log_fn=lambda m: self._append_log(str(m)),
-                        progress_fn=lambda d, t, p=None: self._op_progress.emit(d, t, p),
+                        progress_fn=lambda d, t, p=None: safe_emit(
+                            self._op_progress, d, t, p),
                         root_folder_enabled=rf_enabled,
                         confirm_cet=self._make_confirm_cet_cb(game),
                         confirm_windows_fs=self._make_confirm_windows_fs_cb(game),
@@ -14738,6 +15063,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                         timing_origin=self._deploy_timing_origin,
                         operation_owner="desktop:deploy",
                         error_fn=errors.append,
+                        validation_error_fn=validation_errors.append,
                     )
                 finally:
                     conflict_build_lock.release()
@@ -14755,7 +15081,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     game.deploy_launch_pending = False
                 except Exception:
                     pass
-                self._op_done.emit("deploy", bool(ok), warns, "\n".join(errors))
+                safe_emit(self._op_done, "deploy", bool(ok), warns,
+                          "\n".join(validation_errors or errors), bool(validation_errors))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -14827,15 +15154,88 @@ class MainWindow(QMainWindow, PluginPanelControls):
         super().resizeEvent(event)
         self._schedule_window_state_save()
 
+    def _locked_tool_views(self) -> list:
+        """Open wizards whose tool, or the restore after it, is still running."""
+        return [view for view in self._tabs.open_contents()
+                if getattr(view, "_tool_running", False)]
+
+    def _prompt_quit_with_tools(self, views: list):
+        """Ask before quitting under a running wizard tool."""
+        if self._quit_tools_overlay is not None:
+            return
+        from gui_qt.dialogs.confirm import ConfirmOverlay
+        from Utils.executables.launch import live_tool_labels
+        live = sorted({label for view in views
+                       for label in live_tool_labels(owner=view)})
+
+        def _done(ok):
+            self._quit_tools_overlay = None
+            if not ok:
+                return
+            if not live:
+                self._quit_despite_tools = True
+                try:
+                    self.close()
+                finally:
+                    self._quit_despite_tools = False
+                return
+            for view in self._locked_tool_views():
+                cancel = getattr(view, "_auto_fetch_cancel", None)
+                if cancel is not None:
+                    cancel.set()
+                self._reap_wizard_tools(view)
+            self._notify(self.tr("Amethyst will close once the tool has finished."), "info")
+            if not self._quit_tools_waiting:
+                self._quit_tools_waiting = True
+                self._quit_when_tools_finish()
+
+        if live:
+            title = self.tr("Tool still running")
+            body = self.tr("Close the tool and quit? Unsaved changes in the tool are lost. "
+                           "Amethyst closes after it has restored your files.")
+            confirm = self.tr("Close tool and quit")
+        else:
+            title = self.tr("Wizard still working")
+            body = self.tr("A wizard is still preparing or restoring files. Quitting now "
+                           "can leave the game partly deployed.")
+            confirm = self.tr("Quit anyway")
+        self._quit_tools_overlay = ConfirmOverlay.show_over(
+            self, title, body, _done, confirm_label=confirm, list_items=live or None)
+
+    def _quit_when_tools_finish(self):
+        """Close the window once no wizard tool or deploy is running."""
+        if self._locked_tool_views() or self._deploy_running:
+            QTimer.singleShot(200, self._quit_when_tools_finish)
+        else:
+            self._quit_tools_waiting = False
+            self.close()
+
     def closeEvent(self, event):
         """Save UI state, then optionally restore every deployed game to vanilla.
 
         Restore is synchronous because the app is exiting and mirrors the Tk
         gui.py shutdown path.
         """
+        if self._mod_removal_running:
+            event.ignore()
+            self._notify(self.tr("Wait for mod removal to finish before closing Amethyst."), "warning")
+            return
+        if not self._tool_locks.keys().isdisjoint(("install-group-finalize", "group-refresh")):
+            event.ignore()
+            self._notify(self.tr("Wait for the profile group refresh to finish before closing Amethyst."), "warning")
+            return
         if self._play_launching is not None or any(session.stopping for session in self._play_sessions.values()):
             event.ignore()
             self._notify(self.tr("Wait for the executable to start or stop before closing Amethyst."), "warning")
+            return
+        if self._deploy_running:
+            event.ignore()
+            self._notify(self.tr("Wait for the deploy or restore to finish before closing Amethyst."), "warning")
+            return
+        tool_views = [] if self._quit_despite_tools else self._locked_tool_views()
+        if tool_views:
+            event.ignore()
+            self._prompt_quit_with_tools(tool_views)
             return
         store = getattr(self, "_plugin_store", None)
         if store is not None:
@@ -14876,6 +15276,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             if not self._wabbajack_shutdown_timer.isActive():
                 self._wabbajack_shutdown_timer.start(100)
             return
+        self._closing_for_shutdown = True
         update_application(phase="shutdown")
         reporting_breadcrumb("application", "close_main_window")
         self._cancel_downloads_nexus_lookup()
@@ -14907,7 +15308,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 log_fn=lambda m: print(f"[tool-reap] {m}", flush=True))
         except Exception as exc:
             print(f"[gui_qt] tool-reap error: {exc}", flush=True)
-        self._flush_all_logs()
+        self._flush_all_logs(wait=5)
         super().closeEvent(event)
 
     def _restore_all_on_close(self):
@@ -15006,6 +15407,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         import threading
 
         def worker():
+            from gui_qt.runtime.safe_emit import safe_emit
             ok = False
             try:
                 self._restore_timing_mark(
@@ -15015,8 +15417,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     game,
                     profile,
                     log_fn=lambda m: self._append_log(str(m)),
-                    progress_fn=lambda d, t, p=None: self._op_progress.emit(
-                        d, t, p),
+                    progress_fn=lambda d, t, p=None: safe_emit(
+                        self._op_progress, d, t, p),
                     recovery_profile_dir=requested_recovery_dir,
                     operation_owner="desktop:restore",
                 )
@@ -15026,7 +15428,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 self._restore_timing_mark(
                     "pipeline worker complete", work="FS I/O",
                     log_fn=self._append_log)
-                self._op_done.emit("restore", ok, [], "")
+                safe_emit(self._op_done, "restore", ok, [], "", False)
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -15065,9 +15467,16 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if self._progress_popup is not None:
             self._progress_popup.set_progress(done, total, phase, title=title)
 
-    def _on_op_done(self, kind: str, success: bool, warnings, error: str = ""):
+    def _on_op_done(self, kind: str, success: bool, warnings, error: str = "",
+                    validation_blocked: bool = False):
         operation_game = getattr(self, "_op_game", None) or self._gs.game
         self._op_game = None
+        background, self._op_background = self._op_background, False
+        if background:
+            # The dialogs below edit the game: hand them the real one, not the
+            # private copy that was deployed.
+            from gui_qt.game_state import _GAMES
+            operation_game = _GAMES.get(operation_game.name, operation_game)
         if kind == "deploy":
             self._deploy_timing_mark("worker result reached the Qt thread")
         elif kind == "restore":
@@ -15094,15 +15503,18 @@ class MainWindow(QMainWindow, PluginPanelControls):
             from Utils.deployment.pipeline import deleted_profile_repair
             repair = deleted_profile_repair(operation_game)
         if (kind in ("deploy", "restore")
+                and not background
                 and game is not None and game.is_configured()
                 and getattr(game, "auto_deploy", False)):
             self._auto_deploy_in_progress = True
-        self._deploy_refresh_pending = kind == "deploy" and repair is None
-        self._deploy_refresh_conflicts_done = False
-        self._restore_refresh_pending = kind == "restore" and repair is None
-        self._restore_refresh_conflicts_done = False
+        if not background:
+            self._deploy_refresh_pending = kind == "deploy" and repair is None
+            self._deploy_refresh_conflicts_done = False
+            self._restore_refresh_pending = kind == "restore" and repair is None
+            self._restore_refresh_conflicts_done = False
         # Refresh the modlist/conflicts + deployed-profile highlight after the op.
-        if repair is None:
+        # Another game's deploy changed nothing in the open lists.
+        if repair is None and not background:
             self._reload_modlist()
         self._update_deployed_profile_highlight()
         self._refresh_framework_banner()
@@ -15115,7 +15527,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         elif kind == "restore":
             self._restore_timing_mark(
                 "completion handler finished; profile refresh running")
-        game_name = self._gs.game.name if self._gs.game else self.tr("Game")
+        game_name = operation_game.name if operation_game else self.tr("Game")
         if success:
             msg = (self.tr("{0} Deployed") if kind == "deploy"
                    else self.tr("{0} Restored")).format(game_name)
@@ -15126,16 +15538,27 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 self._deploy_rerun_pending = False
             elif kind == "deploy" and error:
                 summary = error.splitlines()[0][:500]
-                self._notify(self.tr("Deploy failed: {0}").format(summary), "error")
-                if not self._op_was_silent:
+                if validation_blocked:
+                    self._notify(self.tr("Deployment blocked: {0}").format(summary), "warning")
+                else:
+                    self._notify(self.tr("Deploy failed: {0}").format(summary), "error")
+                missing = ()
+                if validation_blocked and not self._op_was_silent and operation_game is not None:
+                    from Utils.deployment.pipeline import missing_restore_paths
+                    missing = missing_restore_paths(operation_game)
+                if missing and all(str(path) in error.splitlines() for path in missing):
+                    self._deploy_rerun_pending = False
+                    self._open_configure_game_tab(operation_game, restore_previous=True)
+                elif not self._op_was_silent:
                     from gui_qt.dialogs.confirm import ConfirmOverlay
 
                     def error_dismissed(_ok):
                         self._deploy_error_popup = None
-                        self._offer_filegraph_recovery()
+                        if not validation_blocked and not background:
+                            self._offer_filegraph_recovery()
 
                     self._deploy_error_popup = ConfirmOverlay.show_message(
-                        self, self.tr("Deployment failed"), error,
+                        self, self.tr("Deployment blocked") if validation_blocked else self.tr("Deployment failed"), error,
                         on_done=error_dismissed, scrollable=True, card_h=360)
             else:
                 self._notify(self.tr("Deploy failed - see log.") if kind == "deploy"
@@ -15155,6 +15578,18 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # _deploy_running so it stays queued until that finishes too).
         if self._staged_finish_queue and not self._deploy_rerun_pending:
             QTimer.singleShot(0, self._run_staged_finish)
+        if background:
+            # Launch now or not at all: a deploy waiting for the active profile
+            # may target the same game folder, so it must not run in between.
+            action, self._post_deploy_action = self._post_deploy_action, None
+            if action is not None and success and not self._deploy_rerun_pending:
+                action()
+            elif action is not None:
+                self._append_log("Play: the pending launch was cancelled.")
+                self._end_play_toast(
+                    self.tr("Another deploy is waiting - launch cancelled") if success
+                    else self.tr("Deploy failed - launch cancelled"), "error")
+            self._refresh_play_controls()
         # Coalesced re-deploy if mod state changed mid-deploy.
         if kind == "deploy" and self._deploy_rerun_pending:
             self._deploy_rerun_pending = False
@@ -15172,7 +15607,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     QTimer.singleShot(0, self._drain_pending_installs)
                 if self._staged_finish_queue:
                     QTimer.singleShot(0, self._run_staged_finish)
-        elif kind == "deploy":
+        elif kind == "deploy" and not background:
             # Play-button deploy-before-launch: fire the pending launch only
             # after the FINAL (non-coalesced) deploy, and only on success.
             action, self._post_deploy_action = self._post_deploy_action, None
@@ -15264,6 +15699,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # The picker callback fires on the portal WORKER thread; QTimer.singleShot
         # from there never fires (no event loop on that thread), so marshal to the
         # GUI thread with a Signal (auto-queued to the receiver's thread).
+        from gui_qt.runtime.safe_emit import safe_emit
         from Utils.ui.portal import pick_files
         from Utils.ui.config import load_install_mod_directory
         from Utils.environment.xdg import xdg_download_dir
@@ -15272,7 +15708,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             downloads = xdg_download_dir()
             initial_dir = str(downloads if os.path.isdir(downloads) else Path.home())
         pick_files("Select mod archive(s)",
-                   lambda ps: self._install_files_picked.emit(ps),
+                   lambda ps: safe_emit(self._install_files_picked, ps),
                    initial_dir=initial_dir)
 
     def _on_install_files_picked(self, paths):
@@ -15896,6 +16332,15 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 self._append_log(f"Proton Tools: completion callback failed: {exc}")
 
     # ---- Wizard tools ------------------------------------------------------
+    def _current_graph_snapshot(self):
+        """The active profile's loaded file graph, or None while it is loading."""
+        data = getattr(self, "_conflict_data", None)
+        profile_dir = self._gs.profile_dir()
+        if (data is None or profile_dir is None
+                or data.profile_id != str(profile_dir.resolve(strict=False))):
+            return None
+        return data.snapshot
+
     def _rebuild_wizard_menu(self):
         """(Re)populate the Wizard header menu for the current game. Runs on
         every aboutToShow: several games' wizard_tools do live filesystem
@@ -15916,15 +16361,13 @@ class MainWindow(QMainWindow, PluginPanelControls):
         from Utils.wizards.catalog import group_by_category
         from Utils.wizards.gates import wizard_snapshot_scope
         from wizards_qt import EXCLUDED, get_spec
-        data = getattr(self, "_conflict_data", None)
-        profile_dir = self._gs.profile_dir()
-        snapshot = (data.snapshot if data is not None and profile_dir is not None
-                    and data.profile_id == str(profile_dir.resolve(strict=False))
-                    else None)
         try:
-            with wizard_snapshot_scope(game, snapshot):
+            with wizard_snapshot_scope(game, self._current_graph_snapshot(), wait=False) as gates:
                 tools = [t for t in get_all_wizard_tools(game)
                          if t.dialog_class_path not in EXCLUDED]
+            if gates.skipped:
+                menu.addAction(self.tr("Mod files are still loading; some tools may be missing")
+                               ).setEnabled(False)
         except Exception as exc:
             self._append_log(f"Wizards: failed to list tools: {exc}")
             tools = []
@@ -16201,6 +16644,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
             save_wizard_always_use_settings,
         )
         from Utils.games.registry import _GAMES
+        from Utils.wizards.gates import wizard_snapshot_scope
         from Utils.wizards.plugins import get_all_wizard_tools
 
         entries = []
@@ -16217,8 +16661,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
             if not saved:
                 continue
             try:
-                live_tools = {tool.id: tool
-                              for tool in get_all_wizard_tools(game)}
+                # Only for labels, which the settings also hold: don't load the graph.
+                with wizard_snapshot_scope(game, None, wait=False):
+                    live_tools = {tool.id: tool
+                                  for tool in get_all_wizard_tools(game)}
             except Exception:
                 live_tools = {}
             for record in saved:
@@ -16271,8 +16717,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
         game = self._gs.game
         if game is None:
             return
+        from Utils.wizards.gates import wizard_snapshot_scope
         from Utils.wizards.plugins import get_all_wizard_tools
-        tool = next((t for t in get_all_wizard_tools(game) if t.id == tool_id), None)
+        with wizard_snapshot_scope(game, self._current_graph_snapshot(), wait=False):
+            tool = next((t for t in get_all_wizard_tools(game) if t.id == tool_id), None)
         if tool is not None:
             self._open_wizard_tool(tool)
 
@@ -16641,6 +17089,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # finish) all drain the queue.
         if getattr(self, "_install_running", False) \
                 or getattr(self, "_deploy_running", False) \
+                or self._mod_removal_running \
                 or getattr(self, "_manager_plugin", None) is not None \
                 or self._bsa_op_running \
                 or getattr(self, "_staged_finish_running", False) \
@@ -17039,6 +17488,37 @@ class MainWindow(QMainWindow, PluginPanelControls):
             print(f"[gui_qt] install name suggestions failed: {exc}", flush=True)
             return []
 
+    def _ask_selection_from_worker(self, *, title, prompt, options, selected,
+                                   log_fn=None):
+        """ui_hooks.ask_selection for install steps. Runs on the WORKER thread:
+        shows the file selection overlay on the UI thread and BLOCKS until the
+        user answers. Returns the marked labels, or None on cancel."""
+        import threading
+        from PySide6.QtCore import QThread
+        if QThread.currentThread() is self.thread():
+            # Blocking here would freeze the window it is waiting for.
+            return list(selected)
+        holder = {"result": None}
+        ev = threading.Event()
+        self._ask_selection.emit({
+            "title": title, "prompt": prompt, "options": list(options),
+            "selected": list(selected), "holder": holder, "event": ev})
+        ev.wait()
+        return holder["result"]
+
+    def _on_ask_selection_ui(self, payload):
+        """UI thread: show the file selection overlay; unblock the worker."""
+        self._clear_op_progress()
+        from gui_qt.installers.file_selection import FileSelectionOverlay
+
+        def _done(result):
+            payload["holder"]["result"] = result
+            payload["event"].set()
+
+        FileSelectionOverlay.show_over(
+            self, payload["title"], payload["prompt"], payload["options"],
+            payload["selected"], _done)
+
     def _on_mod_exists_ui(self, payload):
         """UI thread: show the Mod-Already-Exists overlay; unblock the worker."""
         self._clear_op_progress()
@@ -17330,8 +17810,24 @@ class MainWindow(QMainWindow, PluginPanelControls):
         """Pop the next queued archive: prepare it on a worker; the prepared
         result comes back on _prepared_ready (UI thread)."""
         if not self._install_queue:
-            self._install_done.emit(len(self._install_ok), self._install_total,
-                                    self._install_ok)
+            result = (len(self._install_ok), self._install_total, self._install_ok)
+            game, profile = self._gs.game, self._gs.profile_dir()
+            from Utils.profiles.groups import is_group, materialize_if_group
+            if profile is None or not is_group(profile):
+                self._install_done.emit(*result)
+                return
+            self._set_tool_lock("install-group-finalize", self.tr("Profile group refresh"), True)
+            self._modlist_view.setEnabled(False)
+            self._refresh_modlist_tab()
+            self._op_progress.emit(0, 0, self.tr("Refreshing profile group…"))
+
+            def finalize_group():
+                materialize_if_group(game, profile, log_fn=self._append_log)
+                return result
+
+            from gui_qt.runtime.worker import run_in_worker
+            run_in_worker(finalize_group, self._install_done, unpack=True,
+                          name="install-group-refresh", error_result=result)
             return
         path = self._install_queue.pop(0)
         self._install_current_path = str(path)
@@ -17642,13 +18138,16 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 self._stage_wizard_finish(prepared, selections, None,
                                           clear_archives, prev_name, place)
 
-            def _cancel():
+            def _cancel(destroyed=False):
                 if done["v"]:
                     return
                 done["v"] = True
-                self._tabs.close_tab(tab_key)
-                self._append_log(f"FOMOD install cancelled: {prepared.mod_name}")
                 prepared.cleanup()
+                if getattr(self, "_closing_for_shutdown", False) or not isValid(self) or not isValid(self._tabs):
+                    return
+                if not destroyed:
+                    self._tabs.close_tab(tab_key)
+                self._append_log(f"FOMOD install cancelled: {prepared.mod_name}")
                 self._notify(self.tr("Install cancelled: {0}").format(prepared.mod_name), "info")
 
             _sel_path = None
@@ -17689,24 +18188,28 @@ class MainWindow(QMainWindow, PluginPanelControls):
                                    installed_files=_inst, active_files=_act,
                                    loose_files=_loose)
             # Closing the tab (× / detached-window close) cancels the install.
-            view.destroyed.connect(lambda *_: _cancel())
+            view.destroyed.connect(lambda *_: _cancel(destroyed=True))
             self._tabs.open_tab(view, self.tr("Install: {0}").format(prepared.mod_name),
                                 key=tab_key)
         else:   # BAIN
             tab_key = f"bain_picker_{seq}"
             from gui_qt.installers.bain_picker import BainPickerView
 
-            def _bfinish(result):
+            def _bfinish(result, destroyed=False):
                 if done["v"]:
                     return
                 done["v"] = True
-                self._tabs.close_tab(tab_key)
                 if result is None:
+                    prepared.cleanup()
+                    if getattr(self, "_closing_for_shutdown", False) or not isValid(self) or not isValid(self._tabs):
+                        return
+                    if not destroyed:
+                        self._tabs.close_tab(tab_key)
                     self._append_log(
                         f"BAIN install cancelled: {prepared.mod_name}")
-                    prepared.cleanup()
                     self._notify(self.tr("Install cancelled: {0}").format(prepared.mod_name), "info")
                     return
+                self._tabs.close_tab(tab_key)
                 self._stage_wizard_finish(prepared, None, result,
                                           clear_archives, prev_name, place)
 
@@ -17716,7 +18219,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 readme_text=getattr(prepared, "readme_text", None),
                 saved_selections=getattr(prepared, "saved_bain_selections", None))
             # Closing the tab (× / detached-window close) cancels the install.
-            view.destroyed.connect(lambda *_: _bfinish(None))
+            view.destroyed.connect(lambda *_: _bfinish(None, destroyed=True))
             self._tabs.open_tab(view, self.tr("Install: {0}").format(prepared.mod_name),
                                 key=tab_key)
 
@@ -17777,6 +18280,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
         if not self._staged_finish_queue \
                 or self._staged_finish_running \
+                or self._mod_removal_running \
                 or self._bsa_op_running \
                 or getattr(self, "_install_running", False) \
                 or getattr(self, "_deploy_running", False) \
@@ -17862,13 +18366,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
             # A wizard install may have landed in a group MEMBER while the
             # group is active - reconcile before the reload (mirrors
             # _on_install_done) or the mod is invisible until a Refresh.
-            try:
-                from Utils.profiles.groups import materialize_if_group
-                materialize_if_group(self._gs.game, self._gs.profile_dir(),
-                                     log_fn=self._append_log)
-            except Exception as exc:
-                print(f"[gui_qt] group reconcile after wizard failed: {exc}",
-                      flush=True)
+            self._refresh_group_then(lambda _refreshed: _after_group(final))
+
+        def _after_group(final):
             # Drag-install placement captured when this wizard opened.
             if place:
                 self._apply_install_placement(
@@ -17983,22 +18483,14 @@ class MainWindow(QMainWindow, PluginPanelControls):
             # the newly-installed member mod before capturing the old entry's
             # owner/slot for the prompt. This updates group metadata only; the
             # UI reload and conflict rebuild remain deferred until the choice.
-            try:
-                from Utils.profiles.groups import is_group, materialize_if_group
-                active = self._gs.profile_dir()
-                if active is not None and is_group(active):
-                    materialize_if_group(self._gs.game, active,
-                                         log_fn=self._append_log)
-            except Exception as exc:
-                print(f"[gui_qt] group reconcile before remove-previous "
-                      f"failed: {exc}", flush=True)
+            #
             # The overlay is modeless. Pause the install queue here so its
             # empty-queue completion cannot reload/rebuild before the user has
             # chosen Keep or Remove. _on_install_done performs the one reload
             # after either choice; Remove therefore defers its own reload.
-            self._maybe_prompt_remove_previous(
+            self._refresh_group_then(lambda _refreshed: self._maybe_prompt_remove_previous(
                 prev, name, on_done=self._install_next,
-                defer_reload=True)
+                defer_reload=True))
             return
         self._install_next()   # continue the queue
 
@@ -18061,12 +18553,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         from gui_qt.installers.remove_previous import RemovePreviousOverlay
 
         def remove_and_continue():
-            try:
-                self._remove_previous_version(
-                    old_name, new_name, profile_dir=old_dir, old_folder=old_folder,
-                    reload_modlist=not defer_reload)
-            finally:
-                _continue()
+            self._remove_previous_version(
+                old_name, new_name, profile_dir=old_dir, old_folder=old_folder,
+                reload_modlist=not defer_reload, on_done=_continue)
 
         def _done(result):
             if result != "remove":
@@ -18086,88 +18575,89 @@ class MainWindow(QMainWindow, PluginPanelControls):
         RemovePreviousOverlay.show_over(self, old_name, new_name, _done)
 
     def _remove_previous_version(self, old_name: str, new_name: str, *,
-                                 profile_dir: Path | None = None,
-                                 old_folder: str | None = None,
-                                 reload_modlist: bool = True):
+                                 profile_dir: Path, old_folder: str,
+                                 reload_modlist: bool = True, on_done=None):
         """New mod inherits old's modlist slot + enabled state; old is removed.
         In a Profile Group the files live in a MEMBER profile
         (*profile_dir*/*old_folder*, captured when the prompt was raised), so
         the removal goes through the group's own removal path - going through
         remove_mods there resolves staging against the ACTIVE profile and would
-        unlink the farm entry while the member kept the mod."""
-        try:
-            from Utils.mods.remove import remove_mods
-            from Utils.mods.modlist import read_modlist, replace_mod_in_place
-            if profile_dir is None:
-                profile_dir, old_folder = self._prev_version_profile(old_name)
-            game = self._gs.game
-            pdir = Path(profile_dir) if profile_dir is not None else None
-            old_folder = old_folder or old_name
-            if pdir is None or game is None:
-                return
-            log = lambda m: self._append_log(f"[remove] {m}")   # noqa: E731
-            active = self._gs.profile_dir()
-            group_dir = None
-            try:
-                from Utils.profiles.groups import is_group
-                if active is not None and is_group(active) \
-                        and Path(active) != pdir:
-                    group_dir = Path(active)
-            except Exception as exc:
-                print(f"[gui_qt] remove-previous group check failed: {exc}",
-                      flush=True)
-            previous = [e for e in read_modlist(pdir / "modlist.txt")
-                        if e.name != new_name]
-            removed_slot = next(((i, e.enabled) for i, e in enumerate(previous)
-                                 if e.name == old_folder), None)
-            from amethyst_plugins.metadata import copy_mod_metadata
-            copy_mod_metadata(pdir, pdir, old_folder, new_name)
-            if group_dir is None:
-                remove_mods(game, pdir, [old_folder], log_fn=log)
-            else:
-                from Utils.profiles.groups import (remove_member_mod,
-                                                  remove_mods_from_group)
-                gml = group_dir / "modlist.txt"
-                listed = any(e.name == old_folder and not e.is_separator
-                             for e in read_modlist(gml))
-                if listed:
-                    # Both versions are group entries: undeploy + drop the old
-                    # one properly, and give the new one its slot. A locked
-                    # member vetoes the removal - then the row stays too.
-                    if not remove_mods_from_group(game, group_dir, [old_folder],
-                                                  log_fn=log):
-                        return
-                    replace_mod_in_place(gml, old_folder, new_name)
-                else:
-                    # The group's reconcile already renamed its entry to the
-                    # new version - only the member's stale copy is left.
-                    remove_member_mod(game, pdir, old_folder, log_fn=log)
-            replace_mod_in_place(pdir / "modlist.txt", old_folder, new_name,
-                                 removed_slot=removed_slot)
-        except Exception as exc:
-            self._append_log(f"[install] remove-previous failed: {exc}")
-            self._notify(self.tr("Could not remove the previous version: {0}").format(exc),
-                         "error")
-            if reload_modlist:
+        unlink the farm entry while the member kept the mod. The file work runs
+        on a worker; *on_done* follows it whether or not it succeeded."""
+        game, active = self._gs.game, self._gs.profile_dir()
+        pdir = Path(profile_dir)
+
+        def work():
+            return self._replace_previous_files(
+                game, active, pdir, old_folder, new_name)
+
+        def done(replaced, error):
+            if error:
+                self._notify(self.tr("Could not remove the previous version: {0}")
+                             .format(error), "error")
+            if reload_modlist and (replaced or error):
+                # _reload_modlist sequences its own conflict rebuild after the meta
+                # pass; starting another one here duplicates the full scan.
                 self._reload_modlist()
-            return
+            if replaced:
+                # The Change Version tab may still be open on the mod that was just
+                # removed - swap it to the version that replaced it.
+                self._sync_change_version_after_install(new_name)
+            return on_done
+
+        self._run_mod_removal(work, done)
+
+    def _replace_previous_files(self, game, active, pdir: Path,
+                                old_folder: str, new_name: str) -> bool:
+        """Worker: give *new_name* the old version's slot and remove the old files.
+        False when a locked group member vetoed the removal."""
+        from Utils.mods.remove import remove_mods
+        from Utils.mods.modlist import read_modlist, replace_mod_in_place
+        from Utils.profiles.groups import (
+            is_group, materialize_if_group, remove_member_mod, remove_mods_from_group)
+        log = lambda m: self._append_log(f"[remove] {m}")   # noqa: E731
+        group_dir = None
+        try:
+            if active is not None and is_group(active) and Path(active) != pdir:
+                group_dir = Path(active)
+        except Exception as exc:
+            print(f"[gui_qt] remove-previous group check failed: {exc}",
+                  flush=True)
+        previous = [e for e in read_modlist(pdir / "modlist.txt")
+                    if e.name != new_name]
+        removed_slot = next(((i, e.enabled) for i, e in enumerate(previous)
+                             if e.name == old_folder), None)
+        from amethyst_plugins.metadata import copy_mod_metadata
+        copy_mod_metadata(pdir, pdir, old_folder, new_name)
+        if group_dir is None:
+            remove_mods(game, pdir, [old_folder], log_fn=log)
+        else:
+            gml = group_dir / "modlist.txt"
+            listed = any(e.name == old_folder and not e.is_separator
+                         for e in read_modlist(gml))
+            if listed:
+                # Both versions are group entries: undeploy + drop the old
+                # one properly, and give the new one its slot. A locked
+                # member vetoes the removal - then the row stays too.
+                if not remove_mods_from_group(game, group_dir, [old_folder],
+                                              log_fn=log):
+                    return False
+                replace_mod_in_place(gml, old_folder, new_name)
+            else:
+                # The group's reconcile already renamed its entry to the
+                # new version - only the member's stale copy is left.
+                remove_member_mod(game, pdir, old_folder, log_fn=log)
+        replace_mod_in_place(pdir / "modlist.txt", old_folder, new_name,
+                             removed_slot=removed_slot)
         # The swap happened member-side when a group is active - rebuild the
         # group so the reload sees the new version in the old one's slot
         # (same identity → the reconcile migrates the entry in place).
         try:
-            from Utils.profiles.groups import materialize_if_group
-            materialize_if_group(self._gs.game, self._gs.profile_dir(),
-                                 log_fn=self._append_log)
+            materialize_if_group(game, active, log_fn=self._append_log)
         except Exception as exc:
             print(f"[gui_qt] group reconcile after remove-previous failed: "
                   f"{exc}", flush=True)
-        if reload_modlist:
-            # _reload_modlist sequences its own conflict rebuild after the meta
-            # pass; starting another one here duplicates the full scan.
-            self._reload_modlist()
-        # The Change Version tab may still be open on the mod that was just
-        # removed - swap it to the version that replaced it.
-        self._sync_change_version_after_install(new_name)
+        return True
 
     def _maybe_prompt_rename(self, name: str, on_done,
                              defer_reload: bool = False):
@@ -18332,20 +18822,24 @@ class MainWindow(QMainWindow, PluginPanelControls):
             if on_done is not None:
                 on_done(None)
             return
-        try:
+        game, profile_dir = self._gs.game, self._gs.profile_dir()
+
+        def work():
             from Utils.mods.remove import remove_mods
-            remove_mods(self._gs.game, self._gs.profile_dir(), [new_name],
+            remove_mods(game, profile_dir, [new_name],
                         log_fn=self._append_log, remove_links=False)
-        except Exception as exc:
-            self._notify(self.tr("Replace failed: {0}").format(exc), "warning")
-            if on_done is not None:
-                on_done(None)
-            return
-        renamed = self._do_rename_mod_on_disk(
-            old_name, new_name, reload_modlist=reload_modlist,
-            preserve_existing_entry=True)
-        if on_done is not None:
-            on_done(renamed)
+
+        def done(_result, error):
+            if error:
+                self._notify(self.tr("Replace failed: {0}").format(error), "warning")
+                renamed = None
+            else:
+                renamed = self._do_rename_mod_on_disk(
+                    old_name, new_name, reload_modlist=reload_modlist,
+                    preserve_existing_entry=True)
+            return (lambda: on_done(renamed)) if on_done is not None else None
+
+        self._run_mod_removal(work, done)
 
     def _do_rename_mod_on_disk(self, old_name: str, new_name: str, *,
                                reload_modlist: bool = True,
@@ -18455,6 +18949,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
                           success=ok == total, installed=ok, total=total,
                           names=[name for name in names or () if isinstance(name, str)])
         self._install_running = False
+        if "install-group-finalize" in self._tool_locks:
+            self._modlist_view.setEnabled(True)
+            self._refresh_modlist_tab()
+            self._set_tool_lock("install-group-finalize", "", False)
         # Drain any batch queued while this one ran (deferred so it starts
         # after this handler - and any on_all_done callback - completes).
         if self._pending_install_batches:
@@ -18474,16 +18972,6 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # to the drop position BEFORE the reload so the modlist appears with
         # them already in place. Wizard handoffs position themselves later
         # (_on_wizard_finish_done) with the same captured placement.
-        # Install landed in a group MEMBER while the group is active -
-        # reconcile so the new mod's entry/link/index exist before the reload
-        # (and before any drop-position placement references it).
-        try:
-            from Utils.profiles.groups import materialize_if_group
-            materialize_if_group(self._gs.game, self._gs.profile_dir(),
-                                 log_fn=self._append_log)
-        except Exception as exc:
-            print(f"[gui_qt] group reconcile after install failed: {exc}",
-                  flush=True)
         place = getattr(self, "_install_place", None)
         self._install_place = None
         if place and names:
@@ -18571,6 +19059,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if not self._pending_install_batches \
                 or getattr(self, "_install_running", False) \
                 or getattr(self, "_deploy_running", False) \
+                or self._mod_removal_running \
                 or getattr(self, "_manager_plugin", None) is not None \
                 or self._bsa_op_running \
                 or getattr(self, "_staged_finish_running", False) \
@@ -19565,6 +20054,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
     def _on_toggle_enable_all(self):
         """Enable all / Disable all toggleable mods."""
+        if not self._modlist_view.isEnabled():
+            return
         m = self._modlist_model
         enable = not m.all_mods_enabled()
         m.set_all_enabled(enable)
@@ -19596,17 +20087,18 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._refresh_modlist_files()
 
     def _refresh_modlist_files(self, names=None):
-        from Utils.mods.modlist import sync_modlist_with_mods_folder
+        if self._mod_removal_running or not self._tool_locks.keys().isdisjoint(
+                ("install-group-finalize", "group-refresh")):
+            self._notify(self.tr("Wait for the current operation to finish."), "warning")
+            return
         self._reassert_profile_paths()
         # Refresh doubles as the user's "reconcile my group now" button; must
         # run before the folder sync (which drops entries with missing dirs).
-        group_refreshed = False
-        try:
-            from Utils.profiles.groups import materialize_if_group
-            group_refreshed = materialize_if_group(
-                self._gs.game, self._gs.profile_dir(), log_fn=self._append_log)
-        except Exception as exc:
-            print(f"[gui_qt] group reconcile on refresh failed: {exc}", flush=True)
+        self._refresh_group_then(
+            lambda refreshed: self._finish_modlist_refresh(names, refreshed))
+
+    def _finish_modlist_refresh(self, names, group_refreshed):
+        from Utils.mods.modlist import sync_modlist_with_mods_folder
         ml = self._gs.modlist_path()
         staging = self._gs.staging_dir()
         renamed = {}
@@ -19988,150 +20480,36 @@ class MainWindow(QMainWindow, PluginPanelControls):
             pass
         return out
 
-    def _build_rerun_fomod_mods(self) -> dict:
-        """Mods that should show the rerun-FOMOD flag, mapped to the reason it
-        fired - ``("pending"|"active", [plugin names])`` for the hover tooltip.
-        Two conditions, both read from meta.ini for FOMOD mods only (read_meta
-        is mtime-cached, so cheap) and evaluated against the currently-enabled
-        plugins:
-
-          • `fomodPendingDeps` (UNSELECTED options' deps): flag when an AND-clause
-            becomes FULLY present - a patch you skipped is now relevant. On the
-            FIRST evaluation after a (re)install (`fomodPendingBaselined` unset)
-            clauses that ALREADY hold are pruned instead of fired: the wizard
-            offered those patches against this very load order and the user
-            declined them - an informed choice, not a change. Only a dep that
-            appears AFTER install raises the flag.
-          • `fomodActiveDeps` (SELECTED options' deps): flag when an AND-clause is
-            NO LONGER fully present - a patch you installed is now orphaned (its
-            required mod was removed/disabled). Gated on `fomodActiveDepsSeen`:
-            only a clause we have OBSERVED satisfied can go on to be "orphaned".
-            A clause that was never satisfied was never a real gate (older
-            installers recorded merely-Recommended patterns too), so it can't
-            fire the flag on a mod whose dep mod was never installed at all.
-
-        See FLAG_RERUN_FOMOD."""
-        if not hasattr(self, "_modlist_model") or not hasattr(self, "_plugin_model"):
-            return {}
-        staging = self._gs.staging_dir()
-        if staging is None:
-            return {}
-        try:
-            enabled = self._plugin_model.enabled_lower()
-            installed = self._plugin_model.all_lower()
-        except Exception:
-            return {}
-        # Narrow to FOMOD-installed mods when we know them (avoids reading meta for
-        # every mod); fall back to all mods if the set isn't populated yet.
-        candidates = getattr(self, "_mod_fomod", None) or self._modlist_model.mod_names()
+    def _refresh_rerun_fomod_flags(self) -> None:
+        """Recompute the rerun-FOMOD overlay on a worker (see find_rerun_mods)."""
+        # Until the metadata worker reports, the FOMOD mods are unknown; its
+        # result calls this again.
+        if not hasattr(self, "_modlist_model") or not getattr(self, "_mod_fomod_known", False):
+            return
+        self._rerun_fomod_gen += 1
+        gen, staging = self._rerun_fomod_gen, self._gs.staging_dir()
+        if staging is None or not hasattr(self, "_plugin_model"):
+            self._rerun_fomod_jobs.discard_pending()
+            self._modlist_model.set_rerun_fomod_mods({})
+            return
         # A DISABLED mod isn't deployed, so "rerun to fix it" is meaningless - and
         # its own plugins leave the load order when disabled, which would break its
         # self-referential fomodActiveDeps and falsely raise the flag. Skip them.
-        try:
-            enabled_mods = self._modlist_model.enabled_mod_names()
-            candidates = [m for m in candidates if m in enabled_mods]
-        except Exception:
-            pass
-        out: dict[str, tuple[str, list[str]]] = {}
-        try:
-            from Nexus.nexus_meta import read_meta
-        except Exception:
-            return {}
+        names = sorted(self._mod_fomod & self._modlist_model.enabled_mod_names())
+        enabled, installed = self._plugin_model.enabled_lower(), self._plugin_model.all_lower()
 
-        # Clause parsing/evaluation shared with the encode side
-        # (fomod_installer) so the format and its evaluation can never drift.
-        from Utils.fomod.installer import (
-            FLAG_OPT_SEP, iter_option_conditions, option_met,
-            option_has_present_member, satisfied_present_members,
-            missing_present_members, prune_satisfied_conditions)
+        def check():
+            from gui_qt.runtime.safe_emit import safe_emit
+            from Utils.fomod.rerun import find_rerun_mods
+            safe_emit(self._rerun_fomod_ready, gen,
+                      find_rerun_mods(staging, names, enabled, installed))
 
-        for name in candidates:
-            meta_path = staging / name / "meta.ini"
-            try:
-                meta = read_meta(meta_path)
-            except Exception:
-                continue
-            # Baseline: first evaluation after a (re)install prunes clauses that
-            # already hold - the wizard offered those patches against this load
-            # order and the user declined them (see docstring).
-            pending_raw = getattr(meta, "fomod_pending_deps", "") or ""
-            if pending_raw and not getattr(meta, "fomod_pending_baselined",
-                                           False):
-                pending_raw = prune_satisfied_conditions(
-                    pending_raw, enabled, installed)
-                self._persist_pending_baseline(meta_path, pending_raw)
-            # Pending: an UNSELECTED option's condition is now satisfiable → rerun
-            # to pick up the newly-relevant patch. Require at least one PRESENT
-            # member across the option (a non-">" literal) so a condition that only
-            # needs something ABSENT - true almost always - doesn't fire constantly.
-            triggers: list[str] = []
-            for _cond, alts in iter_option_conditions(pending_raw):
-                if (option_met(alts, enabled, installed)
-                        and option_has_present_member(alts)):
-                    for m in satisfied_present_members(alts, enabled, installed):
-                        if m not in triggers:
-                            triggers.append(m)
-            if triggers:
-                out[name] = ("pending", triggers)
-                continue
-            # Active: a SELECTED option's condition is no longer satisfied (NONE of
-            # its OR alternatives hold) → rerun to drop the now-orphaned patch. For
-            # an OR option, having ONE of its plugins is still valid - don't fire.
-            # Only clauses recorded in fomodActiveDepsSeen - ones we have actually
-            # watched hold - can be "no longer" satisfied; anything else was never
-            # a gate, so its absence is the status quo, not a change.
-            active_raw = getattr(meta, "fomod_active_deps", "") or ""
-            if not active_raw:
-                continue
-            seen_list = [c.strip() for c in (
-                getattr(meta, "fomod_active_deps_seen", "") or ""
-            ).split(FLAG_OPT_SEP) if c.strip()]
-            seen = {c.lower() for c in seen_list}
-            fire = False
-            missing: list[str] = []
-            newly_seen = False
-            for cond, alts in iter_option_conditions(active_raw):
-                if option_met(alts, enabled, installed):
-                    if cond.lower() not in seen:
-                        seen.add(cond.lower())
-                        seen_list.append(cond)
-                        newly_seen = True
-                elif cond.lower() in seen:
-                    fire = True
-                    for m in missing_present_members(alts, enabled):
-                        if m not in missing:
-                            missing.append(m)
-            if newly_seen:
-                self._persist_active_deps_seen(meta_path,
-                                               FLAG_OPT_SEP.join(seen_list))
-            if fire:
-                out[name] = ("active", missing)
-        return out
+        # One at a time: a check saves what it saw, so runs must stay in order.
+        self._rerun_fomod_jobs.submit(check)
 
-    def _persist_pending_baseline(self, meta_path, pruned: str) -> None:
-        """Store the install-time-pruned fomodPendingDeps and mark the mod
-        baselined (see _build_rerun_fomod_mods). One write for both keys."""
-        try:
-            from Nexus.nexus_meta import set_meta_keys
-            set_meta_keys(meta_path, {
-                "fomodPendingDeps": pruned or None,   # None removes the key
-                "fomodPendingBaselined": "true",
-            })
-        except Exception:
-            pass
-
-    def _persist_active_deps_seen(self, meta_path, value: str) -> None:
-        """Record which fomodActiveDeps clauses have been observed satisfied."""
-        try:
-            from Nexus.nexus_meta import set_meta_key
-            set_meta_key(meta_path, "fomodActiveDepsSeen", value)
-        except Exception:
-            pass
-
-    def _refresh_rerun_fomod_flags(self) -> None:
-        """Recompute + push the rerun-FOMOD overlay onto the modlist model."""
-        if hasattr(self, "_modlist_model"):
-            self._modlist_model.set_rerun_fomod_mods(self._build_rerun_fomod_mods())
+    def _on_rerun_fomod_ready(self, gen, mods) -> None:
+        if gen == self._rerun_fomod_gen:
+            self._modlist_model.set_rerun_fomod_mods(mods)
 
     def _build_disabled_plugins_mods(self) -> set:
         """Mods that own at least one disabled plugin - union of plugins disabled
@@ -20168,16 +20546,21 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if panel is None:
             return
         archive_exts = getattr(g, "archive_extensions", None) if g else None
-        if archive_exts and ".ba2" in archive_exts:
+        builds_resources = callable(getattr(g, "filegraph_resource_claims", None))
+        if builds_resources:
+            panel.set_check_label("filter_has_bsa", self.tr("Mods with TIGER resources"))
+        elif archive_exts and ".ba2" in archive_exts:
             panel.set_check_label("filter_has_bsa", self.tr("Mods with BA2 archives"))
         elif archive_exts and ".pak" in archive_exts:
             panel.set_check_label("filter_has_bsa", self.tr("Mods with PAK archives"))
+        elif archive_exts and ".daimod" in archive_exts:
+            panel.set_check_label("filter_has_bsa", self.tr("Mods with patch files"))
         else:
             panel.set_check_label("filter_has_bsa", self.tr("Mods with BSA archives"))
         # A game with no archive format can never match: leaving the box enabled
         # just blanks the list (include-filter, empty set) with no way to tell
         # that from a broken scan.
-        panel.set_check_enabled("filter_has_bsa", bool(archive_exts))
+        panel.set_check_enabled("filter_has_bsa", bool(archive_exts) or builds_resources)
         # PGPatcher (PBR) is Skyrim SE only.
         is_sse = bool(g and getattr(g, "nexus_game_domain", "")
                       == "skyrimspecialedition")
@@ -20196,9 +20579,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
         """BSA codes from ConflictData are 1/-1/2/3 (win/lose/mixed/full).
         Map to backend codes for the engine (mixed→PARTIAL)."""
         from Utils.filegraph.constants import (
-            CONFLICT_WINS, CONFLICT_LOSES, CONFLICT_PARTIAL, CONFLICT_FULL)
+            ARCHIVE_CONFLICT_INTERNAL, CONFLICT_WINS, CONFLICT_LOSES,
+            CONFLICT_PARTIAL, CONFLICT_FULL)
         m = {1: CONFLICT_WINS, -1: CONFLICT_LOSES, 2: CONFLICT_PARTIAL,
-             3: CONFLICT_FULL}
+             3: CONFLICT_FULL, ARCHIVE_CONFLICT_INTERNAL: CONFLICT_PARTIAL}
         return {n: m[c] for n, c in (cd.bsa_codes or {}).items() if c in m}
 
     def _reassert_profile_paths(self):
@@ -20288,6 +20672,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._mod_nexus_file_ids: dict[str, int] = {}
         self._mod_updates: set[str] = set()
         self._mod_fomod: set[str] = set()
+        self._mod_fomod_known = False
+        self._rerun_fomod_gen += 1   # drop a check still running for the old list
         self._mod_bain: set[str] = set()
         self._mod_missing_reqs: set[str] = set()
         self._ignored_missing_reqs: frozenset[str] = frozenset()
@@ -20306,6 +20692,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # run on a worker → _modlist_meta_ready fills the columns/flags in.
         # The gen bump also drops a stale in-flight read on switch.
         self._modlist_meta_gen += 1
+        # The worker below reads the links too; only a later scan is newer.
+        self._mod_links_gen += 1
+        self._modlist_meta_links_gen = self._mod_links_gen
         self._requirement_index = None
         meta_gen = self._modlist_meta_gen
         if not preserve_overlays:
@@ -20385,6 +20774,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         # Mod removal strips plugins from plugins.txt/loadorder.txt - reload the
         # plugin panel so the removed plugins disappear without a manual refresh.
         self._modlist_view.on_mods_removed = self._on_mods_removed
+        self._modlist_view.on_remove_mods = self._start_mod_removal
         # Root-Folder toggle wrote meta.ini → refresh the root flag immediately,
         # then rescan those mods + rebuild filemap (the index caches strip-applied
         # vs verbatim paths, so it's now stale; the rebuild also refreshes the
@@ -20545,8 +20935,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
             def meta_worker():
                 worker_started = _startup_time.perf_counter()
+                from Utils.mods.saved_metadata import SavedMetadata
+                saved = SavedMetadata(staging)
                 try:
-                    with span("modlist.meta_worker(read_meta)"):
+                    with span("modlist.meta_worker(read_meta)"), saved.reading():
                         payload = read_meta_for_entries(
                             meta_entries, staging, ignored,
                             profile_dir=pdir_meta, is_bg3=is_bg3,
@@ -20571,6 +20963,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     startup_meta_timings[meta_gen] = (
                         startup_meta, _startup_time.perf_counter())
                 safe_emit(meta_ready, meta_gen, payload)
+                saved.save()
 
             self._conflicts_after_meta = (
                 meta_gen, rescan_index, startup_timing)
@@ -20653,7 +21046,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     phase_started=callback_started, category="mod data")
             return
         payload, self._requirement_index, links = payload
-        self._modlist_model.set_mod_links(links)
+        if self._mod_links_gen == self._modlist_meta_links_gen:
+            self._modlist_model.set_mod_links(links)
         (versions, installed, flags, categories, updates,
          fomod, bain, missing_reqs, descriptions, authors, source_locations,
          nexus_mod_ids, nexus_file_ids, updated) = payload
@@ -20664,6 +21058,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._mod_nexus_file_ids = nexus_file_ids
         self._mod_updates = updates
         self._mod_fomod = fomod
+        self._mod_fomod_known = True
         self._mod_bain = bain
         self._mod_missing_reqs = missing_reqs
         with span("on_modlist_meta_ready(apply)"):
@@ -20874,6 +21269,105 @@ class MainWindow(QMainWindow, PluginPanelControls):
         lbl.setText(f"{enabled} / {len(mods)}")
         lbl.setToolTip(self.tr("{0} enabled of {1} mods").format(enabled, len(mods)))
 
+    def _start_mod_removal(self, game, profile_dir, names, owners, headers):
+        if (game is not self._gs.game or profile_dir != self._gs.profile_dir()
+                or not self._modlist_view.isEnabled()
+                or not self._can_remove_installed_wabbajack()
+                or self._bsa_op_running or self._staged_finish_queue
+                or getattr(self, "_copy_running", False)
+                or getattr(self, "_sort_running", False)):
+            self._notify(self.tr("Wait for the current operation to finish."), "warning")
+            return
+        self._gs.reassert_active_profile()
+
+        def remove():
+            from gui_qt.modlist.menu import _remove_files
+            return _remove_files(game, profile_dir, names, owners, self._append_log)
+
+        def done(removed, error):
+            from gui_qt.modlist.menu import _remove_named_rows, _notify_mods_removed
+            _remove_named_rows(self._modlist_model, removed or [])
+            if headers:
+                self._modlist_model.ungroup_mods(headers)
+            _notify_mods_removed(self._modlist_view)
+            if error:
+                self._notify(error, "error")
+
+        self._run_mod_removal(remove, done)
+
+    def _refresh_group_then(self, done):
+        """Bring an active Profile Group up to date on a worker with the lists locked,
+        then ``done(refreshed)``; without a group that happens right away."""
+        from Utils.profiles.groups import is_group, materialize_if_group
+        game, profile = self._gs.game, self._gs.profile_dir()
+        try:
+            grouped = game is not None and profile is not None and is_group(profile)
+        except Exception as exc:
+            grouped = False
+            self._append_log(f"Profile Group: could not read the profile: {exc}")
+        if not grouped:
+            done(False)
+            return
+        self._group_refreshes = getattr(self, "_group_refreshes", 0) + 1
+        self._set_tool_lock("group-refresh", self.tr("Profile group refresh"), True)
+        self._modlist_view.setEnabled(False)
+        self._refresh_modlist_tab()
+
+        def refresh():
+            return done, materialize_if_group(game, profile, log_fn=self._append_log)
+
+        from gui_qt.runtime.worker import run_in_worker
+        run_in_worker(refresh, self._group_refresh_done, name="group-refresh",
+                      error_result=(done, False))
+
+    def _on_group_refresh_done(self, result):
+        done, refreshed = result
+        self._group_refreshes -= 1
+        if not self._group_refreshes:
+            self._modlist_view.setEnabled(True)
+            self._refresh_modlist_tab()
+            self._set_tool_lock("group-refresh", "", False)
+        done(refreshed)
+
+    def _run_mod_removal(self, work, done):
+        """Run *work* on a worker with the window locked, then ``done(result, error)``;
+        a callable it returns runs once the lock is released."""
+        self._mod_removal_running = True
+        self._set_tool_lock("mod-removal", self.tr("Mod removal"), True)
+        self._modlist_view.setEnabled(False)
+        self._refresh_modlist_tab()
+        self.centralWidget().setEnabled(False)
+        self._notify(self.tr("Removing mods…"), "info")
+
+        def remove():
+            try:
+                return done, work(), ""
+            except Exception as exc:
+                self._append_log(f"[remove] {exc}")
+                return done, None, str(exc) or self.tr("Mod removal failed.")
+
+        from gui_qt.runtime.worker import run_in_worker
+        run_in_worker(remove, self._mod_remove_done, name="mod-removal",
+                      error_result=(done, None, self.tr("Mod removal failed.")))
+
+    def _on_mod_remove_done(self, result):
+        done, value, error = result
+        self.centralWidget().setEnabled(True)
+        self._modlist_view.setEnabled(True)
+        self._refresh_modlist_tab()
+        after = None
+        try:
+            after = done(value, error)
+        finally:
+            self._mod_removal_running = False
+            self._set_tool_lock("mod-removal", "", False)
+            try:
+                if after is not None:
+                    after()
+            finally:
+                QTimer.singleShot(0, self._run_staged_finish)
+                QTimer.singleShot(0, self._drain_pending_installs)
+
     def _on_mods_removed(self):
         """Refresh plugins and dependencies after removing mods."""
         self._reload_plugins()
@@ -20954,21 +21448,35 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._schedule_requirement_save()
 
     def _refresh_mod_links(self):
-        from Utils.mods.links import relationships
+        """Re-read the cross-profile mod links on a worker."""
         game, profile, staging = self._gs.game, self._gs.profile_dir(), self._gs.staging_dir()
-        model = self._modlist_model
-        links = relationships(game, profile, staging,
-                              [e.name for e in model.natural_entries()
-                               if not e.is_separator and not e.is_group_header]) \
-            if game is not None and profile is not None and staging is not None else {}
-        model.set_mod_links(links)
+        self._mod_links_gen += 1
+        gen = self._mod_links_gen
+        if game is None or profile is None or staging is None:
+            self._modlist_model.set_mod_links({})
+            return
+        names = [e.name for e in self._modlist_model.natural_entries()
+                 if not e.is_separator and not e.is_group_header]
 
-    def _refresh_modlist_flags(self, names=None, *, refresh_versions=False):
+        def scan():
+            from Utils.mods.links import relationships
+            from gui_qt.runtime.safe_emit import safe_emit
+            safe_emit(self._mod_links_ready, gen,
+                      relationships(game, profile, staging, names))
+
+        self._mod_links_worker.submit(scan)
+
+    def _on_mod_links_ready(self, gen, links):
+        if gen == self._mod_links_gen:
+            self._modlist_model.set_mod_links(links)
+
+    def _refresh_modlist_flags(self, names=None, *, refresh_versions=False, wait=False):
         """Re-read the meta/profile-derived flags and push them into the model
         WITHOUT the full modlist reset (keeps selection + scroll). Call after any
         action that changes a flag (endorse, root toggle, note edit). When
         *names* is given, only those mods' metas are re-read and merged into the
         existing state (endorsing one mod shouldn't re-read 500 meta files).
+        A full re-read runs on a worker unless *wait* is set.
         The filemap-derived overlays (pre-RTX / root-rule) refresh via the
         conflict-ready path instead."""
         self._refresh_mod_links()
@@ -20990,16 +21498,56 @@ class MainWindow(QMainWindow, PluginPanelControls):
                    if (e := self._modlist_model.entry(r)) is not None
                    and not e.is_group_header
                    and (subset is None or e.name in subset)]
+        ignored = self._ignored_missing_reqs
+        profile_dir = self._gs.profile_dir()
+        is_bg3 = getattr(self._gs.game, "game_id", "") == "baldurs_gate_3"
+
+        def read():
+            return read_meta_for_entries(
+                entries, staging, ignored, profile_dir=profile_dir,
+                is_bg3=is_bg3, requirement_index=requirement_index)
+
+        if refresh_versions and names:
+            self._modlist_flags_versions.update(names)
+        if subset is None and not wait:
+            self._modlist_flags_gen += 1
+            token = (self._modlist_flags_gen, self._modlist_meta_gen)
+            self._modlist_flags_pending = token
+
+            def work():
+                from gui_qt.runtime.safe_emit import safe_emit
+                try:
+                    result = read(), requirement_index
+                except Exception as exc:
+                    self._append_log(f"[modlist] could not refresh flags: {exc}")
+                    result = None
+                safe_emit(self._modlist_flags_ready, token, result)
+
+            self._modlist_flags_worker.submit(work)
+            return
         try:
-            (versions, _i, flags, categories, updates, fomod, bain,
-             missing_reqs, _desc, authors, source_locations,
-             nexus_mod_ids, nexus_file_ids, _updated) = read_meta_for_entries(
-                entries, staging, self._ignored_missing_reqs,
-                profile_dir=self._gs.profile_dir(),
-                is_bg3=(getattr(self._gs.game, "game_id", "") == "baldurs_gate_3"),
-                requirement_index=requirement_index)
+            payload = read()
         except Exception:
             return
+        self._apply_modlist_flags(payload, requirement_index, subset)
+        if self._modlist_flags_pending is not None:
+            # The full read in flight may predate this change.
+            self._refresh_modlist_flags()
+
+    def _on_modlist_flags_ready(self, token, result):
+        if token != self._modlist_flags_pending:
+            return   # superseded by a newer full read
+        self._modlist_flags_pending = None
+        if result is None or token[1] != self._modlist_meta_gen:
+            return   # failed, or a reload brings its own metadata
+        payload, requirement_index = result
+        self._apply_modlist_flags(payload, requirement_index)
+
+    def _apply_modlist_flags(self, payload, requirement_index, subset=None):
+        """Push freshly read metadata into the model; *subset* merges those names only."""
+        (versions, _i, flags, categories, updates, fomod, bain,
+         missing_reqs, _desc, authors, source_locations,
+         nexus_mod_ids, nexus_file_ids, _updated) = payload
         if subset is None:
             (self._mod_categories, self._mod_authors, self._mod_updates,
              self._mod_fomod, self._mod_bain, self._mod_missing_reqs,
@@ -21050,9 +21598,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._modlist_model._resort_if_key("category")
         self._modlist_model.set_nexus_ids(
             self._mod_nexus_mod_ids, self._mod_nexus_file_ids)
-        if refresh_versions and names:
-            for name in names:
-                self._modlist_model.set_version(name, versions.get(name, ""))
+        pending = self._modlist_flags_versions
+        for name in (set(pending) if subset is None else pending & subset):
+            pending.discard(name)
+            self._modlist_model.set_version(name, versions.get(name, ""))
         self._modlist_model.set_notes(self._read_mod_notes())
         # This light path just mutated the meta-derived sets (updates / fomod /
         # bain / missing-reqs) in place. An active token search or panel filter
@@ -22286,12 +22835,11 @@ class MainWindow(QMainWindow, PluginPanelControls):
             # to a stdout print(), so users never saw why a sort failed.
             try:
                 return sort_plugins(log_fn=reporting_log(lambda m: app_log(f"[loot] {m}")), **kw)
-            except (LootCycleError, LootSourceChangedError) as exc:
+            except (LootCycleError, LootPluginError, LootSourceChangedError) as exc:
                 app_log(f"[loot] {exc}")
                 return exc
             except Exception as exc:
-                if (not refresh and not cancel_event.is_set()
-                        and not isinstance(exc, LootPluginError)):
+                if not refresh and not cancel_event.is_set():
                     from Utils.diagnostics.crash_reports import Failure, built_in_component, report_failure
                     record_reporting_warning("LOOT sort failed", exc)
                     report_failure(Failure.LOOT_SORT, component=built_in_component(game, "Games"),
@@ -22326,9 +22874,12 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._notify(self.tr("Plugin state changed while LOOT was running. Run LOOT again."), "info")
             return
         from LOOT.game_view import LootSourceChangedError
-        from LOOT.loot_sorter import LootCycleError
+        from LOOT.loot_sorter import LootCycleError, LootPluginError
         if isinstance(result, LootCycleError):
             self._notify(self.tr("LOOT found a cyclic plugin dependency. See the log for details."), "warning")
+            return
+        if isinstance(result, LootPluginError):
+            self._notify(str(result), "warning")
             return
         if isinstance(result, LootSourceChangedError):
             self._notify(self.tr("Files changed while LOOT was running. Run LOOT again."), "warning")
@@ -22936,6 +23487,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
                     if timing is not None:
                         timing.finish(f"conflict build failed: {exc}",
                                       lane="worker")
+                    from Utils.diagnostics.crash_reports import operation_details
+                    operation_details(failure_thread="worker", rescan_requested=do_rescan)
+                    record_reporting_warning("Filegraph profile build failed", exc)
                     self._conflicts_failed.emit(gen, exc, reporting_snapshot())
                     return
                 if startup_timing is not None:
@@ -23051,9 +23605,15 @@ class MainWindow(QMainWindow, PluginPanelControls):
         if self._startup_plugins_pending:
             self._reload_plugins(startup_stage="initial")
         from Utils.filegraph.models import (
-            FileGraphBusy, FileGraphCancelled, FileGraphRecoveryRequired, FileGraphStale,
+            FileGraphBusy, FileGraphCancelled, FileGraphModsMissing,
+            FileGraphRecoveryRequired, FileGraphStale,
         )
         from Utils.operations import OperationBusy, OperationCancelled
+        if isinstance(error, FileGraphModsMissing):
+            self._notify(self.tr(
+                "The mods folder is missing: {0}. Reconnect its drive or put the "
+                "folder back, then press Refresh.").format(error.path), "error")
+            return
         if isinstance(error, FileGraphRecoveryRequired):
             if self._offer_filegraph_recovery():
                 return
@@ -23426,6 +23986,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
             return
         if self._auto_deploy_in_progress:
             self._auto_deploy_in_progress = False
+        elif self._op_background:
+            self._auto_deploy_after_play = True     # another game is deploying
         else:
             game = self._gs.game
             if (game is not None and game.is_configured()
@@ -23651,10 +24213,10 @@ class MainWindow(QMainWindow, PluginPanelControls):
 
     def _update_plugin_panel_views(self, attr, method, *args, **kwargs):
         view = getattr(self, attr, None)
-        if view is not None:
+        if view is not None and isValid(view):
             getattr(view, method)(*args, **kwargs)
         for tab in list(getattr(self, "_plugin_panel_tabs", {}).values()):
-            if tab.panel_attr != attr:
+            if tab.panel_attr != attr or tab._closing or not isValid(tab) or not isValid(tab.view):
                 continue
             getattr(tab.view, method)(*args, **kwargs)
             if tab.index == 1:
@@ -24210,13 +24772,16 @@ class MainWindow(QMainWindow, PluginPanelControls):
         self._log_flush_timer.timeout.connect(self._flush_log_queue)
         self._log_flush_timer.start()
         self._log_file = None
+        self._log_writer = None
         self._log_file_error = None
         self._log_file_error_reported = False
         try:
             from datetime import datetime
             from Utils.config_paths import get_logs_dir
             ts = datetime.now().strftime("%m-%d-%y-%H%M%S-%f")
+            from Utils.diagnostics.session_log import SessionLogWriter
             self._log_file = get_logs_dir() / f"amethyst-{ts}-{os.getpid()}.log"
+            self._log_writer = SessionLogWriter(self._log_file)
         except Exception as exc:
             self._log_file_error = (
                 f"could not resolve/create the logs directory: "
@@ -24224,33 +24789,21 @@ class MainWindow(QMainWindow, PluginPanelControls):
             self._log_file = None
 
     def _write_log_file(self, records):
-        """Append a batch of ``(line, timestamp)`` records to the session log."""
-        log_file = getattr(self, "_log_file", None)
-        if log_file is None or not records:
+        """Queue ``(line, timestamp)`` records for the session log; returns an earlier write error."""
+        writer = getattr(self, "_log_writer", None)
+        if writer is None or not records:
             return None
-        try:
-            with open(log_file, "a", encoding="utf-8", errors="replace") as f:
-                f.write("".join(
-                    f"[{timestamp}]  {redact_paths(line)}\n" for line, timestamp in records))
-        except OSError as exc:
-            self._log_file = None
-            self._log_file_error = f"could not write {log_file}: {exc}"
-            return self._log_file_error
-        return None
+        if not writer.error:
+            writer.write(records)
+            return None
+        self._log_file = self._log_writer = None
+        self._log_file_error = writer.error
+        return self._log_file_error
 
     def _replace_log_file(self, records):
-        log_file = getattr(self, "_log_file", None)
-        if log_file is None:
-            return
-        try:
-            with open(log_file, "w", encoding="utf-8", errors="replace") as f:
-                f.write("".join(
-                    f"[{timestamp}]  {redact_paths(line)}\n"
-                    for line, _severity, timestamp in records))
-        except OSError as exc:
-            self._log_file = None
-            self._log_file_error = f"could not write {log_file}: {exc}"
-            self._report_log_file_failure()
+        writer = getattr(self, "_log_writer", None)
+        if writer is not None:
+            writer.replace([(line, timestamp) for line, _severity, timestamp in records])
 
     def _report_log_file_failure(self):
         if getattr(self, "_log_file_error_reported", False):
@@ -24315,7 +24868,8 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 batch.append(self._log_pending.popleft())
         self._append_log_batch(batch)
 
-    def _flush_all_logs(self):
+    def _flush_all_logs(self, *, wait=0.0):
+        """Show every queued line; *wait* is how long the log file may take to catch up."""
         while True:
             with self._log_pending_lock:
                 if not self._log_pending:
@@ -24323,6 +24877,9 @@ class MainWindow(QMainWindow, PluginPanelControls):
                 batch = list(self._log_pending)
                 self._log_pending.clear()
             self._append_log_batch(batch)
+        writer = getattr(self, "_log_writer", None)
+        if wait and writer is not None:
+            writer.flush(wait)
 
     def _append_log_batch(self, batch):
         if not batch:
@@ -24471,7 +25028,7 @@ class MainWindow(QMainWindow, PluginPanelControls):
         Uploads the FULL on-disk log, not the bounded on-screen view: an Error/Warning
         filter is a reading aid, and a log stripped of everything but its error
         lines is close to useless for diagnosing one."""
-        self._flush_all_logs()
+        self._flush_all_logs(wait=2)
         lines = getattr(self, "_log_lines", [])
         log_file = getattr(self, "_log_file", None)
         if not lines and (log_file is None or not log_file.is_file()):
@@ -24773,6 +25330,9 @@ def _apply_app_identity(app) -> None:
 def run(startup_timing=None) -> int:
     phase_started = _startup_time.perf_counter()
     import sys
+    # Qt hands the GIL over on nearly every call, and getting it back from a busy
+    # worker takes this long (default 5 ms): thousands of calls became long freezes.
+    sys.setswitchinterval(0.0002)
     from PySide6.QtWidgets import QApplication
     from Nexus.nxm_handler import (
         NxmIPC, NxmHandler, nxm_log, nxm_url_from_argv, strip_nxm_argv)
@@ -24944,6 +25504,11 @@ def run(startup_timing=None) -> int:
             "Validate/migrate application configuration",
             phase_started=phase_started, category="configuration")
 
+    # Runs beside the rest of startup so the wait before the window is short.
+    from gui_qt.runtime.startup_update import StartupUpdateCheck
+    update_check = StartupUpdateCheck()
+    update_check.start()
+
     # Apply the user's saved UI scale. Qt only reads QT_SCALE_FACTOR once, at
     # QApplication construction, so this must run before the QApplication below;
     # a scale change from Settings persists the value and self-re-execs (which
@@ -25026,7 +25591,9 @@ def run(startup_timing=None) -> int:
     phase_started = _startup_time.perf_counter()
     reporting_breadcrumb("application", "create_qt_application")
     app = QApplication(sys.argv)
-    from gui_qt.runtime.safe_emit import stop_signal_delivery
+    from gui_qt.runtime.safe_emit import (
+        start_signal_delivery, stop_signal_delivery)
+    start_signal_delivery()
     app.aboutToQuit.connect(stop_signal_delivery)
     if startup_timing is not None:
         startup_timing.record(
@@ -25130,9 +25697,26 @@ def run(startup_timing=None) -> int:
         if _splash is not None:
             _splash.reload_logo()
 
+    # MainWindow loads the profile, which is slow for big modlists, so the
+    # update prompt has to be answered first (GH#894).
+    update_wait_started = _startup_time.perf_counter()
+    update_check.wait()
+    if startup_timing is not None:
+        startup_timing.record(
+            "Wait for app update check", phase_started=update_wait_started,
+            category="services")
+    if not update_check.prompt(_splash):
+        if _splash is not None:
+            _splash.close()
+        return 0
+
     reporting_breadcrumb("application", "create_main_window")
     win = MainWindow(
-        app, splash=_splash, startup_timing=startup_timing)
+        app, splash=_splash, startup_timing=startup_timing,
+        check_app_update=not update_check.answered)
+    if update_check.failure is not None:
+        QTimer.singleShot(
+            0, lambda: win._report_app_update_failure(*update_check.failure))
     for message in plugin_store_messages:
         win._append_log(f"[plugin-store] {message}")
     for message in icon_pack_errors:

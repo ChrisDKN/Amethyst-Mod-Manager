@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from gui_qt.appearance.theme import active_palette, _c, close_button, contrast_text
+from gui_qt.runtime.safe_emit import safe_emit
 from gui_qt.widgets.wheel_guard import no_wheel
 from Utils.wine.dll_config import (
     _merge_overrides, load_wine_dll_overrides, load_removed_wine_dll_overrides,
@@ -375,11 +376,7 @@ class DllOverridesView(QWidget):
                 error = str(exc)
                 self._log(f"Wine DLL Overrides: apply failed: {exc}")
             finally:
-                try:
-                    self._apply_finished.emit(
-                        len(overrides_copy), error)
-                except RuntimeError:
-                    pass
+                safe_emit(self._apply_finished, len(overrides_copy), error)
 
         threading.Thread(target=worker, daemon=True,
                          name="wine-dll-apply").start()

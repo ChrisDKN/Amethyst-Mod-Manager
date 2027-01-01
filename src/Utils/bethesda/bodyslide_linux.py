@@ -399,7 +399,9 @@ def run_logged(program: str, env: dict, *,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             bufsize=1,
-            universal_newlines=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
         )
     except OSError as exc:
         log_fn(f"{label}: failed to launch - {exc}")

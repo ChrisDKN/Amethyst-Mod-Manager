@@ -50,6 +50,7 @@ from Utils.downloads import bandwidth
 from Utils.downloads.control import wait_if_paused
 from Utils.app_log import app_log
 from Utils.ca_bundle import resolve_ca_bundle
+from Utils.diagnostics.expected import is_expected_problem
 from Utils.environment.xdg import xdg_download_dir
 
 # Default chunk size for streaming downloads (256 KB)
@@ -730,6 +731,7 @@ class DownloadResult:
     mod_id: int = 0
     file_id: int = 0
     from_cache: bool = False
+    expected_problem: bool = False      # network or Nexus server trouble
 
 
 class DownloadCancelled(Exception):
@@ -1064,6 +1066,7 @@ class NexusDownloader:
             self._report_link_failure(exc, cancel)
             return DownloadResult(
                 success=False, error=str(exc),
+                expected_problem=is_expected_problem(exc),
                 game_domain=link.game_domain,
                 mod_id=link.mod_id, file_id=link.file_id,
             )
@@ -1269,6 +1272,7 @@ class NexusDownloader:
                 self._report_link_failure(exc, cancel)
                 return DownloadResult(
                     success=False, error=str(exc),
+                    expected_problem=is_expected_problem(exc),
                     game_domain=game_domain,
                     mod_id=mod_id, file_id=file_id,
                 )
@@ -1389,6 +1393,7 @@ class NexusDownloader:
                            link.short_name.casefold() != preferred.casefold())
 
         last_error = ""
+        expected_problem = False
 
         def finish(*, discard=False):
             if resume is not None and resume.identity is None:
@@ -1426,6 +1431,7 @@ class NexusDownloader:
                     if result.success:
                         return result
                     last_error = result.error
+                    expected_problem = result.expected_problem
                     break
                 except DownloadCancelled:
                     finish(discard=True)
@@ -1439,6 +1445,7 @@ class NexusDownloader:
                     raise
                 except requests.RequestException as exc:
                     last_error = _transfer_error(exc)
+                    expected_problem = is_expected_problem(exc)
                     app_log(f"Mirror {link.name} attempt {attempt + 1} failed: {last_error}")
                     status = getattr(getattr(exc, "response", None), "status_code", 0)
                     retryable = (not status or status == 429 or status >= 500)
@@ -1456,6 +1463,7 @@ class NexusDownloader:
                         time.sleep(delay)
                 except Exception as exc:
                     last_error = _transfer_error(exc)
+                    expected_problem = is_expected_problem(exc)
                     app_log(f"Mirror {link.name} failed: {last_error}")
                     break
 
@@ -1465,6 +1473,7 @@ class NexusDownloader:
             success=False,
             file_name=file_name,
             error=f"All mirrors failed. Last error: {last_error}",
+            expected_problem=expected_problem,
             game_domain=game_domain,
             mod_id=mod_id, file_id=file_id,
         )

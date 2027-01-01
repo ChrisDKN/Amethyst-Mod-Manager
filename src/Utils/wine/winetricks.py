@@ -212,9 +212,17 @@ def build_winetricks_command(prefix_path: Path, *args: str, game=None,
             if name.isascii() and name.isidentifier())
         outer = ""
         if host:
-            outer = f"flatpak-spawn --host --directory=/ {forward_args} "
+            # Verbs cd to their download and run it by bare name, so keep the cwd.
+            # The spawn starts in / because it fails on sandbox-only folders.
+            keep_cwd = shlex.quote('cd "$1" 2>/dev/null; shift; exec "$@"')
+            outer = (f"flatpak-spawn --host --directory=/ {forward_args} "
+                     f'/bin/sh -c {keep_cwd} amethyst-winetricks "$PWD" ')
         if steam_flatpak:
-            outer += ("flatpak run --filesystem=host --command=sh "
+            # Flatpak hides other apps' ~/.var/app data even with host access.
+            cache = Path(env.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "winetricks"
+            shared = " ".join(shlex.quote(f"--filesystem={path}")
+                              for path in (cache, shared_tmp))
+            outer += (f"flatpak run --filesystem=host {shared} --command=sh "
                       f"{forward_args} {steam._STEAM_FLATPAK_ID} -c ")
 
         # Keep Winetricks' GUI/cabextract in the app, and run Wine in its runtime.

@@ -290,15 +290,16 @@ class Ror2mmHandler:
         """
         from Nexus.nxm_handler import NxmHandler
 
+        canonical = NxmHandler._mimeapps_paths()[0]
         for path in NxmHandler._mimeapps_paths():
             try:
-                # Never *create* a DE-specific mimeapps.list (#187).
-                if path.name != "mimeapps.list" and not path.exists():
+                # Only ever *create* the canonical mimeapps.list (#187).
+                if path != canonical and not path.exists():
                     continue
                 if not path.parent.exists():
                     continue
 
-                existing = path.read_text(encoding="utf-8") if path.exists() else ""
+                existing = path.read_text(encoding="utf-8-sig") if path.exists() else ""
                 updated = cls._patch_mimeapps_content(existing)
                 if updated != existing:
                     path.write_text(updated, encoding="utf-8")
@@ -371,6 +372,9 @@ class Ror2mmHandler:
                         break
                 else:
                     insert_at = len(new_lines)
+                # Keep the blank line that separates it from the next section.
+                while insert_at > 0 and not new_lines[insert_at - 1].strip():
+                    insert_at -= 1
                 new_lines.insert(insert_at, f"{key}={value}")
 
         return "\n".join(new_lines) + ("\n" if new_lines else "")
@@ -405,7 +409,7 @@ class Ror2mmHandler:
                     continue
                 if not path.is_file():
                     return False
-                content = path.read_text(encoding="utf-8")
+                content = path.read_text(encoding="utf-8-sig")
                 if cls._patch_mimeapps_content(content) != content:
                     return False
         except OSError:

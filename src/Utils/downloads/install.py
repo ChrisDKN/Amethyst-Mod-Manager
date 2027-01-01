@@ -125,7 +125,7 @@ def consume_pipeline(items, acquire, install, control, *, download_workers=4,
                      is_large=None, download_first=False, on_downloads_complete=None,
                      download_group=None, on_download_group=None,
                      interleave_groups=False, install_key=None,
-                     ready_budget_bytes=0, on_queue_changed=None, trace=None,
+                     ready_budget_bytes=0, ready_cost=None, on_queue_changed=None, trace=None,
                      download_order="balanced"):
     from Utils.downloads.scheduler import order_by_size, run_pipelined
     items, manual_items = tuple(items), tuple(manual_items)
@@ -177,6 +177,10 @@ def consume_pipeline(items, acquire, install, control, *, download_workers=4,
             size = 0
         return (1 if size <= 0 else 0, size)
 
+    def budget_cost(item):
+        """Bytes *item* holds in the ready budget; 0 for archives not downloaded here."""
+        return max(1, int(item.size or 0)) if ready_cost is None else ready_cost(item)
+
     def next_sequence():
         with sequence_lock:
             return next(sequence)
@@ -198,10 +202,10 @@ def consume_pipeline(items, acquire, install, control, *, download_workers=4,
                 return False
             blocked_at = time.monotonic() if trace is not None else 0.0
             with admission:
-                cost = max(1, int(item.size or 0))
+                cost = budget_cost(item)
                 waiting = False
                 try:
-                    while (ready_budget_bytes and not download_first and outstanding
+                    while (ready_budget_bytes and not download_first and cost and queued_bytes
                            and queued_bytes + cost > ready_budget_bytes):
                         if control.stop.is_set():
                             return False
@@ -418,7 +422,7 @@ def consume_pipeline(items, acquire, install, control, *, download_workers=4,
                             release_waiting()
                         if task is not None and not requeued:
                             outstanding -= 1
-                            queued_bytes -= max(1, int(task[0].size or 0))
+                            queued_bytes -= budget_cost(task[0])
                             notify(on_queue_changed, queued_bytes, waiting_producers)
                             if trace is not None:
                                 trace.queue("install_ready", outstanding,

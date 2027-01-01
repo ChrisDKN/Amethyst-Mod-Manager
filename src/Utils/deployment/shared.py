@@ -16,12 +16,14 @@ import threading
 import time as _time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager as _contextmanager
+from contextlib import suppress as _suppress
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from pathlib import Path
 
 from Utils.app_log import safe_log as _safe_log
 from Utils.atomic_write import atomic_writer, rename_new, write_atomic_text
+from Utils.diagnostics.expected import ExpectedProblem
 from Utils.environment.paths import has_path_traversal as _has_traversal
 from Utils.filegraph.link_changes import link as _tracked_link
 
@@ -42,6 +44,14 @@ class RestoreIncompleteError(RuntimeError):
     files or irreplaceable backups still exist, so starting another deploy
     would risk overwriting the recovery journal.
     """
+
+
+class RestoreUnavailableError(ExpectedProblem, RestoreIncompleteError):
+    """A folder the restore needs was moved, replaced or disconnected."""
+
+
+class DeploymentValidationError(ExpectedProblem, RuntimeError):
+    """An expected problem with the selected deployment inputs."""
 
 
 def _mkdir_leaves(dirs: "set[str]") -> None:
@@ -1176,7 +1186,19 @@ def _move_crash_safe(
     if is_dir:
         shutil.rmtree(src_str)
     else:
-        os.unlink(src_str)
+        with _suppress(FileNotFoundError):
+            os.unlink(src_str)
+
+
+def _move_unless_vanished(src: str, dst: str) -> bool:
+    """Move a file; False if another program already removed or renamed it."""
+    try:
+        _move_crash_safe(src, dst)
+    except FileNotFoundError:
+        if os.path.lexists(src):
+            raise
+        return False
+    return True
 
 
 def _rm_any(path: str) -> None:
@@ -2501,7 +2523,7 @@ __all__ = [
     "LinkMode",
     "CustomRule",
     "RestoreWhitelistRule",
-    "RestoreIncompleteError",
+    "RestoreIncompleteError", "RestoreUnavailableError", "DeploymentValidationError",
     "GLOBAL_RESTORE_IGNORE_FILES",
     "GLOBAL_RESTORE_IGNORE_FOLDERS",
     "build_global_restore_ignore_matcher",

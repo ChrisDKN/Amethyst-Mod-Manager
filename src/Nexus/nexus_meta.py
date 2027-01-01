@@ -242,7 +242,10 @@ def read_meta(meta_ini_path: Path) -> NexusModMeta:
     meta.mod_name = meta_ini_path.parent.name
 
     if cp.has_section(_SECTION):
+        present = set(cp.options(_SECTION))
         for ini_key, attr in _KEY_MAP.items():
+            if ini_key.lower() not in present:
+                continue
             raw = cp.get(_SECTION, ini_key, fallback=None,
                          raw=attr == "mmb_custom_url")
             if raw is None:

@@ -1371,6 +1371,26 @@ def save_download_only(value: bool) -> None:
     _write_ini(parser, path)
 
 
+def load_focus_on_download() -> bool:
+    """True = a browser download link raises the main window."""
+    try:
+        return _read_ini(get_ui_config_path()).getboolean(
+            _DOWNLOADS_SECTION, "focus_on_download", fallback=True)
+    except Exception:
+        return True
+
+
+def save_focus_on_download(value: bool) -> None:
+    """Persist focus_on_download to amethyst.ini."""
+    path = get_ui_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    parser = _read_for_write(path)
+    if _DOWNLOADS_SECTION not in parser:
+        parser[_DOWNLOADS_SECTION] = {}
+    parser[_DOWNLOADS_SECTION]["focus_on_download"] = "true" if value else "false"
+    _write_ini(parser, path)
+
+
 def save_collection_settings(max_concurrent: int,
                               check_download_locations: bool = True,
                               clear_archive_after_install: bool = False,
@@ -1890,6 +1910,34 @@ def save_update_notifications(value: bool) -> None:
         parser[_UPDATES_SECTION] = {}
     parser[_UPDATES_SECTION]["update_notifications"] = ("true" if value
                                                         else "false")
+    _write_ini(parser, path)
+
+
+_NOTIFICATIONS_SECTION = "notifications"
+
+
+def load_suppress_notification_popups() -> bool:
+    """True = toasts stay hidden and only reach the notification menu."""
+    path = get_ui_config_path()
+    if not path.is_file():
+        return False
+    try:
+        parser = _read_ini(path)
+        return parser.getboolean(_NOTIFICATIONS_SECTION, "suppress_popups",
+                                 fallback=False)
+    except Exception:
+        return False
+
+
+def save_suppress_notification_popups(value: bool) -> None:
+    """Persist suppress_popups under [notifications]."""
+    path = get_ui_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    parser = _read_for_write(path)
+    if _NOTIFICATIONS_SECTION not in parser:
+        parser[_NOTIFICATIONS_SECTION] = {}
+    parser[_NOTIFICATIONS_SECTION]["suppress_popups"] = ("true" if value
+                                                         else "false")
     _write_ini(parser, path)
 
 

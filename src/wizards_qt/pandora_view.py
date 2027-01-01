@@ -44,9 +44,9 @@ class PandoraView(QWidget):
     """Install or run Pandora Behaviour Engine+."""
 
     # (text, color) status updates from workers → UI thread.
-    _deploy_status_sig = Signal(str, str)
-    _deps_status_sig = Signal(str, str)
-    _run_status_sig = Signal(str, str)
+    _deploy_status_sig = Signal(str, object)
+    _deps_status_sig = Signal(str, object)
+    _run_status_sig = Signal(str, object)
     _install_done_sig = Signal(object, bool)
     _goto_step_sig = Signal(int)          # advance the stack from a worker
     _run_started_sig = Signal()           # Pandora launched → enable Done

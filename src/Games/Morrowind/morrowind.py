@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from Games.base_game import BaseGame, WizardTool
+from Games.base_game import BaseGame, README_FILENAMES, WizardTool
 from Utils.deployment import (
     LinkMode,
     cleanup_custom_deploy_dirs,
@@ -121,7 +121,7 @@ class Morrowind(BaseGame):
 
     @property
     def conflict_ignore_filenames(self) -> set[str]:
-        return {"info.xml", "*read*.txt"}
+        return {"info.xml", *README_FILENAMES}
 
     @property
     def loot_sort_enabled(self) -> bool:

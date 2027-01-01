@@ -1780,6 +1780,7 @@ class UE5Game(ProfileVFSGameMixin, BaseGame):
                 raw_mods=per_mod_raw or None,
                 log_fn=_log,
                 prefix_root=self.get_prefix_path(),
+                graph_prefix_routes=True,
             )
         overwrite_dir = staging.parent / "overwrite"
         # Filemap entries for the overwrite folder carry strip-normalised
@@ -1827,7 +1828,13 @@ class UE5Game(ProfileVFSGameMixin, BaseGame):
         # Use _resolve_filemap_entries (not per-line _resolve_entry) so
         # rules with include_siblings can drag in same-mod files under the
         # matched file's containing folder.
-        parsed = [tuple(line.split("\t", 1)) for line in lines]
+        # Files the graph sends to the prefix were placed by the custom rules.
+        prefix_routed = {
+            (entry.legacy_rel, entry.mod_name) for entry in filegraph_entries()
+            if entry.target == "prefix" and entry.mod_name not in per_mod_raw
+        } if prefix_rules else set()
+        parsed = [row for row in (tuple(line.split("\t", 1)) for line in lines)
+                  if row not in prefix_routed]
         rule_resolved = [row for row in self._resolve_filemap_entries(parsed)
                          if row[1] not in per_mod_raw]
         rule_resolved.extend((sr, mn, "", sr.replace("\\", "/"))

@@ -23,10 +23,11 @@ class NxmRouter(QObject):
         try:
             desktop = load_routes().get(domain)
         except (OSError, ValueError) as exc:
+            self.window._activate_for_protocol_link()
             self.window._notify(self.tr("Could not read Nexus forwarding settings: {0}").format(exc), "error")
             return True
         if desktop != AMETHYST_HANDLER and url in self.forwarded:
-            self.window._notify(self.tr("This Nexus link returned to Amethyst. Choose a different NXM launcher."), "warning")
+            self.window._warn_protocol_link(self.tr("This Nexus link returned to Amethyst. Choose a different NXM launcher."))
             return True
         if not desktop and any(game.accepts_nexus_domain(domain) for game in _GAMES.values()):
             return False
@@ -61,6 +62,7 @@ class NxmRouter(QObject):
             else:
                 self._finish()
 
+        self.window._activate_for_protocol_link()
         NxmRoutingOverlay(self.window, chosen, domain=domain, error=error)
 
     def _finish(self):

@@ -135,6 +135,10 @@ class LootWorker:
                         from LOOT.loot_sorter import LootCycleError
 
                         raise LootCycleError(response["error"])
+                    if response.get("error_kind") == "plugin":
+                        from LOOT.loot_sorter import LootPluginError
+
+                        raise LootPluginError(response["error"])
                     raise RuntimeError(response["error"])
                 elif "result" in response:
                     return response["result"]
@@ -150,6 +154,22 @@ class LootWorker:
 def _cleanup():
     for worker in list(_workers):
         worker.close()
+
+
+def _load_masterlist(db, masterlist: str, prelude: str | None, log_fn):
+    """Load the masterlist, using its built-in prelude if the separate one is too large."""
+    if prelude:
+        try:
+            db.load_masterlist_with_prelude(masterlist, prelude)
+            return
+        except ValueError as exc:
+            # libloot 0.29.9+ caps YAML alias expansion at 100,000 nodes. The
+            # separate prelude has every translation, which exceeds that for
+            # large masterlists; the built-in one is English only and fits.
+            if "alias expansion exceeded" not in str(exc):
+                raise
+            log_fn("Using the masterlist's built-in prelude (LOOT's separate one is too large).")
+    db.load_masterlist(masterlist)
 
 
 def _serve(root: Path, parent_pid: int, *, report_progress: bool = False):
@@ -180,7 +200,7 @@ def _serve(root: Path, parent_pid: int, *, report_progress: bool = False):
     logging.getLogger().setLevel(logging.WARNING)
     import loot
     from LOOT.game_view import condition_directories
-    from LOOT.loot_sorter import LootCycleError, _load_plugins, _sort_game
+    from LOOT.loot_sorter import LootCycleError, LootPluginError, _load_plugins, _sort_game
 
     game = None
     eligibility_games = {}
@@ -194,10 +214,8 @@ def _serve(root: Path, parent_pid: int, *, report_progress: bool = False):
                                  request["game_root"], request["local"])
                 db = game.database()
                 if request.get("masterlist"):
-                    if request.get("prelude"):
-                        db.load_masterlist_with_prelude(request["masterlist"], request["prelude"])
-                    else:
-                        db.load_masterlist(request["masterlist"])
+                    _load_masterlist(db, request["masterlist"], request.get("prelude"),
+                                     log_fn=lambda m: send({"log": m}))
                 if request.get("userlist"):
                     from Utils.plugins.userlist import prepare_loot_userlist
                     userlist = prepare_loot_userlist(
@@ -266,6 +284,8 @@ def _serve(root: Path, parent_pid: int, *, report_progress: bool = False):
             send({"result": result})
         except LootCycleError as exc:
             send({"error": str(exc), "error_kind": "cycle"})
+        except LootPluginError as exc:
+            send({"error": str(exc), "error_kind": "plugin"})
         except Exception as exc:
             send({"error": f"{type(exc).__name__}: {exc}"})
 

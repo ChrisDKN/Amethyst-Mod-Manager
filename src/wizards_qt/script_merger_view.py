@@ -18,6 +18,7 @@ from PySide6.QtCore import Signal
 from gui_qt.runtime.safe_emit import safe_emit
 from wizards_qt._view_base import GREEN, RED, WizardViewBase
 from Utils.bethesda.xedit import tool_exe_path
+from Utils.wine.prefix import pfx_folder
 
 if TYPE_CHECKING:
     from Games.base_game import BaseGame
@@ -35,7 +36,7 @@ _MERGER_DIR = "ScriptMerger"
 class ScriptMergerView(WizardViewBase):
     """Deploy mods and run WitcherScriptMerger."""
 
-    _net8_status_sig = Signal(str, str)
+    _net8_status_sig = Signal(str, object)
     _net8_done_sig = Signal(bool)
     _run_ended_sig = Signal(bool)
     _capture_done_sig = Signal(bool)
@@ -212,7 +213,7 @@ class ScriptMergerView(WizardViewBase):
                     return
                 self._prefix_env = result
                 proton_script, compat_data, env = result
-                prefix_path = compat_data / "pfx"
+                prefix_path = pfx_folder(compat_data)
 
                 net8_key = dotnet_dep_key("8")
                 if is_dep_installed(prefix_path, net8_key):
@@ -363,7 +364,7 @@ class ScriptMergerView(WizardViewBase):
                 # Script Merger watches Documents\The Witcher 3 (the mod load
                 # order) and crashes if it's missing - a fresh tool prefix has
                 # no such folder, so link the game prefix's real one in.
-                link_game_documents(game, compat_data / "pfx",
+                link_game_documents(game, pfx_folder(compat_data),
                                     game.name, log_fn=_wlog)
 
                 game_path = game.get_game_path()

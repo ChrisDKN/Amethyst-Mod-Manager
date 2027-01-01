@@ -134,7 +134,9 @@ class _Installer:
             env["WINEDLLOVERRIDES"] = overrides
         self.started = True
         rc, output = run_prefix_installer(
-            proton_run_command(self.proton, "runinprefix", *map(str, args), env=env, host_cwd=self.prefix),
+            proton_run_command(self.proton, "runinprefix", *map(str, args), env=env,
+                               host_cwd=self.prefix,
+                               readable_files=(args[0],) if isinstance(args[0], Path) else ()),
             env, self.prefix, label=label, log_fn=self.log, timeout=timeout,
             proton_script=self.proton, compat_data=env.get("STEAM_COMPAT_DATA_PATH", self.prefix))
         if not allow_failure:
@@ -200,7 +202,8 @@ class _Installer:
         self.log("Backing up the game prefix before .NET Framework setup…")
         self.state("copying")
         result = subprocess.run(["cp", "-a", "--reflink=auto", "--", str(self.prefix), str(self.backup)],
-                                capture_output=True, text=True, timeout=1800)
+                                capture_output=True, text=True, encoding="utf-8",
+                                errors="replace", timeout=1800)
         if result.returncode:
             raise RuntimeError(f"Could not back up the prefix: {result.stderr}")
         if shutil.disk_usage(self.prefix).free < 2 * 1024 ** 3:

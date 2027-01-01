@@ -33,8 +33,8 @@ class RegulationMergeView(WizardViewBase):
     """Install native WitchyBND and merge all enabled regulation sources."""
 
     _log_sig = Signal(str)
-    _status_sig = Signal(str, str)
-    _dl_status_sig = Signal(str, str)
+    _status_sig = Signal(str, object)
+    _dl_status_sig = Signal(str, object)
     _dl_done_sig = Signal(bool)
     _merge_done_sig = Signal(bool)
 

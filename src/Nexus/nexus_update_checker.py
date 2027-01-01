@@ -27,7 +27,9 @@ from typing import Callable, Optional
 from Nexus.nexus_api import NexusAPI, NexusAPIError, NexusModUpdateInfo
 from Nexus.nexus_meta import (
     NexusModMeta, normalise_game_domain, read_meta, scan_installed_mods, write_meta)
-from Nexus.nexus_requirements import MissingRequirementInfo, check_requirements_from_gql
+from Nexus.nexus_file_requirements import lookup_file_level
+from Nexus.nexus_requirements import (
+    MissingRequirementInfo, check_requirements_from_gql, start_requirement_filter_fetch)
 from Utils.mods.metadata import meta_file_lock
 
 ProgressCallback = Callable[[str], None]
@@ -269,6 +271,7 @@ def check_for_updates(
 
     updates: list[UpdateInfo] = []
     missing: list[MissingRequirementInfo] = []
+    filter_cb = start_requirement_filter_fetch()
     try:
         for domain, names in by_domain.items():
             if len(by_domain) > 1:
@@ -279,7 +282,7 @@ def check_for_updates(
                 max_workers=max_workers,
                 installed_mods=installed,
                 endorsements_cb=get_endorsements, write_meta_cb=queue_meta,
-                errors=errors)
+                errors=errors, filter_cb=filter_cb)
             updates.extend(domain_updates)
             missing.extend(domain_missing)
     finally:
@@ -322,6 +325,7 @@ def _check_for_updates_one_domain(
     endorsements_cb: Optional[Callable[[], list[dict]]] = None,
     write_meta_cb: Optional[Callable[[Path, NexusModMeta], None]] = None,
     errors: Optional[list[UpdateCheckIssue]] = None,
+    filter_cb: Optional[Callable[[], tuple]] = None,
 ) -> tuple[list["UpdateInfo"], list["MissingRequirementInfo"]]:
     """
     Check all Nexus-sourced mods under *staging_root* for updates and missing
@@ -446,8 +450,24 @@ def _check_for_updates_one_domain(
     # -----------------------------------------------------------------------
     _log("Fetching update info via GraphQL...")
     gql_ids = [(game_domain, mod_id) for mod_id in dict.fromkeys(m.mod_id for m in installed)]
+    mods_needing_files = [
+        mod_id for mod_id, metas in by_mod_id.items()
+        if any(m.file_id > 0 for m in metas)
+    ]
+    # None of these lookups needs another's result, so they overlap; each is
+    # collected (and its errors handled) at the step that uses it.
+    pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="nexus-check")
     try:
-        gql_info: dict[int, NexusModUpdateInfo] = api.graphql_mod_update_info_batch(gql_ids)
+        info_future = pool.submit(api.graphql_mod_update_info_batch, gql_ids)
+        files_future = (pool.submit(api.graphql_mod_files_batch, game_domain, mods_needing_files)
+                        if mods_needing_files else None)
+        file_reqs_future = pool.submit(lookup_file_level, api, list(installed), game_domain)
+        endorsements_future = (pool.submit(endorsements_cb or api.get_endorsements)
+                               if save_results else None)
+    finally:
+        pool.shutdown(wait=False)
+    try:
+        gql_info: dict[int, NexusModUpdateInfo] = info_future.result()
     except Exception as exc:
         _log(f"  GraphQL update info failed ({exc}); using file comparisons.")
         gql_info = {}
@@ -481,15 +501,11 @@ def _check_for_updates_one_domain(
     # files in the same category as the installed file so non-MAIN
     # installs don't false-positive off a newer MAIN upload.
     # -------------------------------------------------------------------
-    mods_needing_files = [
-        mod_id for mod_id, metas in by_mod_id.items()
-        if any(m.file_id > 0 for m in metas)
-    ]
     gql_files = {}
-    if mods_needing_files:
+    if files_future is not None:
         _log(f"Fetching file lists for {len(mods_needing_files)} mod(s) via GraphQL...")
         try:
-            gql_files = api.graphql_mod_files_batch(game_domain, mods_needing_files)
+            gql_files = files_future.result()
         except Exception as exc:
             _log(f"  GraphQL modFilesBatch failed ({exc}); will use REST fallback.")
             gql_files = {}
@@ -517,9 +533,9 @@ def _check_for_updates_one_domain(
     # returns every endorsement the user has across all games in one request,
     # so the cost is exactly 1 rate-limit call regardless of mod count.
     # GraphQL's legacyMod type does not expose viewer endorsement status.
-    if save_results:
+    if endorsements_future is not None:
         try:
-            all_endorsements = (endorsements_cb or api.get_endorsements)()
+            all_endorsements = endorsements_future.result()
             endorsed_ids: set[int] = {
                 int(e.get("mod_id", 0))
                 for e in all_endorsements
@@ -716,6 +732,8 @@ def _check_for_updates_one_domain(
         enabled_only=enabled_only,
         api=api,
         write_meta_cb=save_meta,
+        filter_cb=filter_cb,
+        file_lookup_cb=file_reqs_future.result,
     )
 
     return updates, missing_reqs

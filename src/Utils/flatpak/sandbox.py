@@ -305,7 +305,8 @@ def _grant_paths(app_id: str, paths: "list[Path]", log_fn: LogFn) -> bool:
     cmd += [f"--filesystem={p}" for p in paths]
     try:
         res = subprocess.run(
-            _host_cmd(cmd), capture_output=True, text=True, timeout=30,
+            _host_cmd(cmd), capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=30,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         log_fn(f"  WARN: flatpak override failed to run: {exc}")
@@ -327,7 +328,8 @@ def _grant_session_bus_talk(app_id: str, bus_name: str,
     ]
     try:
         res = subprocess.run(
-            _host_cmd(cmd), capture_output=True, text=True, timeout=30,
+            _host_cmd(cmd), capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=30,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         log_fn(f"  WARN: flatpak override failed to run: {exc}")

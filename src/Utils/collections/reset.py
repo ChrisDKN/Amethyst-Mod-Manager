@@ -125,7 +125,9 @@ def _resolve_collection_priorities(collection_schema: dict) -> dict[int, int]:
     mod_rules = collection_schema.get("modRules", [])
 
     lo = collection_schema.get("loadOrder")
-    if not (isinstance(lo, list) and lo and any(e.get("fileId") for e in lo)):
+    # Kingdom Come collections list plain mod names, which have no file ID to rank.
+    lo = [e for e in lo if isinstance(e, dict)] if isinstance(lo, list) else []
+    if not any(e.get("fileId") for e in lo):
         return _topo_sort_collection(schema_mods, mod_rules)
 
     # Reverse: loadOrder[0] = first to load = lowest priority = bottom of modlist

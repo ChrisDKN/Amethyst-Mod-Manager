@@ -35,6 +35,8 @@ to profile_state.json only.
 from __future__ import annotations
 
 import json
+import os
+import stat
 import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -78,8 +80,35 @@ _LEGACY = {
 _LEGACY_IGNORED_TXT = "ignored_missing_requirements.txt"
 
 
+# Parsed profile_state.json by path, so reading several keys costs one parse.
+_STATE_CACHE_MAX = 16
+_state_cache: dict[str, tuple[tuple, dict]] = {}
+
+
 def _state_path(profile_dir: Path) -> Path:
     return profile_dir / _FILENAME
+
+
+def _signature(info: os.stat_result) -> tuple | None:
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    return (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size)
+
+
+def state_signature(profile_dir: Path) -> tuple | None:
+    """Identity of the saved state file, or None when there is none."""
+    try:
+        return _signature(os.stat(_state_path(profile_dir)))
+    except (OSError, ValueError):
+        return None
+
+
+def _copy_json(value):
+    if isinstance(value, dict):
+        return {key: _copy_json(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_copy_json(item) for item in value]
+    return value
 
 
 def _load_legacy_json_file(path: Path):
@@ -158,13 +187,31 @@ def _consolidate_legacy_profile_state(profile_dir: Path) -> None:
 
 def read_profile_state(profile_dir: Path, *, read_only: bool = False) -> dict:
     """Load profile_state.json; read_only skips legacy migration."""
+    return _copy_json(_shared_state(profile_dir, read_only=read_only))
+
+
+def _shared_state(profile_dir: Path, *, read_only: bool = False) -> dict:
+    """Cached profile state shared between readers - never mutate the result."""
     path = _state_path(profile_dir)
-    if not path.is_file() and not read_only and not _read_only.get():
+    signature = state_signature(profile_dir)
+    if signature is None and not read_only and not _read_only.get():
         _consolidate_legacy_profile_state(profile_dir)
-    if path.is_file():
+        signature = state_signature(profile_dir)
+    if signature is not None:
+        key = os.path.abspath(path)
+        cached = _state_cache.get(key)
+        if cached is not None and cached[0] == signature:
+            return cached[1]
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            with open(path, encoding="utf-8") as stream:
+                before = _signature(os.fstat(stream.fileno()))
+                data = json.loads(stream.read())
+                unchanged = before == _signature(os.fstat(stream.fileno()))
             if isinstance(data, dict):
+                if unchanged:
+                    while len(_state_cache) >= _STATE_CACHE_MAX:
+                        _state_cache.pop(next(iter(_state_cache), None), None)
+                    _state_cache[key] = (before, data)
                 return data
             from Utils.diagnostics.crash_reports import Failure, report_failure
             report_failure(Failure.PROFILE_READ, reason="invalid_data", stage="validate_profile_state")
@@ -184,6 +231,8 @@ def write_profile_state(profile_dir: Path, state: dict) -> None:
         from Utils.diagnostics.crash_reports import Failure, report_failure
         report_failure(Failure.PROFILE_WRITE, error=exc, stage="write_profile_state")
         raise
+    finally:
+        _state_cache.pop(os.path.abspath(_state_path(profile_dir)), None)
 
 
 def _read_key(profile_dir: Path, state: dict | None, key: str, *, read_only: bool = False):
@@ -195,9 +244,9 @@ def _read_key(profile_dir: Path, state: dict | None, key: str, *, read_only: boo
     """
     if state is not None and key in state:
         return state[key]
-    disk = read_profile_state(profile_dir, read_only=read_only)
+    disk = _shared_state(profile_dir, read_only=read_only)
     if key in disk:
-        return disk[key]
+        return _copy_json(disk[key])
     # Migration fallback: read old separate file
     legacy_name = _LEGACY.get(key)
     if legacy_name:
@@ -222,8 +271,8 @@ def read_collapsed_seps(profile_dir: Path, state: dict | None = None) -> set[str
 
 
 def read_filegraph_version(profile_dir: Path) -> dict:
-    raw = read_profile_state(profile_dir, read_only=True).get("filegraph_version")
-    return raw if isinstance(raw, dict) else {}
+    raw = _shared_state(profile_dir, read_only=True).get("filegraph_version")
+    return dict(raw) if isinstance(raw, dict) else {}
 
 
 def read_mod_groups(profile_dir: Path, state: dict | None = None) -> dict[str, dict]:
@@ -290,7 +339,7 @@ def groundcover_plugins_configured(profile_dir: Path,
                                    state: dict | None = None) -> bool:
     if state is not None and "groundcover_plugins" in state:
         return True
-    return "groundcover_plugins" in read_profile_state(profile_dir)
+    return "groundcover_plugins" in _shared_state(profile_dir)
 
 
 def read_groundcover_plugins(profile_dir: Path,
@@ -493,7 +542,7 @@ def read_ignored_missing_requirements(profile_dir: Path, state: dict | None = No
         if isinstance(raw, list):
             return {s for s in raw if isinstance(s, str)}
         return set()
-    disk = read_profile_state(profile_dir)
+    disk = _shared_state(profile_dir)
     if "ignored_missing_requirements" in disk:
         raw = disk["ignored_missing_requirements"]
         if isinstance(raw, list):

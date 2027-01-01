@@ -13,6 +13,7 @@ from Utils.bethesda.autoseasons import (
     EXE_NAME, GITHUB_API_URL, OUTPUT_NAME, find_autoseasons_exe,
 )
 from Utils.mods.modlist import read_modlist
+from Utils.wine.prefix import pfx_folder
 from wizards_qt._view_base import GREEN, RED, WizardViewBase
 
 
@@ -20,7 +21,7 @@ _INSTALL, _DEPLOY, _PROTON, _RUN = range(4)
 
 
 class AutoSeasonsView(WizardViewBase):
-    _install_status_sig = Signal(str, str)
+    _install_status_sig = Signal(str, object)
     _install_done_sig = Signal(bool)
     _process_done_sig = Signal()
 
@@ -205,7 +206,7 @@ class AutoSeasonsView(WizardViewBase):
                 if result is None:
                     raise RuntimeError(self.tr("Could not resolve the selected Proton prefix."))
                 proton_script, compat_data, env = result
-                prepare_autoseasons(game, exe, compat_data / "pfx", profile,
+                prepare_autoseasons(game, exe, pfx_folder(compat_data), profile,
                                     log_fn=log, ui_theme=ui_theme)
                 self._ran = True
                 env.pop("wx_msw_dark_mode", None)

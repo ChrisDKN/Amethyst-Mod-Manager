@@ -1363,20 +1363,22 @@ def apply_theme(app, palette: dict | None = None) -> dict:
         _active_palette_cache = old
         return old
 
-    if style_changed:
-        base = _resolve_base_style(p)
-        app.setStyle(_make_proxy_style(base))
-        _applied_base_style_name = style_name
+    from gui_qt.runtime.app_events import app_events_paused
+    with app_events_paused():
+        if style_changed:
+            base = _resolve_base_style(p)
+            app.setStyle(_make_proxy_style(base))
+            _applied_base_style_name = style_name
 
-    if style_changed or old is None or not _QPALETTE_ROLES.isdisjoint(changed_roles):
-        _apply_qpalette(app, p)
-    application_restyled = _refresh_application_stylesheet(
-        app, old, p, changed_roles)
-    locally_restyled = _refresh_widget_styles(app, old, p, changed_roles)
-    if (not application_restyled
-            and not frozenset(_QSS_PALETTE_EXPRESSIONS).isdisjoint(
-                changed_roles)):
-        _repolish_palette_qss(app, locally_restyled)
+        if style_changed or old is None or not _QPALETTE_ROLES.isdisjoint(changed_roles):
+            _apply_qpalette(app, p)
+        application_restyled = _refresh_application_stylesheet(
+            app, old, p, changed_roles)
+        locally_restyled = _refresh_widget_styles(app, old, p, changed_roles)
+        if (not application_restyled
+                and not frozenset(_QSS_PALETTE_EXPRESSIONS).isdisjoint(
+                    changed_roles)):
+            _repolish_palette_qss(app, locally_restyled)
     _notify_theme_bindings(old, p, changed_roles)
     # Themes may ask for a CRT scanline sheet; themes that don't create no
     # widget, so this is a no-op for all but Pip-Boy.

@@ -1762,6 +1762,13 @@ libraries. Update callbacks must re-read their storage, reject stale revisions,
 and write atomically. Updates finish before cancellation/closing; the worker
 allows up to one hour for prefix relocation.
 
+Export the optional `cache_paths(context)` to let the desktop manager reuse
+`list_entries` results within a session. Return the absolute path of every
+external file that affects the listing. A path being created, changed or removed
+triggers a new listing, as does a change to the plugin's manifest, entrypoint,
+settings or data, or to the loaded game handlers. Omit it when the result depends
+on anything else; providers without it are always listed afresh.
+
 An entry has these fields:
 
 | Field | Value |

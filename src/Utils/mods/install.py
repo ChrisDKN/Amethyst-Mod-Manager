@@ -24,13 +24,16 @@ import shutil
 import tarfile
 import tempfile
 import threading
+import time
 import zipfile
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Callable, Optional
 
 from Utils.archives.budget import ArchiveProbe, probe_archive
-from Utils.archives.identify import ArchiveType, TAR_TYPES, identify_archive, is_truncated_7z, may_be_zip
+from Utils.archives.identify import (
+    ArchiveType, TAR_TYPES, bare_mod_files, identify_archive, is_bare_mod, is_truncated_7z,
+    may_be_zip)
 from Utils.diagnostics.crash_reports import (
     Failure, built_in_component, mark_reporting_stage, report_failure, reporting_workflow,
 )
@@ -135,6 +138,35 @@ def _require_path_within(root: Path, candidate: Path, *, label: str) -> Path:
         raise UnsafeInstallPath(
             f"{label} escapes its managed root: {candidate}") from exc
     return candidate
+
+
+class _ContainedPaths:
+    """:func:`_require_path_within` for many paths under one root, resolving each folder once."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self._real = os.path.realpath(root)
+        self._parents: dict[str, bool] = {}
+
+    def _parent_within(self, parent: str) -> bool:
+        known = self._parents.get(parent)
+        if known is None:
+            real = os.path.realpath(parent)
+            known = self._parents[parent] = (
+                real == self._real or real.startswith(self._real.rstrip("/") + "/"))
+        return known
+
+    def require(self, candidate: Path, *, label: str) -> Path:
+        # Only a plain name inside a contained folder is accepted here; links
+        # and anything unusual still get the full per-path resolve.
+        parent, name = os.path.split(candidate)
+        try:
+            if (name not in ("", ".", "..") and self._parent_within(parent)
+                    and not os.path.islink(candidate)):
+                return candidate
+        except (OSError, ValueError):
+            pass
+        return _require_path_within(self.root, candidate, label=label)
 
 
 # ---- case-insensitive copy core (moved from gui/install_mod.py, shared) ------
@@ -363,48 +395,39 @@ def _copy_file_list(file_list, src_root: str, dest_root: Path, log_fn,
     vortex_pairs = []
     file_list = [item for item in file_list
                  if str(item[1]).replace("\\", "/").rsplit("/", 1)[-1].lower() != SOURCE_MAP]
-    checked: list[tuple[str, str, bool]] = []
-    source_check_cache: dict = {}
+    source_paths = _ContainedPaths(src_root_path)
+    dest_paths = _ContainedPaths(dest_root)
+    checked: list[tuple[Path, str, bool]] = []
+    source_cache: dict = {}
     for src_rel, dst_rel, is_folder in file_list:
         safe_src = _normalise_relative_install_path(
             src_rel, label="install source")
         safe_dst = _normalise_relative_install_path(
             dst_rel, label="install destination")
-        source_probe = _resolve_src_case(
-            src_root_path, safe_src, source_check_cache)
-        _require_path_within(
-            src_root_path, source_probe, label="install source")
+        # Always resolve the SOURCE case-insensitively. FOMOD XML paths are
+        # Windows-cased, but the extracted archive may be lower/other-cased
+        # on disk (e.g. CACO ships "Complete Alchemy & Cooking Overhaul.esp"
+        # in the XML but "complete alchemy...esp" on disk). A raw case-
+        # sensitive join here fails src.is_file() and silently drops the
+        # file - even when src_rel == dst_rel (the parser's rule for a
+        # <file destination="">), which is the common case for main files.
+        src = _resolve_src_case(src_root_path, safe_src, source_cache)
+        source_paths.require(src, label="install source")
         destination_probe = dest_root.joinpath(
             *safe_dst.rstrip("/").split("/")) if safe_dst else dest_root
-        _require_path_within(
-            dest_root, destination_probe, label="install destination")
-        checked.append((safe_src, safe_dst, is_folder))
-    file_list = checked
+        dest_paths.require(destination_probe, label="install destination")
+        checked.append((src, safe_dst, is_folder))
 
     folder_copied = 0
     file_entries: list = []
-    _src_cache: dict = {}
     _dst_cache: dict = {}
-    for src_rel, dst_rel, is_folder in file_list:
-        if src_rel:
-            # Always resolve the SOURCE case-insensitively. FOMOD XML paths are
-            # Windows-cased, but the extracted archive may be lower/other-cased
-            # on disk (e.g. CACO ships "Complete Alchemy & Cooking Overhaul.esp"
-            # in the XML but "complete alchemy...esp" on disk). A raw case-
-            # sensitive join here fails src.is_file() and silently drops the
-            # file - even when src_rel == dst_rel (the parser's rule for a
-            # <file destination="">), which is the common case for main files.
-            src = _resolve_src_case(src_root_path, src_rel, _src_cache)
-        else:
-            src = src_root_path
-        _require_path_within(src_root_path, src, label="install source")
+    for src, dst_rel, is_folder in checked:
         dst = (_resolve_dst_case(dest_root, dst_rel, _dst_cache)
                if dst_rel else dest_root / dst_rel)
         if is_folder:
             if not dst_rel:
                 dst = dest_root
-            _require_path_within(
-                dest_root, dst, label="install destination")
+            dest_paths.require(dst, label="install destination")
             if src.is_dir():
                 folder_copied += _copytree_case_insensitive(src, dst)
                 if track_vortex:
@@ -418,8 +441,7 @@ def _copy_file_list(file_list, src_root: str, dest_root: Path, log_fn,
                 dst = dest_root / src.name
             elif dst_rel.endswith("/") or dst_rel.endswith("\\"):
                 dst = _resolve_dst_case(dest_root, dst_rel.rstrip("/\\"), _dst_cache) / src.name
-            _require_path_within(
-                dest_root, dst, label="install destination")
+            dest_paths.require(dst, label="install destination")
             if src.is_file():
                 file_entries.append((src, dst))
 
@@ -1233,6 +1255,23 @@ def _extract_archive(archive_path: str, dest_dir: str, log_fn: LogFn,
 
     if _cancelled():
         return False
+
+    if is_bare_mod(archive_path):
+        # Nothing to unpack: the mod is the file, and whatever belongs to it.
+        try:
+            files = bare_mod_files(archive_path)
+            for source in files:
+                shutil.copy2(source, destination / source.name)
+        except OSError as exc:
+            _note(exc)
+            log_fn(f"Could not copy {Path(archive_path).name}: {exc}")
+            return False
+        if _cancelled():
+            return False
+        log_fn(f"Mod file installed as it is ({len(files)} file(s)).")
+        if finalize is not None:
+            finalize(dest_dir)
+        return True
 
     small_zip = False
     try:
@@ -2702,7 +2741,12 @@ def _finish_install(prepared, fomod_selections, *, log_fn,
                                    old.previous_version)
     _pp(0, 0, "Indexing")
     catalogued = False
+    commit_started = time.monotonic()
+    log_fn(f"Indexing '{p.mod_name}' - waiting for the install commit lock.")
     with _commit_lock:
+        waited = time.monotonic() - commit_started
+        if waited >= 1:
+            log_fn(f"'{p.mod_name}' acquired the install commit lock after {waited:.1f}s.")
         if not getattr(p, "_skip_index_update", False):
             catalogued = _update_indexes(p.game, p.profile_dir, p.mod_name, dest_root, log_fn)
         _add_to_modlist(p.profile_dir, p.mod_name, log_fn,
@@ -3256,9 +3300,15 @@ def install_collection_archive(
         return None
     _wrap_flat_if_needed(game, dest_root, log_fn)
     catalogued = False
+    commit_started = time.monotonic()
+    if not skip_index_update:
+        _pp(0, 0, "Indexing")
+        log_fn(f"Indexing '{prepared.mod_name}' - waiting for the install commit lock.")
     with _commit_lock:
         if not skip_index_update:
-            _pp(0, 0, "Indexing")
+            waited = time.monotonic() - commit_started
+            if waited >= 1:
+                log_fn(f"'{prepared.mod_name}' acquired the install commit lock after {waited:.1f}s.")
             catalogued = _update_indexes(
                 game, profile_dir, prepared.mod_name, dest_root, log_fn)
         _add_to_modlist(profile_dir, prepared.mod_name, log_fn, preserve_position=True)
@@ -3744,14 +3794,17 @@ def _clear_meta_key(meta_path: Path, ini_key: str) -> None:
     (write_meta deliberately never writes empty values for that key)."""
     try:
         import configparser
-        if not meta_path.is_file():
-            return
-        cp = configparser.ConfigParser()
-        cp.read(str(meta_path), encoding="utf-8")
-        if cp.has_option("General", ini_key):
-            cp.remove_option("General", ini_key)
-            with open(meta_path, "w", encoding="utf-8") as f:
-                cp.write(f)
+        from Utils.atomic_write import atomic_writer
+        from Utils.mods.metadata import meta_file_lock
+        with meta_file_lock(meta_path):
+            if not meta_path.is_file():
+                return
+            cp = configparser.ConfigParser()
+            cp.read(str(meta_path), encoding="utf-8")
+            if cp.has_option("General", ini_key):
+                cp.remove_option("General", ini_key)
+                with atomic_writer(meta_path) as f:
+                    cp.write(f)
     except Exception:
         pass
 
@@ -3961,13 +4014,16 @@ def check_nexus_flags_after_install(game, mod_names, log_fn: LogFn,
 @time_phase("indexing")
 def _update_indexes(game, profile_dir: Path, mod_name: str, dest_root: Path,
                     log_fn: LogFn) -> bool:
+    started = time.monotonic()
+    log_fn(f"Filegraph: indexing '{mod_name}'.")
     try:
         from Utils.filegraph.service import FileGraphService
         library = FileGraphService.open_library(game, profile_dir, log_fn=log_fn)
         library.update_mod_from_disk(profile_dir, mod_name)
+        log_fn(f"Filegraph: catalogued '{mod_name}' in {time.monotonic() - started:.1f}s.")
         return True
     except Exception as exc:
-        log_fn(f"catalog update skipped ({exc}) - explicit Refresh will repair it.")
+        log_fn(f"Catalog update for '{mod_name}' skipped after {time.monotonic() - started:.1f}s ({exc}) - explicit Refresh will repair it.")
         return False
 
 

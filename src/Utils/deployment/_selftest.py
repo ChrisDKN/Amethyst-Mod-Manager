@@ -7,6 +7,7 @@ Run from the source tree with::
 
 from __future__ import annotations
 
+import ctypes
 import errno
 import os
 import tempfile
@@ -17,6 +18,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from Utils.atomic_write import rename_new
 from Utils.deployment import (
     CustomRule,
     LinkMode,
@@ -30,6 +32,7 @@ from Utils.deployment import (
     restore_custom_rules,
     restore_root_folder,
 )
+from Utils.deployment import shared
 from Utils.deployment.game_root import (
     deploy_filemap_to_root,
     restore_filemap_from_root,
@@ -253,6 +256,40 @@ class DeploymentTransferFailureTests(unittest.TestCase):
         self.assertEqual(finish_results, [True])
         self.assertEqual(session.commits, ["test-transaction"])
         self.assertTrue(any("Deploy finished OK" in line for line in logs))
+
+    def test_missing_previous_prefix_blocks_without_failure_report(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            game = _PipelineGame(root, DeploymentPlan(1, 1, ()))
+            prefix = root / "compatdata" / "pfx"
+            context = {
+                "staging_root": {"path": str(game.profiles)},
+                "game_root": {"path": str(game.game)},
+                "prefix_root": {"path": str(prefix)},
+                "profile_dir": str(game.profile),
+                "filemap_path": str(game.filemap),
+            }
+            game.restore = lambda **_kwargs: self.fail("restore must not run")
+            game.get_deploy_active = lambda: True
+            game.get_prefix_path = lambda: prefix
+            game.get_deployment_context = lambda: context
+            logs, errors, blocked = [], [], []
+            with patch("Utils.deployment.pipeline.report_failure") as report:
+                result = run_deploy_pipeline(
+                    game, "default", log_fn=logs.append, do_backup=False,
+                    error_fn=errors.append, validation_error_fn=blocked.append)
+                self.assertFalse(result)
+                self.assertEqual(errors, [])
+                self.assertEqual(len(blocked), 1, logs)
+                self.assertIn(str(prefix), blocked[0])
+                report.assert_not_called()
+
+                prefix.mkdir(parents=True)
+                blocked.clear()
+                run_deploy_pipeline(
+                    game, "default", log_fn=logs.append, do_backup=False,
+                    validation_error_fn=blocked.append)
+                self.assertEqual(blocked, [])
 
     def test_standard_transfer_errors_fail_without_success_commit(self) -> None:
         for error_number in (errno.EACCES, errno.EIO, errno.EROFS):
@@ -608,6 +645,119 @@ class DeploymentTransferFailureTests(unittest.TestCase):
             self.assertFalse(plan.ran_incremental)
 
 
+class MissingModsFolderTests(unittest.TestCase):
+    def setUp(self):
+        from Utils.filegraph.service import LibrarySession
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        for folder in ("mods/Test Mod", "overwrite", "Root_Folder"):
+            (self.root / folder).mkdir(parents=True)
+        (self.root / "mods/Test Mod/file.txt").write_text("content")
+        self.used = self._profile("used", "+Test Mod\n")
+        self.empty = self._profile("empty", "")
+        self.library = LibrarySession(
+            _PipelineGame(self.root, DeploymentPlan(1, 1, ())), self.root)
+        self.library.ensure_ready(self.used)
+        (self.used / "profile_state.json").unlink()
+        self.catalog = self.library.manifest_fingerprints()
+        (self.root / "mods").rename(self.root / "unplugged")
+
+    def _profile(self, name: str, modlist: str) -> Path:
+        profile = self.root / "profiles" / name
+        profile.mkdir(parents=True)
+        (profile / "modlist.txt").write_text(modlist)
+        return profile
+
+    def test_profile_with_mods_reports_the_folder(self):
+        from Utils.filegraph.models import FileGraphModsMissing
+        for refresh in (self.library.ensure_ready, self.library.refresh):
+            with self.assertRaises(FileGraphModsMissing) as caught:
+                refresh(self.used)
+            self.assertEqual(caught.exception.path, self.root / "mods")
+        self.assertEqual(self.library.manifest_fingerprints(), self.catalog)
+        (self.root / "unplugged").rename(self.root / "mods")
+        self.library.ensure_ready(self.used)
+        self.assertEqual(self.library.manifest_fingerprints(), self.catalog)
+
+    def test_profile_without_mods_loads_and_keeps_the_catalog(self):
+        from Utils.profiles.state import read_filegraph_version
+        self.assertTrue(self.library.ensure_ready(self.empty).ready)
+        self.assertEqual(self.library.manifest_fingerprints(), self.catalog)
+        self.assertFalse((self.root / "mods").exists())
+        self.assertEqual(read_filegraph_version(self.empty), {})
+
+
+class RestoreWhileToolIsSavingTests(unittest.TestCase):
+    """Files another program removes or renames while Restore is running."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.data = self.root / "Data"
+        self.overwrite = self.root / "profile" / "overwrite"
+        self.overwrite.mkdir(parents=True)
+        self.data.mkdir()
+        (self.data / "vanilla.esm").write_text("vanilla")
+        move_to_core(self.data)
+        self.data.mkdir(exist_ok=True)
+
+    def restore(self, before_move):
+        real = shared._move_unless_vanished
+
+        def move(src, dst):
+            before_move(Path(src))
+            return real(src, dst)
+
+        with patch("Utils.deployment.standard._move_unless_vanished", move):
+            return restore_data_core(self.data, overwrite_dir=self.overwrite)
+
+    def test_removed_temp_file_is_skipped(self) -> None:
+        (self.data / ".a.recovery").write_text("temp")
+        (self.data / "runtime.log").write_text("log")
+
+        def remove(src):
+            if src.name == ".a.recovery":
+                src.unlink()
+
+        self.restore(remove)
+        self.assertEqual((self.data / "vanilla.esm").read_text(), "vanilla")
+        self.assertTrue((self.overwrite / "runtime.log").exists())
+        self.assertFalse((self.overwrite / ".a.recovery").exists())
+
+    def test_file_renamed_into_place_is_kept(self) -> None:
+        targets = {"new.tmp": "new.esp", "edit.tmp": "vanilla.esm"}
+        for name in targets:
+            (self.data / name).write_text(f"saved {name}")
+
+        def rename(src):
+            if src.name in targets:
+                src.rename(src.with_name(targets[src.name]))
+
+        self.restore(rename)
+        self.assertEqual((self.overwrite / "new.esp").read_text(), "saved new.tmp")
+        self.assertEqual((self.data / "vanilla.esm").read_text(), "saved edit.tmp")
+
+    def test_constant_changes_stop_before_deleting(self) -> None:
+        (self.data / "0.tmp").write_text("busy")
+
+        def rename(src):
+            src.rename(src.with_name(f"{int(src.stem) + 1}.tmp"))
+
+        with self.assertRaisesRegex(RuntimeError, "still changing files"):
+            self.restore(rename)
+        self.assertEqual(len(list(self.data.glob("*.tmp"))), 1)
+
+    def test_other_missing_paths_still_fail(self) -> None:
+        src = self.data / "kept.txt"
+        src.write_text("kept")
+        with patch("Utils.deployment.shared._move_crash_safe",
+                   side_effect=FileNotFoundError(errno.ENOENT, "destination")):
+            with self.assertRaises(FileNotFoundError):
+                shared._move_unless_vanished(str(src), str(self.overwrite / "x"))
+
+
 class RootDeploymentPresenceTests(unittest.TestCase):
     """Root restore must run when only the journal beside Root_Folder exists."""
 
@@ -646,6 +796,68 @@ class RootDeploymentPresenceTests(unittest.TestCase):
             self.assertEqual(restore_root_folder(root_folder, game_root), 1)
             self.assertFalse((game_root / "d3d11.dll").exists())
             self.assertFalse((profile / "root_folder_deployed.txt").exists())
+
+
+class NoReplaceRenameFallbackTests(unittest.TestCase):
+    """eCryptfs and some FUSE mounts reject RENAME_NOREPLACE with EINVAL."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+        def renameat2(*_args):
+            ctypes.set_errno(errno.EINVAL)
+            return -1
+
+        libc = patch("ctypes.CDLL", return_value=types.SimpleNamespace(renameat2=renameat2))
+        libc.start()
+        self.addCleanup(libc.stop)
+
+    def test_moves_files_links_and_folders(self) -> None:
+        (self.root / "file").write_text("data")
+        (self.root / "link").symlink_to("missing")
+        (self.root / "folder").mkdir()
+        (self.root / "folder" / "inner").write_text("inner")
+        for name in ("file", "link", "folder"):
+            rename_new(self.root / name, self.root / f"new-{name}")
+            self.assertFalse(os.path.lexists(self.root / name))
+        self.assertEqual((self.root / "new-file").read_text(), "data")
+        self.assertEqual(os.readlink(self.root / "new-link"), "missing")
+        self.assertEqual((self.root / "new-folder" / "inner").read_text(), "inner")
+
+    def test_never_replaces_an_existing_path(self) -> None:
+        for hardlinks in (True, False):
+            (self.root / "source").write_text("source")
+            (self.root / "target").write_text("target")
+            (self.root / "source-dir").mkdir(exist_ok=True)
+            (self.root / "target-dir").mkdir(exist_ok=True)
+            link = patch("os.link", side_effect=PermissionError(errno.EPERM, "no hard links"))
+            with (_NullContext() if hardlinks else link):
+                for name in ("", "-dir"):
+                    with self.assertRaises(FileExistsError):
+                        rename_new(self.root / f"source{name}", self.root / f"target{name}")
+            self.assertEqual((self.root / "source").read_text(), "source")
+            self.assertEqual((self.root / "target").read_text(), "target")
+
+    def test_moves_files_without_hard_links(self) -> None:
+        (self.root / "file").write_text("data")
+        with patch("os.link", side_effect=PermissionError(errno.EPERM, "no hard links")):
+            rename_new(self.root / "file", self.root / "moved")
+        self.assertEqual((self.root / "moved").read_text(), "data")
+        self.assertFalse((self.root / "file").exists())
+
+    def test_root_folder_restore_puts_the_original_back(self) -> None:
+        root_folder = self.root / "profile" / "Root_Folder"
+        game_root = self.root / "game"
+        root_folder.mkdir(parents=True)
+        game_root.mkdir()
+        (root_folder / "skse64.dll").write_text("mod")
+        (game_root / "skse64.dll").write_text("vanilla")
+        deploy_root_folder(root_folder, game_root, mode=LinkMode.HARDLINK)
+        self.assertEqual((game_root / "skse64.dll").read_text(), "mod")
+        restore_root_folder(root_folder, game_root)
+        self.assertEqual((game_root / "skse64.dll").read_text(), "vanilla")
 
 
 class _NullContext:

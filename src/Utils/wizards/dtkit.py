@@ -108,6 +108,8 @@ def run_dtkit_patch_proton(
             cwd=str(game_path),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
     except Exception as exc:
         _log(f"dtkit-patch: failed to run: {exc}")

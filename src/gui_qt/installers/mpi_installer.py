@@ -18,11 +18,13 @@ class MPIInstallerWidget(QWidget):
     _event = Signal(object, str, object)
     _picked = Signal(object)
 
-    def __init__(self, game, get_api=None, log_fn=None, parent=None, *, can_start=None):
+    def __init__(self, game, get_api=None, log_fn=None, parent=None, *, can_start=None,
+                 validate=None):
         super().__init__(parent)
         self._game = game
         self._get_api = get_api
         self._can_start = can_start
+        self._validate = validate
         self._log = log_fn or (lambda message: None)
         self._cancel = threading.Event()
         self._running = False
@@ -135,7 +137,8 @@ class MPIInstallerWidget(QWidget):
                     if manual and archive is None:
                         raise ManualInstallerDownloadRequired()
                     exe = download_installer(self._game, status, self._log,
-                                             api=api, archive_path=archive, cancel=cancel)
+                                             api=api, archive_path=archive, cancel=cancel,
+                                             validate=self._validate)
                 except ManualInstallerDownloadRequired as exc:
                     emit("waiting", str(exc))
                     if not manual:
@@ -152,7 +155,8 @@ class MPIInstallerWidget(QWidget):
                             return
                         emit("extracting", path)
                         exe = download_installer(self._game, status, self._log,
-                                                 archive_path=path, cancel=cancel)
+                                                 archive_path=path, cancel=cancel,
+                                                 validate=self._validate)
                         break
                     else:
                         return

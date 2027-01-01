@@ -256,9 +256,12 @@ class SetupOptions(QWidget):
         row.addWidget(browse)
         form.addRow(self.tr("Original Fallout 3 game"), row)
         self._tool, section = self._section(self.tr("Setup tools"))
+        from functools import partial
         from gui_qt.installers.mpi_installer import MPIInstallerWidget
+        from Utils.bethesda.ttw import resolve_mpi_launch
         self._mpi_installer = MPIInstallerWidget(
-            game, self._get_api, self._log, self._tool, can_start=self._can_install_tool)
+            game, self._get_api, self._log, self._tool, can_start=self._can_install_tool,
+            validate=partial(resolve_mpi_launch, host=True))
         self._mpi_installer.setEnabled(game is not None)
         self._mpi_installer.install_button.setText(self.tr("Install / update native MPI tool"))
         self._mpi_installer.running_changed.connect(self.tool_running_changed)

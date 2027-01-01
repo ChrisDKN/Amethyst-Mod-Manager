@@ -21,6 +21,7 @@ import xml.etree.ElementTree as ET
 from typing import Callable, NamedTuple
 
 from Utils.wine.paths import to_wine_path as _to_wine_path
+from Utils.wine.prefix import pfx_folder
 
 
 # ---------------------------------------------------------------------------
@@ -465,7 +466,7 @@ def _bootstrap_pandora_settings(
 
     pandora_game_key = _PANDORA_GAME_KEYS.get(game_id or "", "SkyrimSE")
 
-    pfx = prefix_path / "pfx" if prefix_path.name != "pfx" else prefix_path
+    pfx = prefix_path if prefix_path.name == "pfx" else pfx_folder(prefix_path)
     settings_file = (
         pfx / "drive_c" / "users" / "steamuser" / "AppData" / "Local"
         / "Pandora Behaviour Engine" / "Settings.json"

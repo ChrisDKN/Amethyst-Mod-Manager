@@ -61,16 +61,16 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Download AppImage
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: AmethystModManager-AppImage-*
           merge-multiple: true
           path: artifacts/
       - name: Download Flatpak
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: AmethystModManager-flatpak
           path: artifacts/
@@ -156,7 +156,7 @@ jobs:
             done
 
       - name: Publish release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: artifacts/*
           prerelease: ${{ contains(github.ref_name, '-') }}
@@ -237,7 +237,7 @@ jobs:
           fi
 
       - name: Checkout Pages branch (live repo)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ steps.mode.outputs.git_branch }}
           path: site
@@ -262,7 +262,7 @@ jobs:
                    site/repo/extensions site/repo/tmp/cache
 
       - name: Download this build's repo
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: AmethystModManager-flatpak-repo
           path: newrepo

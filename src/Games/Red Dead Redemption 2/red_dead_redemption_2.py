@@ -26,6 +26,7 @@ from Utils.deployment import (
     expand_separator_link_modes, expand_separator_raw_deploy,
     cleanup_custom_deploy_dirs,
     move_to_core,
+    remove_deployed_files,
     restore_custom_rules,
     restore_data_core,
 )
@@ -292,6 +293,14 @@ class RedDeadRedemption2(ProfileVFSGameMixin, BaseGame):
                         self.get_profile_root() / "profiles" / profile,
                         log_fn, physical=False)
 
+    def pre_clean_game_folder(self, log_fn=None) -> None:
+        # The generated order must go before the vanilla backup is put back.
+        from Utils.games.rdr2_load_order import remove_generated_order
+        profile_dir = (self._active_profile_dir
+                       or self.get_profile_root() / "profiles" / "default")
+        remove_generated_order(self.get_mod_data_path(), profile_dir,
+                               log_fn or (lambda _: None))
+
     def post_clean_game_folder(self, log_fn=None) -> None:
         from Utils.games.rdr2_load_order import STATE_FILE
         profile_dir = (self._active_profile_dir
@@ -434,7 +443,12 @@ class RedDeadRedemption2(ProfileVFSGameMixin, BaseGame):
             _log("Restore: a physical deployment also remains; restoring it now ...")
 
         _log(f"Restore: clearing {data_dir.name}/ and moving {core}/ back if present ...")
-        remove_generated_order(data_dir, _profile_dir, _log)
+        if remove_generated_order(data_dir, _profile_dir, _log):
+            remove_deployed_files(
+                data_dir, _log, core_dirs=(),
+                source_roots=(self.get_effective_mod_staging_path(),
+                              self.get_effective_overwrite_path(),
+                              self.get_effective_root_folder_path()))
         restored = restore_data_core(
             data_dir, core_dir=core_dir,
             overwrite_dir=self.get_effective_overwrite_path(), log_fn=_log,

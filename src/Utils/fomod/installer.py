@@ -741,7 +741,7 @@ def collect_selected_dep_plugins(config: ModuleConfig,
 
 # --------------------------------------------------------------------------
 # Decode side of the FLAG_* clause format - shared with the modlist rerun-flag
-# evaluation (gui_qt/app._build_rerun_fomod_mods) so the encoder above and its
+# evaluation (Utils/fomod/rerun.py) so the encoder above and its
 # evaluation can never drift. Members keep their recorded casing for display;
 # all comparisons are done lowercased against an enabled-plugin (lower) set.
 

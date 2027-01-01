@@ -17,14 +17,85 @@ instance override via ``card_w=``/``card_h=``), MIN_W/MIN_H (floor when the
 host is small), ESC_RESULT (what Esc / a backdrop click reports) and
 CLICK_OUTSIDE_CANCELS. Overlays whose geometry or finish semantics genuinely
 differ override ``_reposition()`` / ``_finish()``.
+
+Cards are draggable by their header strip via ``CardMover``, which also owns
+placement: a ``_reposition()`` override sizes the card, then calls
+``self._mover.place()`` instead of centring it by hand.
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QEvent
-from PySide6.QtWidgets import QWidget, QFrame, QVBoxLayout
+from PySide6.QtCore import Qt, QEvent, QObject, QPoint
+from PySide6.QtWidgets import QApplication, QWidget, QFrame, QVBoxLayout
 
 from gui_qt.appearance.theme import active_palette, _c
+
+
+class CardMover(QObject):
+    """Places a modal card in its parent and lets its header strip drag it."""
+
+    HEADER_H = 56       # draggable strip; its buttons/fields keep their clicks
+
+    def __init__(self, card: QWidget):
+        super().__init__(card)
+        self._card = card
+        self._pos: QPoint | None = None     # user-chosen spot; None = centred
+        self._grab: QPoint | None = None    # cursor offset within the card
+        card.installEventFilter(self)
+
+    def place(self):
+        """Put the card at the dragged spot (else centred), inside the parent."""
+        area, card = self._card.parentWidget(), self._card
+        room_x = area.width() - card.width()
+        room_y = area.height() - card.height()
+        x, y = room_x // 2, room_y // 2
+        if self._pos is not None:
+            # An axis with no spare room stays centred.
+            if room_x > 0:
+                x = max(0, min(self._pos.x(), room_x))
+            if room_y > 0:
+                y = max(0, min(self._pos.y(), room_y))
+        card.move(x, y)
+
+    def eventFilter(self, obj, event):
+        # Only presses the header's own children ignored propagate to the card.
+        kind = event.type()
+        # A press soon after a click arrives as a double-click.
+        if kind in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):
+            pos = event.position().toPoint()
+            if event.button() == Qt.LeftButton and pos.y() < self.HEADER_H:
+                self._grab = pos
+                event.accept()
+                return True
+        elif self._grab is not None:
+            if kind == QEvent.MouseMove:
+                self._drag_to(event.globalPosition().toPoint())
+                event.accept()
+                return True
+            if kind == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
+                self._end_drag()
+                event.accept()
+                return True
+            if kind == QEvent.Hide:
+                self._end_drag()
+        return False
+
+    def _drag_to(self, global_pos: QPoint):
+        target = self._card.parentWidget().mapFromGlobal(global_pos) - self._grab
+        if self._pos is None:
+            # Ignore the jitter of a plain click so the card stays centred.
+            moved = (target - self._card.pos()).manhattanLength()
+            if moved < QApplication.startDragDistance():
+                return
+        self._card.setCursor(Qt.ClosedHandCursor)
+        self._pos = target
+        self.place()
+
+    def _end_drag(self):
+        self._grab = None
+        self._card.unsetCursor()
+        if self._pos is not None:
+            self._pos = self._card.pos()    # drop any overshoot past the edge
 
 
 class OverlayBase(QWidget):
@@ -65,6 +136,7 @@ class OverlayBase(QWidget):
         v.setContentsMargins(*margins)
         v.setSpacing(spacing)
         self._card = card
+        self._mover = CardMover(card)
         return card, v
 
     def _present(self):
@@ -82,8 +154,7 @@ class OverlayBase(QWidget):
         w = min(self._card_w, self._host.width() - 40)
         h = min(self._card_h, self._host.height() - 40)
         self._card.setFixedSize(max(self.MIN_W, w), max(self.MIN_H, h))
-        self._card.move((self.width() - self._card.width()) // 2,
-                        (self.height() - self._card.height()) // 2)
+        self._mover.place()
 
     def _finish(self, result=None):
         if self._done:

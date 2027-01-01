@@ -8,6 +8,7 @@ from __future__ import annotations
 import tempfile
 from contextlib import ExitStack
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from Utils.mods.install import finish_install, install_collection_archive
@@ -28,6 +29,8 @@ class _Prepared:
         self.src_root = self.extract_dir
         self.fomod_config = None
         self.fomod_config_path = None
+        self.fomod_parse_failed = False
+        self.scripted_fomod = False
         self.prebuilt_meta = None
         self.version_change = None
         self.on_need_prefix = None
@@ -271,6 +274,126 @@ def test_collection_install_aborts_when_hook_fails() -> None:
         assert commits == []
 
 
+def _rerun_fixture(root: Path) -> Path:
+    meta = root / "Mod" / "meta.ini"
+    meta.parent.mkdir()
+    meta.write_text("[General]\nmodid=1\nfomodPendingDeps=Had.esp;Later.esp\n"
+                    "fomodActiveDeps=Base.esp\n", encoding="utf-8")
+    return meta
+
+
+def test_rerun_flags_follow_the_load_order() -> None:
+    from Nexus import nexus_meta
+    from Utils.fomod.rerun import find_rerun_mods
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        meta = _rerun_fixture(root)
+        first = {"had.esp", "base.esp"}
+        with patch.object(nexus_meta, "set_meta_keys", wraps=nexus_meta.set_meta_keys) as save:
+            assert find_rerun_mods(root, ["Mod", "Gone"], first, first) == {}
+            assert save.call_count == 1
+            assert find_rerun_mods(root, ["Mod"], first, first) == {}
+            assert save.call_count == 1
+        assert nexus_meta.read_meta(meta).fomod_pending_deps == "Later.esp"
+        later = first | {"later.esp"}
+        assert find_rerun_mods(root, ["Mod"], later, later) == {"Mod": ("pending", ["Later.esp"])}
+        assert find_rerun_mods(root, ["Mod"], set(), set()) == {"Mod": ("active", ["Base.esp"])}
+
+
+def test_rerun_check_does_not_overwrite_a_reinstall() -> None:
+    from Nexus import nexus_meta
+    from Utils.fomod import rerun
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        meta = _rerun_fixture(root)
+        reinstalled = "[General]\nmodid=1\nfomodPendingDeps=New.esp\n"
+        prune = rerun.prune_satisfied_conditions
+
+        def reinstall_meanwhile(*args):
+            meta.write_text(reinstalled, encoding="utf-8")
+            return prune(*args)
+
+        with patch.object(rerun, "prune_satisfied_conditions", reinstall_meanwhile):
+            rerun.find_rerun_mods(root, ["Mod"], {"had.esp"}, {"had.esp"})
+        assert meta.read_text(encoding="utf-8") == reinstalled
+
+
+def test_link_relationships_follow_links_and_groups() -> None:
+    from Utils.mods.links import relationships
+    from Utils.profiles.state import merge_profile_settings
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        source, linked, group = (root / "profiles" / name for name in ("Source", "Linked", "Group"))
+        for profile in (source, linked, group):
+            (profile / "mods").mkdir(parents=True)
+            merge_profile_settings(profile, {"profile_specific_mods": True,
+                                             "is_group": profile is group})
+        original = source / "mods" / "Mod"
+        original.mkdir()
+        (source / "mods" / "Local").mkdir()
+        (linked / "mods" / "Alias").symlink_to(original)
+        (linked / "mods" / "Broken").symlink_to(root / "gone")
+        (group / "mods" / "Mod").symlink_to("../../Source/mods/Mod")
+        (group / "mods" / "Alias").symlink_to("../../Linked/mods/Alias")
+        game = SimpleNamespace(get_profile_root=lambda: root,
+                               get_mod_staging_path=lambda: root / "mods")
+
+        def links(profile, *names):
+            return relationships(game, profile, profile / "mods", names)
+
+        found = links(source, "Mod", "Local", "Missing")
+        assert set(found) == {"Mod"}
+        assert found["Mod"].targets == ("Linked",) and found["Mod"].path == original
+        found = links(linked, "Alias", "Broken")
+        assert found["Alias"].source == original and found["Alias"].source_profile == "Source"
+        assert found["Alias"].available and not found["Broken"].available
+        found = links(group, "Mod", "Alias")
+        assert found["Mod"].source is None and found["Mod"].targets == ("Linked",)
+        assert found["Alias"].source == original
+
+
+def test_contained_paths_match_the_full_check() -> None:
+    import os
+    from Utils.mods.install import (
+        UnsafeInstallPath, _ContainedPaths, _require_path_within)
+
+    def allowed(check) -> bool:
+        try:
+            check()
+            return True
+        except UnsafeInstallPath:
+            return False
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root = base / "root"
+        (root / "real").mkdir(parents=True)
+        (root / "real/file").touch()
+        (base / "root-sibling").mkdir()
+        (base / "root-sibling/file").touch()
+        for name, target in (("inside", root / "real"), ("outside", base / "root-sibling"),
+                             ("file_in", root / "real/file"),
+                             ("file_out", base / "root-sibling/file"),
+                             ("loop", root / "loop"), ("dangling", base / "gone")):
+            os.symlink(target, root / name)
+        os.symlink(root, base / "alias")
+        relatives = ("", "real", "real/file", "real/new/deep", "inside/file", "outside/file",
+                     "file_in", "file_out", "loop", "loop/x", "dangling", "dangling/x", "..",
+                     "../root-sibling/file", "real/../../root-sibling", "real/..")
+        for top in (root, base / "alias"):
+            paths = _ContainedPaths(top)
+            for relative in relatives * 2:
+                candidate = top / relative
+                full = allowed(lambda: _require_path_within(top, candidate, label="x"))
+                fast = allowed(lambda: paths.require(candidate, label="x"))
+                assert fast == full, (str(candidate), fast, full)
+        assert not allowed(lambda: _ContainedPaths(root).require(root / "outside/file", label="x"))
+        assert allowed(lambda: _ContainedPaths(root).require(root / "real/file", label="x"))
+
+
 if __name__ == "__main__":
     test_finish_install_aborts_when_hook_fails()
     print("✓ ordinary hook failure aborts before install commit")
@@ -288,3 +411,11 @@ if __name__ == "__main__":
     print("✓ game directory wrap signals reach the install wrap")
     test_fix_flat_staging_folders_accepts_dir_signals()
     print("✓ refresh heal honours directory wrap signals")
+    test_rerun_flags_follow_the_load_order()
+    print("✓ rerun-FOMOD flags follow the load order")
+    test_rerun_check_does_not_overwrite_a_reinstall()
+    print("✓ rerun-FOMOD check keeps a reinstalled mod's metadata")
+    test_link_relationships_follow_links_and_groups()
+    print("✓ mod links are found across profiles and groups")
+    test_contained_paths_match_the_full_check()
+    print("✓ cached path containment matches the full check")

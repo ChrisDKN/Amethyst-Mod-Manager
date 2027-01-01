@@ -35,7 +35,7 @@ _PG_INSTALL, _PG_DEPLOY, _PG_RUN = range(3)
 class BodySlideLinuxView(WizardViewBase):
     """Download the Linux build, deploy, and run it against the game."""
 
-    _inst_status_sig = Signal(str, str)
+    _inst_status_sig = Signal(str, object)
     _inst_progress_sig = Signal(int)
     _inst_latest_sig = Signal(object)     # (tag, url) | None
     _inst_done_sig = Signal(bool)

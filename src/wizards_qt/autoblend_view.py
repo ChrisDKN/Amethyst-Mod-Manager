@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt, Signal
 from gui_qt.runtime.safe_emit import safe_emit
 from Utils.bethesda.autoblend import APP_DIR, EXE_NAME, GITHUB_API_URL, OUTPUT_NAME
 from Utils.bethesda.xedit import tool_exe_path
+from Utils.wine.prefix import pfx_folder
 from wizards_qt._view_base import GREEN, RED, WizardViewBase
 
 _INSTALL, _PROTON, _RUN = range(3)
@@ -29,7 +30,7 @@ def _native_run_finished(startup_log: Path, start_offset: int,
 
 
 class AutoBlendView(WizardViewBase):
-    _install_status_sig = Signal(str, str)
+    _install_status_sig = Signal(str, object)
     _install_done_sig = Signal(bool)
     _process_done_sig = Signal()
 
@@ -142,12 +143,12 @@ class AutoBlendView(WizardViewBase):
                 if result is None:
                     raise RuntimeError(self.tr("Could not resolve the selected Proton prefix."))
                 proton_script, compat_data, env = result
-                output = prepare_autoblend(game, exe, compat_data / "pfx", profile,
+                output = prepare_autoblend(game, exe, pfx_folder(compat_data), profile,
                                            log_fn=log, ui_theme=ui_theme)
                 result_log = output / "AutoBlend-log.txt"
                 previous_mtime_ns = (result_log.stat().st_mtime_ns
                                      if result_log.is_file() else -1)
-                startup_log = (compat_data / "pfx" / "drive_c" / "users" / "steamuser"
+                startup_log = (pfx_folder(compat_data) / "drive_c" / "users" / "steamuser"
                                / "AppData" / "Roaming" / "AutoBlend" / "native-startup.log")
                 start_offset = startup_log.stat().st_size if startup_log.is_file() else 0
 

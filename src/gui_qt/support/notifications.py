@@ -272,9 +272,12 @@ class ToastHandle:
     """Returned by NotificationManager.notify(sticky=True) so the caller can
     update the text or dismiss the toast once its long-running task finishes."""
 
-    def __init__(self, manager: "NotificationManager", toast: "_Toast"):
+    def __init__(self, manager: "NotificationManager", toast: "_Toast | None",
+                 state: str = "info"):
         self._manager = manager
-        self._toast = toast
+        self._toast = toast     # None when pop-ups are suppressed
+        self._state = state
+        self._done = False
 
     def set_text(self, text: str):
         t = self._toast
@@ -288,8 +291,16 @@ class ToastHandle:
         transient toast (optionally re-styled via *state*) that auto-dismisses
         after *auto_dismiss_ms* - handy for turning "Checking…" into a final
         "Found N updates" that then fades on its own."""
-        t = self._toast
+        if self._done:
+            return
+        self._done = True
+        t, self._toast = self._toast, None
         if t is None or t not in self._manager._toasts:
+            # Never shown, or cleared by the suppress option: the outcome still
+            # belongs in the history (and on screen, if pop-ups are back on).
+            if text is not None:
+                self._manager._record(text, state or self._state)
+                self._manager.notify(text, state or self._state)
             return
         if text is None:
             self._manager._remove(t)
@@ -301,12 +312,10 @@ class ToastHandle:
             t._label.setText(text)
             # Morphed final text never passes through MainWindow._notify, so
             # record it here for the notification-history dropdown.
-            if callable(getattr(self._manager, "on_record", None)):
-                self._manager.on_record(text, state or t.property("state"))
+            self._manager._record(text, state or self._state)
             self._manager._restack()
             ms = auto_dismiss_ms or 3200
             QTimer.singleShot(ms, t._dismiss)
-        self._toast = None
 
 
 class NotificationManager:
@@ -331,14 +340,28 @@ class NotificationManager:
 
     def notify(self, text: str, state: str = "info", sticky: bool = False):
         """Show a toast. Transient by default; pass *sticky*=True to keep it on
-        screen until the returned ToastHandle is dismissed."""
+        screen until the returned ToastHandle is dismissed. Shows nothing while
+        the user has pop-ups suppressed."""
+        from Utils.ui.config import load_suppress_notification_popups
+        if load_suppress_notification_popups():
+            return ToastHandle(self, None, state) if sticky else None
         t = _Toast(self, text, state, sticky=sticky)
         self._toasts.append(t)
         t.show()
         self._restack()
         if sticky:
-            return ToastHandle(self, t)
+            return ToastHandle(self, t, state)
         return None
+
+    def clear(self):
+        """Take every toast off screen; live handles can still be dismissed."""
+        for toast in list(self._toasts):
+            toast.hide()
+            self._remove(toast)
+
+    def _record(self, text: str, state: str):
+        if callable(self.on_record):
+            self.on_record(text, state)
 
     def _remove(self, toast: _Toast):
         if toast in self._toasts:

@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 from gui_qt.appearance.theme import active_palette, contrast_text, _c
+from gui_qt.dialogs.base import CardMover
 
 
 def _fmt_size(n: int) -> str:
@@ -92,6 +93,7 @@ class CollectionManualOverlay(QWidget):
 
     def _build(self, title: str, profile_name: str):
         self._card = QFrame(self)
+        self._mover = CardMover(self._card)
         self._card.setObjectName("_ManualCard")
         self._card.setStyleSheet(
             f"#_ManualCard {{ background:{self._tc('BG_HEADER')};"
@@ -423,8 +425,7 @@ class CollectionManualOverlay(QWidget):
         w = min(self.CARD_W, self._host.width() - 40)
         self._card.setFixedWidth(max(420, w))
         self._card.adjustSize()
-        self._card.move((self.width() - self._card.width()) // 2,
-                        (self.height() - self._card.height()) // 2)
+        self._mover.place()
 
     def eventFilter(self, obj, event):
         if obj is self._host and event.type() == QEvent.Resize:

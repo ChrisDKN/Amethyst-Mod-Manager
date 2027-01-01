@@ -3,6 +3,8 @@
 from PySide6.QtCore import QObject, QEvent, Qt
 from PySide6.QtWidgets import QApplication
 
+from gui_qt.runtime.app_events import unwatch_app_events, watch_app_events
+
 
 class ModListDrag(QObject):
     def __init__(self, views, parent):
@@ -14,7 +16,7 @@ class ModListDrag(QObject):
         self._ending = False
         for view in views:
             view.modlist_drag = self
-        QApplication.instance().installEventFilter(self)
+        watch_app_events(self, QEvent.ApplicationDeactivate, QEvent.KeyPress)
 
     def eventFilter(self, watched, event):
         if self.source is not None:
@@ -95,7 +97,7 @@ class ModListDrag(QObject):
 
     def dispose(self):
         self.cancel()
-        QApplication.instance().removeEventFilter(self)
+        unwatch_app_events(self)
         for view in self.views:
             view.modlist_drag = None
         self.views = []

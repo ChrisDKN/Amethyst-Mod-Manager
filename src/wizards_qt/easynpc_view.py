@@ -12,6 +12,7 @@ from Utils.wizards.easynpc import (
     APP_DIR, EXE_NAME, NEXUS_MOD_ID, NEXUS_URL, find_archive, find_exe,
     latest_main_file, launch_args,
 )
+from Utils.wine.prefix import pfx_folder
 from wizards_qt._view_base import WizardViewBase
 
 
@@ -20,7 +21,7 @@ from wizards_qt._view_base import WizardViewBase
 
 
 class EasyNpcView(WizardViewBase):
-    _deps_status_sig = Signal(str, str)
+    _deps_status_sig = Signal(str, object)
     _deps_done_sig = Signal(bool)
     _tool_closed_sig = Signal(bool, str)
 
@@ -242,9 +243,7 @@ class EasyNpcView(WizardViewBase):
                     raise RuntimeError(self.tr("Could not prepare the selected Proton prefix."))
                 self._prefix_env = result
                 proton_script, compat_data, env = result
-                prefix = Path(compat_data) / "pfx"
-                if not prefix.is_dir():
-                    prefix = Path(compat_data)
+                prefix = pfx_folder(compat_data)
 
                 if not is_dep_installed(prefix, VCREDIST_DEP_KEY):
                     safe_emit(self._deps_status_sig,
@@ -319,9 +318,7 @@ class EasyNpcView(WizardViewBase):
             detail = ""
             try:
                 run_env = dict(env)
-                prefix = Path(compat_data) / "pfx"
-                if not prefix.is_dir():
-                    prefix = Path(compat_data)
+                prefix = pfx_folder(compat_data)
                 try:
                     maybe_register_for_game(
                         prefix_dir=compat_data, proton_script=proton_script,

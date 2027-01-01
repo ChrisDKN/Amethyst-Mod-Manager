@@ -108,14 +108,18 @@ class MarkerScrollBar(QScrollBar):
         cum = 0
         offsets = [0] * n
         root = view.rootIndex()
+        # Both lists track the rows they hide; asking Qt costs a call per row.
+        hidden = getattr(view, "_applied_hidden", None)
+        if hidden is None:
+            hidden = {r for r in range(n) if view.isRowHidden(r, root)}
+        uniform = view.uniformRowHeights()
+        rh = None
         for r in range(n):
-            if view.isRowHidden(r, root):
+            if r in hidden:
                 offsets[r] = cum
                 continue
-            idx = model.index(r, 0)
-            rh = view.rowHeight(idx)
-            if rh <= 0:
-                rh = 0
+            if rh is None or not uniform:
+                rh = max(0, view.rowHeight(model.index(r, 0)))
             offsets[r] = cum + rh // 2
             cum += rh
         self._offsets = offsets

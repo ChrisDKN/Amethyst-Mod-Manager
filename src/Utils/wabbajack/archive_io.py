@@ -274,7 +274,9 @@ def verify_archive(path, root, files, stop=None, progress=None, *, expected_hash
     from .paths import source_path
     rows = records(path, files)
     if len(rows) != len(files):
-        raise WabbajackError("Reconstructed archive member count differs")
+        raise WabbajackError("Reconstructed archive member count differs",
+                             verification_reason="archive_member_count", expected_count=len(files),
+                             actual_count=len(rows))
     expected = {relative_path(f["Path"]).casefold() for f in files}
     if expected_hashes is not None and set(expected_hashes) != expected:
         raise WabbajackError("Reconstructed archive verification records differ")
@@ -319,6 +321,9 @@ def verify_archive(path, root, files, stop=None, progress=None, *, expected_hash
             else:
                 wanted_size, wanted_digest = expected_hashes[name]
             if count != wanted_size or actual.digest() != wanted_digest:
-                raise WabbajackError(f"Reconstructed archive content differs: {row[0]}")
+                raise WabbajackError(f"Reconstructed archive content differs: {row[0]}",
+                                     verification_reason="archive_size_mismatch" if count != wanted_size else "archive_hash_mismatch",
+                                     expected_size=wanted_size, actual_size=count,
+                                     member_index=index, archive_member_count=len(rows))
             if progress:
                 progress(index + 1, len(rows))

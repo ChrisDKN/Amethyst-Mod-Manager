@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
+from Utils.mods.saved_metadata import PercentEscapes
+
 
 @dataclass
 class CollectionDiff:
@@ -99,7 +101,7 @@ def _read_installed_mods(
         from_collection = ""
         meta_ini = mod_dir / "meta.ini"
         if meta_ini.is_file():
-            cp = configparser.ConfigParser()
+            cp = configparser.ConfigParser(interpolation=PercentEscapes())
             try:
                 cp.read(str(meta_ini), encoding="utf-8")
                 if cp.has_section("General"):

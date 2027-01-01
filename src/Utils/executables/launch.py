@@ -49,6 +49,7 @@ from Utils.executables import logs as launch_logs
 from Utils.wine.protontricks import strip_appimage_env
 from Utils.processes.sleep import inhibit_sleep
 from Utils.environment.xdg import spawn_watched
+from Utils.wine.prefix import pfx_folder
 from amethyst_plugins.launch import launch_hook
 
 _LAUNCH_MODE_FILE = "exe_launch_mode.json"
@@ -2816,8 +2817,7 @@ def shutdown_prefix_wineserver(proton_script: Path, compat_data: Path,
         if bin_dir is None:
             return
         env = strip_appimage_env(os.environ.copy())
-        pfx = Path(compat_data) / "pfx"
-        env["WINEPREFIX"] = str(pfx if pfx.exists() else Path(compat_data))
+        env["WINEPREFIX"] = str(pfx_folder(compat_data))
         from Utils.launchers.nixos import wrap_nixos_command
         commands = [
             wrap_nixos_command([str(bin_dir / "wineserver"), option],
@@ -3093,6 +3093,7 @@ def run_tool_logged(
     winedebug: str = "+err,+warn,fixme-all",
     game=None,
     owner=None,
+    cancel_codes: tuple[int, ...] = (),
 ) -> int:
     """Launch *exe* through Proton and stream its output to *log_fn*.
 
@@ -3112,6 +3113,8 @@ def run_tool_logged(
     so ``reap_live_tools`` can kill a tool that finishes its work and then
     refuses to exit (see the registry comment above). Pass *owner* - normally
     the wizard view - to let that wizard reap only its own tools.
+    *cancel_codes* are exit codes the tool returns when the user cancels it, so
+    they are not reported as a failed launch.
     """
     from Utils.launchers.steam import proton_run_command
 
@@ -3137,7 +3140,8 @@ def run_tool_logged(
                 proton_script, exe, Path(prefix), log_fn=log_fn,
                 extra_args=extra_args,
                 extra_env=extra_env,
-                cwd=cwd, label=label, game=game, owner=owner)
+                cwd=cwd, label=label, game=game, owner=owner,
+                cancel_codes=cancel_codes)
         log_fn(f"{label}: winetricks-style launch requested but no prefix "
                "path in env - falling back to Proton.")
 
@@ -3166,6 +3170,8 @@ def run_tool_logged(
     # host process itself, and the Popen cwd below is ignored - without it a
     # tool writing files relative to its cwd (e.g. WitcherScriptMerger's
     # MergeInventory.xml) would land at Z:\\ (host "/", unwritable).
+    from Utils.wine.prefix import ensure_prefix_ready
+    ensure_prefix_ready(proton_script, env, log_fn=log_fn)
     tool_cwd = Path(cwd) if cwd is not None else exe.parent
     env.update(steam_compat_mounts(game, exe, cwd=tool_cwd, env=env))
     cmd = proton_run_command(proton_script, "runinprefix", str(exe), env=env,
@@ -3181,6 +3187,8 @@ def run_tool_logged(
     cmd = wrap_tool_command(game, cmd, env, log_fn=log_fn, label=label,
                             cwd=tool_cwd)
 
+    output = launch_report.capture_wizard_output(owner, cmd=cmd, env=env,
+                                                game=game, proton_script=proton_script)
     started = time.monotonic()
     try:
         proc = subprocess.Popen(
@@ -3190,7 +3198,9 @@ def run_tool_logged(
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             bufsize=1,
-            universal_newlines=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
             # Own session/process group, so reap_live_tools can signal the
             # whole tool tree without that signal also reaching Amethyst.
             start_new_session=True,
@@ -3198,7 +3208,7 @@ def run_tool_logged(
     except OSError as exc:
         log_fn(f"{label}: failed to launch - {exc}")
         launch_report.wizard_failure(owner, "proton", error=exc,
-                                     game=game, runner_build=proton_script.parent.name)
+                                     game=game, runner_build=proton_script.parent.name, output=output)
         raise
 
     # Registered for the whole blocking read below: this loop is exactly where
@@ -3208,7 +3218,6 @@ def run_tool_logged(
         proc, label, proton_script,
         env.get("STEAM_COMPAT_DATA_PATH") or env.get("WINEPREFIX"),
         owner=owner)
-    output = launch_report.capture_wizard_output(owner)
     try:
         # A patcher can run for an hour with no input; without this the Deck
         # autosuspends mid-build and Wine rarely survives the resume.
@@ -3227,7 +3236,8 @@ def run_tool_logged(
     if not stopped:
         launch_report.wizard_failure(
             owner, "proton", started=started, status=rc, game=game,
-            runner_build=proton_script.parent.name, output=output)
+            runner_build=proton_script.parent.name, output=output,
+            cancel_codes=cancel_codes)
     if rc != 0:
         log_fn(f"{label}: exited with code {rc}")
     return rc
@@ -3245,6 +3255,7 @@ def run_tool_winetricks_style(
     label: str | None = None,
     game=None,
     owner=None,
+    cancel_codes: tuple[int, ...] = (),
 ) -> int:
     """Launch *exe* exactly the way winetricks' "Run an arbitrary executable"
     does: plain ``wine start.exe`` against WINEPREFIX, no ``proton`` script.
@@ -3289,9 +3300,8 @@ WINEPREFIX + Proton's bin on PATH, ``wine start.exe <exe>``), with only two
         return 1
     bin_dir = wine_bin.parent
 
-    pfx = Path(compat_data) / "pfx"
     env = strip_appimage_env(os.environ.copy())
-    env["WINEPREFIX"] = str(pfx if pfx.is_dir() else Path(compat_data))
+    env["WINEPREFIX"] = str(pfx_folder(compat_data))
     # Same Xalia suppression as the Proton path - set before the saved/extra
     # overrides so a caller can still turn it back on.
     env["PROTON_DISABLE_XALIA"] = "1"
@@ -3327,6 +3337,10 @@ WINEPREFIX + Proton's bin on PATH, ``wine start.exe <exe>``), with only two
     log_fn(f"{label}: launching with plain Wine (winetricks-style): "
            f"{' '.join(cmd)}")
     cmd, env = game_process.prepare_spawn(cmd, env)
+    rep = launch_report.current()
+    output = (launch_report.capture_wizard_output(owner, cmd=cmd, env=env,
+                                                 game=game, proton_script=wine_bin)
+              if rep is None else None)
     try:
         proc = subprocess.Popen(
             cmd,
@@ -3335,16 +3349,18 @@ WINEPREFIX + Proton's bin on PATH, ``wine start.exe <exe>``), with only two
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             bufsize=1,
-            universal_newlines=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
             start_new_session=True,
         )
     except OSError as exc:
         log_fn(f"{label}: failed to launch - {exc}")
         launch_report.mark_failed(f"{label}: failed to launch - {exc}", step="spawn_process", error=exc)
         if launch_report.current() is None:
-            launch_report.wizard_failure(owner, "wine", error=exc, game=game, runner_build=script.parent.name)
+            launch_report.wizard_failure(owner, "wine", error=exc, game=game,
+                                         runner_build=script.parent.name, output=output)
         raise
-    rep = launch_report.current()
     started = time.monotonic()
     if rep is not None:
         rep.mark_spawned()
@@ -3353,7 +3369,6 @@ WINEPREFIX + Proton's bin on PATH, ``wine start.exe <exe>``), with only two
     # Same stranding risk as the Proton path - see the live-tool registry.
     token = _register_live_tool(proc, label, proton_script, compat_data,
                                 owner=owner)
-    output = launch_report.capture_wizard_output(owner) if rep is None else None
     try:
         with inhibit_sleep(f"{label} is running",
                            lambda m: log_fn(f"{label}: {m}")):
@@ -3370,7 +3385,8 @@ WINEPREFIX + Proton's bin on PATH, ``wine start.exe <exe>``), with only two
     launch_report.mark_exit(rep, started, rc, label)
     if rep is None and not stopped:
         launch_report.wizard_failure(owner, "wine", started=started, status=rc, game=game,
-                                     runner_build=script.parent.name, output=output)
+                                     runner_build=script.parent.name, output=output,
+                                     cancel_codes=cancel_codes)
     if rc != 0:
         log_fn(f"{label}: exited with code {rc}")
     return rc
@@ -4461,7 +4477,7 @@ def launch_exe_via_proton(
                 game=game,
                 log_fn=log_fn,
             )
-        pfx = compat_data / "pfx"
+        pfx = pfx_folder(compat_data)
         link_plugins_txt(game, pfx, lambda m: log_fn(f"Run EXE: {m}"))
         link_mygames(game, pfx, lambda m: log_fn(f"Run EXE: {m}"))
 
@@ -4616,8 +4632,10 @@ def launch_exe_via_proton(
         if launches_game:
             verb = "waitforexitandrun"
         else:
+            from Utils.wine.prefix import ensure_prefix_ready
+            ensure_prefix_ready(proton_script, env, log_fn=log_fn)
             verb = ("runinprefix"
-                    if (compat_data / "pfx" / "user.reg").is_file() else "run")
+                    if (pfx_folder(compat_data) / "user.reg").is_file() else "run")
         base_cmd = proton_run_command(
             proton_script, verb, str(exe_path), env=env,
             host_cwd=launch_cwd) + extra_args
@@ -4888,7 +4906,9 @@ def launch_jar(jar_path: Path, game, log_fn=_noop_log) -> None:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             bufsize=1,
-            universal_newlines=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
             start_new_session=True,
         )
     except Exception as e:

@@ -81,7 +81,10 @@ def run_install(request, *, callbacks=None, control=None, report=None):
         stage = _INSTALL_PHASES.get(last_phase, "installation")
         record_reporting_warning("Wabbajack install failed", exc)
         report_failure(Failure.WABBAJACK_INSTALL, component=built_in_component(request.game, "Games"),
-                       reason=stage, error=exc)
+                       reason=stage, error=exc, wabbajack={
+                           "name": request.package.name, "version": request.package.version,
+                           "gallery_id": request.gallery_id, "mode": request.mode,
+                       })
 
     try:
         mark_reporting_stage("verify_package")
@@ -208,6 +211,9 @@ def run_install(request, *, callbacks=None, control=None, report=None):
                     update_extraction(row, current, total)
                 reconstruction.cb = replace(cb, on_extract_update=extraction_progress)
                 queue_budget = ready_budget(download_plan)
+                planned_downloads = {a.key for a in download_plan}
+                def ready_cost(archive):
+                    return max(1, archive.size) if archive.key in planned_downloads else 0
                 large_archives = {
                     archive.key for archive in needed
                     if max(archive.size, sum(
@@ -320,7 +326,8 @@ def run_install(request, *, callbacks=None, control=None, report=None):
                         on_downloads_complete=downloads_finished,
                         download_group=download_priority, on_download_group=start_download_group,
                         interleave_groups=True, install_key=lambda archive: priorities[archive.key],
-                        ready_budget_bytes=queue_budget, on_queue_changed=resources.queue_changed,
+                        ready_budget_bytes=queue_budget, ready_cost=ready_cost,
+                        on_queue_changed=resources.queue_changed,
                         trace=scheduler_trace if scheduler_trace.enabled else None)
                 except BaseException:
                     scheduler_trace.finish("failed")
@@ -342,8 +349,12 @@ def run_install(request, *, callbacks=None, control=None, report=None):
             if errors:
                 operation_details(failed_archives=len(errors), archives_ready=counts[0],
                                   installed_archives=counts[1])
+                actionable = [(a, e) for a, e in errors if not isinstance(e, InterruptedError)]
+                for archive, error in (actionable or errors)[:20]:
+                    detail = " ".join(str(error).splitlines())
+                    record_reporting_warning(f"Wabbajack archive failed ({archive.name}): {detail}")
                 message = "\n".join(f"{a.name}: {e}" for a, e in errors[:20])
-                raise WabbajackError("Required files failed:\n" + message) from errors[0][1]
+                raise WabbajackError("Required files failed:\n" + message) from (actionable or errors)[0][1]
             desired = reconstruction.finish(progress=progress)
             from .post_install import prepare_stock, prepare_smapi, apply_adjustments
             task_records, generated_mods, priority_mods = {}, [], []

@@ -1,5 +1,6 @@
 py.install_sources(
   '__init__.py',
+  'app_events.py',
   'callback_guard.py',
   'gl_probe.py',
   'gl_support.py',
@@ -24,6 +25,7 @@ py.install_sources(
   'safe_emit.py',
   'shortcuts.py',
   'splash.py',
+  'startup_update.py',
   'worker.py',
   subdir: 'gui_qt/runtime',
 )

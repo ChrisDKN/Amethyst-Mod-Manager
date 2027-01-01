@@ -639,6 +639,7 @@ def _host_python(env: "dict | None" = None) -> str:
 def proton_run_command(
     proton_script: "Path", *args: str, env: "dict | None" = None,
     host_cwd: "str | Path | None" = None,
+    readable_files: "tuple[Path, ...]" = (),
 ) -> list[str]:
     """Build the command to invoke ``proton <args>`` for *proton_script*.
 
@@ -770,6 +771,8 @@ def proton_run_command(
         "flatpak", "run",
         "--command=python3",
         "--filesystem=host",
+        # Another Flatpak's private data is excluded from the host grant.
+        *(f"--filesystem={_host_tool_path(path)}:ro" for path in readable_files),
         *overlay_env,
         _STEAM_FLATPAK_ID,
         str(proton_script), *map(str, args),
@@ -1752,6 +1755,17 @@ def find_game_by_steam_id(
                 pass
 
     return None
+
+
+def app_ids_for_install(game_dir: Path) -> set[str]:
+    """Steam App IDs whose manifests install into *game_dir*."""
+    try:
+        manifests = list(game_dir.parent.parent.glob("appmanifest_*.acf"))
+    except OSError:
+        return set()
+    folder = game_dir.name.casefold()
+    return {acf.stem.removeprefix("appmanifest_") for acf in manifests
+            if (_parse_acf_installdir(acf) or "").casefold() == folder}
 
 
 def find_game_in_libraries(libraries: list[Path], exe_name: str, *, accept_install=None) -> Path | None:

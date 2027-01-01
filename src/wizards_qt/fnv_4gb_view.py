@@ -33,8 +33,8 @@ class Fnv4GbView(WizardViewBase):
     _thread_prefix = "fnv4gb"
     _log_prefix = "4GB patch wizard"
 
-    _exe_status_sig = Signal(str, str)
-    _backup_status_sig = Signal(str, str)
+    _exe_status_sig = Signal(str, object)
+    _backup_status_sig = Signal(str, object)
     _buttons_sig = Signal(bool, bool)     # (apply enabled, restore enabled)
     _refresh_sig = Signal()               # worker → re-run the state scan
 

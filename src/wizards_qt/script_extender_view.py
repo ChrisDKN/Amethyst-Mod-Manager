@@ -47,14 +47,14 @@ class ScriptExtenderView(QWidget):
     """Download + install a script extender (or similar loose-loader tool)."""
 
     # Worker / portal → UI thread.
-    _dl_status_sig = Signal(str, str)     # (text, color)
+    _dl_status_sig = Signal(str, object)     # (text, color)
     _dl_progress_sig = Signal(int)        # percent 0-100
     _dl_done_sig = Signal(bool)           # download finished (ok?)
-    _nexus_status_sig = Signal(str, str)
+    _nexus_status_sig = Signal(str, object)
     _nexus_gate_sig = Signal(bool)
     _nexus_archive_sig = Signal(object)
     _picked_sig = Signal(object)          # Path | None from the file portal
-    _ex_status_sig = Signal(str, str)
+    _ex_status_sig = Signal(str, object)
     _ex_done_sig = Signal(bool)
 
     def __init__(self, game: "BaseGame", log_fn=None, on_close=None, ctx=None,

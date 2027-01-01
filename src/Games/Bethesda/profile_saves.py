@@ -134,7 +134,8 @@ def deploy_profile_saves(game, profile: str, log_fn) -> None:
         return
     directories = game._saves_link_targets()
     if not directories:
-        raise RuntimeError("Prefix path is required for profile-specific saves.")
+        log_fn("  WARN: Prefix path not set - skipping profile saves.")
+        return
     target = game._profile_saves_dir(profile).resolve()
     target.mkdir(parents=True, exist_ok=True)
     for directory in directories:
