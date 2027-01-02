@@ -122,11 +122,10 @@ def _read_text_game_compat(path: Path) -> str:
     try UTF-8 first and fall back to cp1252 - a game-rewritten file with a
     non-ASCII plugin name must never crash the loader.
     """
-    raw = path.read_bytes()
     try:
-        return raw.decode("utf-8")
+        return path.read_text(encoding="utf-8")
     except UnicodeDecodeError:
-        return raw.decode("cp1252", errors="replace")
+        return path.read_text(encoding="cp1252", errors="replace")
 
 
 def _plugins_txt_encoding(text: str) -> str:
