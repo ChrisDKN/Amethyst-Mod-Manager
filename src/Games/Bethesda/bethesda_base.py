@@ -504,7 +504,7 @@ class BethesdaBase(ProfileVFSGameMixin, BaseGame):
         return targets[0] if targets else None
 
     def _symlink_plugins_txt(self, profile: str, log_fn, prefix_root: "Path | None" = None) -> None:
-        from Utils.plugins import deploy_plugins_copy
+        from Utils.plugins import _read_text_game_compat, deploy_plugins_copy
         _log = log_fn
         targets = self._plugins_txt_targets(prefix_root)
         if not targets:
@@ -516,7 +516,8 @@ class BethesdaBase(ProfileVFSGameMixin, BaseGame):
             _log(f"  WARN: plugins.txt not found at {source} - skipping deploy.")
             return
 
-        content = source.read_text(encoding="utf-8")
+        # write_plugins stores non-ASCII names as Windows-1252.
+        content = _read_text_game_compat(source)
         for target in targets:
             deploy_plugins_copy(target.parent, target.name, content, _log)
             if self._lock_plugins_txt:
@@ -1198,9 +1199,10 @@ class BethesdaBase(ProfileVFSGameMixin, BaseGame):
         path = self._active_profile_dir / "plugins.txt"
         if not path.is_file():
             return []
+        from Utils.plugins import _read_text_game_compat
         order: list[str] = []
         try:
-            for line in path.read_text(encoding="utf-8").splitlines():
+            for line in _read_text_game_compat(path).splitlines():
                 name = line.strip()
                 if not name or name.startswith("#"):
                     continue

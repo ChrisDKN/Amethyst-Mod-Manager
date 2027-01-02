@@ -667,16 +667,17 @@ def _read_loadorder(game: "BaseGame", profile: str) -> List[str]:
     lo_path = pdir / "loadorder.txt"
     pl_path = pdir / "plugins.txt"
 
+    from Utils.plugins import _read_text_game_compat
     full_order: List[str] = []
     if lo_path.is_file():
-        for line in lo_path.read_text(encoding="utf-8").splitlines():
+        for line in _read_text_game_compat(lo_path).splitlines():
             line = line.split("#")[0].strip()
             if line:
                 full_order.append(line)
 
     active_set: Set[str] = set()
     if pl_path.is_file():
-        for line in pl_path.read_text(encoding="utf-8").splitlines():
+        for line in _read_text_game_compat(pl_path).splitlines():
             line = line.strip()
             if line.startswith("*"):
                 active_set.add(line[1:].strip())

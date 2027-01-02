@@ -18,7 +18,9 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from Games.Bethesda.skyrim_se import SkyrimSE
 from Utils.atomic_write import rename_new
+from Utils.bethesda import skygen
 from Utils.deployment import (
     CustomRule,
     LinkMode,
@@ -41,6 +43,7 @@ from Utils.deployment.shared import _do_link_ex
 from Utils.deployment.pipeline import run_deploy_pipeline
 from Utils.filegraph.deploy import begin, current, finish
 from Utils.filegraph.models import DeployEntry, DeploymentPlan
+from Utils.plugins import PluginEntry, audit, write_loadorder, write_plugins
 
 
 def _entry(source_root: Path, filename: str = "failed.txt") -> DeployEntry:
@@ -858,6 +861,56 @@ class NoReplaceRenameFallbackTests(unittest.TestCase):
         self.assertEqual((game_root / "skse64.dll").read_text(), "mod")
         restore_root_folder(root_folder, game_root)
         self.assertEqual((game_root / "skse64.dll").read_text(), "vanilla")
+
+
+class PluginsTxtEncodingTests(unittest.TestCase):
+    """Names with accents are stored in plugins.txt as Windows-1252."""
+
+    NAMES = ["Langsam wirkende Tränke.esp", "Plain.esp"]
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        self.profile = root / "profiles" / "default"
+        self.profile.mkdir(parents=True)
+        with patch.object(SkyrimSE, "load_paths"):
+            self.game = SkyrimSE()
+        self.game._staging_path = root
+        self.game._prefix_path = root / "pfx"
+        self.game._active_profile_dir = self.profile
+
+    def _write(self, names: list[str]) -> None:
+        entries = [PluginEntry(name, True) for name in names]
+        write_plugins(self.profile / "plugins.txt", entries)
+        write_loadorder(self.profile / "loadorder.txt", entries)
+
+    def _deployed(self) -> bytes:
+        self.game._symlink_plugins_txt("default", lambda _message: None)
+        return self.game._plugins_txt_target().read_bytes()
+
+    def test_accented_name_is_deployed(self) -> None:
+        self._write(self.NAMES)
+        self.assertEqual(
+            self._deployed(),
+            b"*Langsam wirkende Tr\xe4nke.esp\n*Plain.esp\n")
+
+    def test_name_outside_windows_1252_is_deployed(self) -> None:
+        self._write(["風景.esp"])
+        self.assertEqual(self._deployed(), "*風景.esp\n".encode("utf-8"))
+
+    def test_windows_line_endings_are_normalised(self) -> None:
+        (self.profile / "plugins.txt").write_bytes(b"*One.esp\r\n*Tr\xe4nke.esp\r\n")
+        self.assertEqual(self._deployed(), b"*One.esp\n*Tr\xe4nke.esp\n")
+
+    def test_load_order_readers_accept_accented_names(self) -> None:
+        self._write(self.NAMES)
+        self.assertEqual(
+            self.game._plugin_load_order(), [name.lower() for name in self.NAMES])
+        for module in (audit, skygen):
+            with self.subTest(module=module.__name__):
+                self.assertEqual(
+                    module._read_loadorder(self.game, "default"), self.NAMES)
 
 
 class _NullContext:
